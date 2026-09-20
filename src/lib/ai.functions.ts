@@ -68,27 +68,11 @@ const ExtractInput = z.object({
 export const extractQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data }) => {
-    const { callStructured } = await import("./ai-gateway.server");
-
-    const content: Array<Record<string, unknown>> = [
-      {
-        type: "input_text",
-        text: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the material below.\n\n${data.text}`,
-      },
-    ];
-
-    for (const file of data.files) {
-      if (file.mimeType.startsWith("image/")) {
-        content.push({ type: "input_image", image_url: file.dataUrl });
-      } else {
-        content.push({ type: "input_file", filename: file.name, file_data: file.dataUrl });
-      }
-    }
-
-    const result = await callStructured<{ questions: ExtractedQuestion[] }>({
-      instructions: EXTRACTION_RULES,
-      input: [{ role: "user", content }],
-      schemaName: "extracted_questions",
+    const { generateStructured } = await import("./gemini.server");
+    const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
+      instruction: EXTRACTION_RULES,
+      prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
+      files: data.files,
       schema: extractionSchema,
     });
 
@@ -105,11 +89,10 @@ const SolutionInput = z.object({
 export const generateSolution = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SolutionInput.parse(input))
   .handler(async ({ data }) => {
-    const { callStructured } = await import("./ai-gateway.server");
-    const result = await callStructured<{ solution: string }>({
-      instructions: `Write a step-by-step marking-scheme style solution for a ${data.classLevel} ${data.subject} question worth ${data.marks} marks. Use $...$ / $$...$$ LaTeX and \\dfrac. Number each step and end with the final answer.`,
-      input: data.content,
-      schemaName: "question_solution",
+    const { generateStructured } = await import("./gemini.server");
+    const result = await generateStructured<{ solution: string }>({
+      instruction: `Write a step-by-step marking-scheme style solution for a ${data.classLevel} ${data.subject} question worth ${data.marks} marks. Use $...$ / $$...$$ LaTeX and \\dfrac. Number each step and end with the final answer.`,
+      prompt: data.content,
       schema: {
         type: "object",
         additionalProperties: false,
@@ -131,11 +114,10 @@ const SimilarInput = z.object({
 export const suggestSimilar = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SimilarInput.parse(input))
   .handler(async ({ data }) => {
-    const { callStructured } = await import("./ai-gateway.server");
-    const result = await callStructured<{ questions: ExtractedQuestion[] }>({
-      instructions: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
-      input: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
-      schemaName: "similar_questions",
+    const { generateStructured } = await import("./gemini.server");
+    const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
+      instruction: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
+      prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
       schema: extractionSchema,
     });
     return result.questions ?? [];
@@ -146,11 +128,10 @@ const RefineInput = z.object({ contents: z.array(z.string()) });
 export const refineQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => RefineInput.parse(input))
   .handler(async ({ data }) => {
-    const { callStructured } = await import("./ai-gateway.server");
-    const result = await callStructured<{ refined: string[] }>({
-      instructions: `${EXTRACTION_RULES}\n\nClean up the wording and LaTeX of each given question without changing its meaning. Return the refined text in the same order.`,
-      input: JSON.stringify(data.contents),
-      schemaName: "refined_questions",
+    const { generateStructured } = await import("./gemini.server");
+    const result = await generateStructured<{ refined: string[] }>({
+      instruction: `${EXTRACTION_RULES}\n\nClean up the wording and LaTeX of each given question without changing its meaning. Return the refined text in the same order.`,
+      prompt: JSON.stringify(data.contents),
       schema: {
         type: "object",
         additionalProperties: false,
@@ -159,4 +140,16 @@ export const refineQuestions = createServerFn({ method: "POST" })
       },
     });
     return result.refined ?? [];
+  });
+
+const DiagramInput = z.object({
+  content: z.string().min(1),
+  figureDescription: z.string().min(1),
+});
+
+export const generateQuestionDiagram = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => DiagramInput.parse(input))
+  .handler(async ({ data }) => {
+    const { generateDiagram } = await import("./gemini.server");
+    return generateDiagram(data.figureDescription, data.content);
   });

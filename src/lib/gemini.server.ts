@@ -1,0 +1,106 @@
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
+const TEXT_MODEL = "gemini-2.5-flash";
+const IMAGE_MODEL = "gemini-2.5-flash-image";
+
+type GeminiPart = {
+  text?: string;
+  inlineData?: { mimeType?: string; data?: string };
+};
+
+type GeminiResponse = {
+  candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+  error?: { message?: string; status?: string };
+};
+
+export type GeminiFile = { name: string; mimeType: string; dataUrl: string };
+
+function getApiKey() {
+  const key = process.env["GEMINI_API_KEY"];
+  if (!key) throw new Error("Gemini is not connected. Add GEMINI_API_KEY to run this action.");
+  return key;
+}
+
+function dataPart(file: GeminiFile) {
+  const comma = file.dataUrl.indexOf(",");
+  if (comma < 0) throw new Error(`The file ${file.name} could not be read.`);
+  return {
+    inlineData: {
+      mimeType: file.mimeType || "application/pdf",
+      data: file.dataUrl.slice(comma + 1),
+    },
+  };
+}
+
+async function requestGemini(model: string, body: Record<string, unknown>) {
+  const key = getApiKey();
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    response = await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent?key=${key}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.ok || (response.status !== 429 && response.status < 500)) break;
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 700 * 2 ** attempt));
+  }
+
+  if (!response) throw new Error("Gemini did not return a response.");
+  const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
+  if (!response.ok) {
+    const detail = payload.error?.message || `Request failed with status ${response.status}.`;
+    if (response.status === 429) throw new Error(`Gemini quota is currently exhausted. ${detail}`);
+    if (response.status === 400 && /api key/i.test(detail)) {
+      throw new Error("The Gemini API key is invalid or cannot use the selected model.");
+    }
+    throw new Error(`Gemini request failed: ${detail}`);
+  }
+  return payload;
+}
+
+export async function generateStructured<T>({
+  instruction,
+  prompt,
+  files = [],
+  schema,
+}: {
+  instruction: string;
+  prompt: string;
+  files?: GeminiFile[];
+  schema: Record<string, unknown>;
+}): Promise<T> {
+  const payload = await requestGemini(TEXT_MODEL, {
+    systemInstruction: { parts: [{ text: instruction }] },
+    contents: [{ role: "user", parts: [{ text: prompt }, ...files.map(dataPart)] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: schema,
+    },
+  });
+  const text = payload.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+  if (!text) throw new Error("Gemini returned no structured result.");
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error("Gemini returned an unreadable structured result.");
+  }
+}
+
+export async function generateDiagram(description: string, question: string) {
+  const payload = await requestGemini(IMAGE_MODEL, {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            text: `Create a clean, accurate monochrome academic exam diagram for this question.\n\nQuestion: ${question}\n\nFigure specification: ${description}\n\nUse a white background, crisp black lines, clear labels only where required by the specification, no decorative elements, no answer annotations, no watermark, and no title. The diagram must be suitable for printing in a CBSE or ICSE question paper.`,
+          },
+        ],
+      },
+    ],
+    generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+  });
+  const image = payload.candidates?.[0]?.content?.parts?.find((part) => part.inlineData)?.inlineData;
+  if (!image?.data) throw new Error("Gemini did not return a diagram image.");
+  const mimeType = image.mimeType || "image/png";
+  return { mimeType, dataUrl: `data:${mimeType};base64,${image.data}` };
+}

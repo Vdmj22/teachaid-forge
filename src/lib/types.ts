@@ -23,6 +23,8 @@ export interface Question {
   difficulty: Difficulty;
   questionType: QuestionType;
   solution?: string | undefined;
+  diagramDataUrl?: string | undefined;
+  diagramMimeType?: string | undefined;
   createdAt: number;
 }
 
