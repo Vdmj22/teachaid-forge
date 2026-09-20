@@ -30,7 +30,6 @@ import {
   DIFFICULTIES,
   SUBJECTS,
   type Difficulty,
-  type ExtractedQuestion,
   type Question,
 } from "@/lib/types";
 

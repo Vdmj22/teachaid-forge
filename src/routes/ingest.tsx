@@ -14,7 +14,6 @@ import {
   DIFFICULTIES,
   SUBJECTS,
   type Difficulty,
-  type ExtractedQuestion,
   type ReviewItem,
 } from "@/lib/types";
 
