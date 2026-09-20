@@ -1,0 +1,46 @@
+import { Link } from "@tanstack/react-router";
+import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate } from "lucide-react";
+import type { ReactNode } from "react";
+
+const NAV = [
+  { to: "/", label: "Question Bank", icon: FileStack },
+  { to: "/ingest", label: "Ingestion Terminal", icon: ScanLine },
+  { to: "/designer", label: "Paper Designer", icon: LayoutTemplate },
+] as const;
+
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="no-print sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-4 px-5 py-3">
+          <Link to="/" className="flex items-center gap-2">
+            <span className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <BookOpenCheck className="size-5" />
+            </span>
+            <span className="font-display text-lg font-bold tracking-tight">
+              ExamForge <span className="text-primary">Studio</span>
+            </span>
+          </Link>
+          <nav className="flex flex-1 flex-wrap items-center gap-1">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <Link
+                key={to}
+                to={to}
+                activeOptions={{ exact: to === "/" }}
+                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
+                activeProps={{ className: "bg-secondary text-secondary-foreground" }}
+              >
+                <Icon className="size-4" />
+                {label}
+              </Link>
+            ))}
+          </nav>
+          <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
+            Guest mode · saved on this device
+          </span>
+        </div>
+      </header>
+      <main className="mx-auto max-w-[1400px] px-5 py-6">{children}</main>
+    </div>
+  );
+}

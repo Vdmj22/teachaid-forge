@@ -1,0 +1,93 @@
+export type Difficulty = "Easy" | "Medium" | "Hard";
+
+export type QuestionType =
+  | "MCQ"
+  | "Assertion-Reasoning"
+  | "Short Answer"
+  | "Long Answer"
+  | "Case Study"
+  | "Fill in the Blanks"
+  | "True/False";
+
+export interface Question {
+  id: string;
+  content: string;
+  options: string[];
+  figureDescription: string;
+  subject: string;
+  classLevel: string;
+  board: string;
+  year: string;
+  chapter: string;
+  marks: number;
+  difficulty: Difficulty;
+  questionType: QuestionType;
+  solution?: string | undefined;
+  createdAt: number;
+}
+
+export interface ExtractedQuestion {
+  content: string;
+  options: string[];
+  figureDescription: string;
+  chapter: string;
+  marks: number;
+  difficulty: Difficulty;
+  questionType: QuestionType;
+}
+
+export type DuplicateStatus = "EXACT" | "SIMILAR" | "VARIANT" | "UNIQUE";
+
+export interface ReviewItem extends ExtractedQuestion {
+  tempId: string;
+  selected: boolean;
+  status: DuplicateStatus;
+  matchId?: string | undefined;
+  matchPreview?: string | undefined;
+}
+
+export type SectionKey = "A" | "B" | "C" | "D" | "E";
+
+export interface PaperConfig {
+  school: string;
+  examTitle: string;
+  subject: string;
+  classLevel: string;
+  time: string;
+  maxMarks: string;
+  instructions: string;
+  watermark: string;
+}
+
+export interface WorksheetState {
+  config: PaperConfig;
+  sections: Record<SectionKey, string[]>;
+}
+
+export const SECTION_META: Record<SectionKey, { title: string; hint: string; marks: number[] }> = {
+  A: { title: "Section A", hint: "1-Mark MCQ & Assertion-Reasoning", marks: [1] },
+  B: { title: "Section B", hint: "2-Mark Short Answer", marks: [2] },
+  C: { title: "Section C", hint: "3-Mark Short Answer", marks: [3] },
+  D: { title: "Section D", hint: "5-Mark Long Answer", marks: [5] },
+  E: { title: "Section E", hint: "4-Mark Case-based Integrated", marks: [4] },
+};
+
+export const SECTION_KEYS: SectionKey[] = ["A", "B", "C", "D", "E"];
+
+export const SUBJECTS = [
+  "Mathematics",
+  "Physics",
+  "Chemistry",
+  "Biology",
+  "Science",
+  "English",
+  "Social Science",
+  "Computer Science",
+  "Economics",
+];
+
+export const CLASS_LEVELS = ["Class 9", "Class 10", "Class 11", "Class 12"];
+
+export const BOARDS = ["CBSE", "ICSE", "State Board", "JEE", "NEET"];
+
+export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
