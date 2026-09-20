@@ -22,7 +22,7 @@ export interface Question {
   marks: number;
   difficulty: Difficulty;
   questionType: QuestionType;
-  solution?: string;
+  solution?: string | undefined;
   createdAt: number;
 }
 
@@ -42,8 +42,8 @@ export interface ReviewItem extends ExtractedQuestion {
   tempId: string;
   selected: boolean;
   status: DuplicateStatus;
-  matchId?: string;
-  matchPreview?: string;
+  matchId?: string | undefined;
+  matchPreview?: string | undefined;
 }
 
 export type SectionKey = "A" | "B" | "C" | "D" | "E";

@@ -146,7 +146,7 @@ function BankPage() {
           marks: item.marks,
           chapter: item.chapter,
         },
-      })) as ExtractedQuestion[];
+      }));
       addQuestions(
         generated.map((g) => ({
           content: g.content,

@@ -88,7 +88,7 @@ function IngestPage() {
     try {
       const extracted = (await runExtract({
         data: { text, files, subject, classLevel, board, year },
-      })) as ExtractedQuestion[];
+      }));
 
       const existing = getQuestions();
       const reviewed: ReviewItem[] = extracted.map((q, i) => {

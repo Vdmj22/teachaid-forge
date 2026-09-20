@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import type { ExtractedQuestion } from "./types";
 
 const EXTRACTION_RULES = `You are a strict CBSE/ICSE academic question extraction engine.
 Rules you must always follow:
@@ -84,7 +85,7 @@ export const extractQuestions = createServerFn({ method: "POST" })
       }
     }
 
-    const result = await callStructured<{ questions: unknown[] }>({
+    const result = await callStructured<{ questions: ExtractedQuestion[] }>({
       instructions: EXTRACTION_RULES,
       input: [{ role: "user", content }],
       schemaName: "extracted_questions",
@@ -131,7 +132,7 @@ export const suggestSimilar = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SimilarInput.parse(input))
   .handler(async ({ data }) => {
     const { callStructured } = await import("./ai-gateway.server");
-    const result = await callStructured<{ questions: unknown[] }>({
+    const result = await callStructured<{ questions: ExtractedQuestion[] }>({
       instructions: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
       input: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
       schemaName: "similar_questions",
