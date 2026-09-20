@@ -1,0 +1,420 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, X } from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { MathText } from "@/components/MathText";
+import { exportDocx } from "@/lib/export.functions";
+import {
+  clearWorksheet,
+  moveInSection,
+  moveToSection,
+  removeFromWorksheet,
+  setPaperConfig,
+  useQuestions,
+  useWorksheet,
+} from "@/lib/store";
+import { SECTION_KEYS, SECTION_META, type Question, type SectionKey } from "@/lib/types";
+
+export const Route = createFileRoute("/designer")({
+  head: () => ({
+    meta: [
+      { title: "Paper Designer · ExamForge Studio" },
+      {
+        name: "description",
+        content:
+          "Assemble CBSE-pattern exam papers in Sections A to E, track marks live and export print-ready PDF or Word files.",
+      },
+      { property: "og:title", content: "Paper Designer · ExamForge Studio" },
+      {
+        property: "og:description",
+        content: "Build Section A–E exam papers and export print-ready PDF or Word files.",
+      },
+    ],
+  }),
+  component: DesignerPage,
+});
+
+const fieldClass =
+  "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
+
+function DesignerPage() {
+  const questions = useQuestions();
+  const worksheet = useWorksheet();
+  const runDocx = useServerFn(exportDocx);
+  const [tab, setTab] = useState<"build" | "preview" | "key">("build");
+  const [exporting, setExporting] = useState(false);
+
+  const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
+
+  const sectionQuestions = useMemo(() => {
+    const out = {} as Record<SectionKey, Question[]>;
+    SECTION_KEYS.forEach((key) => {
+      out[key] = worksheet.sections[key]
+        .map((id) => byId.get(id))
+        .filter((q): q is Question => Boolean(q));
+    });
+    return out;
+  }, [worksheet.sections, byId]);
+
+  const totalMarks = SECTION_KEYS.reduce(
+    (sum, key) => sum + sectionQuestions[key].reduce((s, q) => s + q.marks, 0),
+    0,
+  );
+  const totalQuestions = SECTION_KEYS.reduce((n, key) => n + sectionQuestions[key].length, 0);
+  const estimatedMinutes = Math.round(totalMarks * 1.8);
+
+  function buildExportPayload() {
+    let number = 0;
+    return {
+      title: worksheet.config.examTitle || "Exam Paper",
+      school: worksheet.config.school,
+      meta: [
+        worksheet.config.subject,
+        worksheet.config.classLevel,
+        `Time: ${worksheet.config.time}`,
+        `Max Marks: ${worksheet.config.maxMarks}`,
+      ],
+      instructions: worksheet.config.instructions,
+      sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
+        heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
+        questions: sectionQuestions[k].map((q) => {
+          number += 1;
+          return {
+            number,
+            content: [q.content, ...q.options].join("\n"),
+            marks: q.marks,
+          };
+        }),
+      })),
+    };
+  }
+
+  async function handleDocx() {
+    if (totalQuestions === 0) {
+      toast.error("Add some questions to the paper first.");
+      return;
+    }
+    setExporting(true);
+    try {
+      const { fileName, base64 } = await runDocx({ data: buildExportPayload() });
+      const link = document.createElement("a");
+      link.href = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64}`;
+      link.download = fileName;
+      link.click();
+      toast.success("Word file downloaded.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <AppShell>
+      <div className="no-print mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold">Paper Designer</h1>
+          <p className="text-sm text-muted-foreground">
+            {totalQuestions} questions · {totalMarks} marks · about {estimatedMinutes} minutes
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(["build", "preview", "key"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`rounded-md px-3 py-2 text-sm font-medium ${
+                tab === t
+                  ? "bg-primary text-primary-foreground"
+                  : "border border-input hover:bg-muted"
+              }`}
+            >
+              {t === "build" ? "Build" : t === "preview" ? "Print preview" : "Answer key"}
+            </button>
+          ))}
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <Printer className="size-4" /> Print / PDF
+          </button>
+          <button
+            onClick={() => void handleDocx()}
+            disabled={exporting}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-60"
+          >
+            {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
+            Word (.docx)
+          </button>
+        </div>
+      </div>
+
+      {tab === "build" && (
+        <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <aside className="no-print space-y-3 rounded-xl border border-border bg-card p-4 shadow-paper">
+            <h2 className="font-display text-base font-bold">Paper configuration</h2>
+            <Field
+              label="School / institution"
+              value={worksheet.config.school}
+              onChange={(v) => setPaperConfig({ school: v })}
+            />
+            <Field
+              label="Exam title"
+              value={worksheet.config.examTitle}
+              onChange={(v) => setPaperConfig({ examTitle: v })}
+            />
+            <Field
+              label="Subject"
+              value={worksheet.config.subject}
+              onChange={(v) => setPaperConfig({ subject: v })}
+            />
+            <Field
+              label="Class"
+              value={worksheet.config.classLevel}
+              onChange={(v) => setPaperConfig({ classLevel: v })}
+            />
+            <Field
+              label="Time allowed"
+              value={worksheet.config.time}
+              onChange={(v) => setPaperConfig({ time: v })}
+            />
+            <Field
+              label="Maximum marks"
+              value={worksheet.config.maxMarks}
+              onChange={(v) => setPaperConfig({ maxMarks: v })}
+            />
+            <Field
+              label="Watermark (optional)"
+              value={worksheet.config.watermark}
+              onChange={(v) => setPaperConfig({ watermark: v })}
+            />
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                General instructions
+              </label>
+              <textarea
+                rows={7}
+                value={worksheet.config.instructions}
+                onChange={(e) => setPaperConfig({ instructions: e.target.value })}
+                className={fieldClass}
+              />
+            </div>
+            <button
+              onClick={() => {
+                clearWorksheet();
+                toast.success("Paper cleared.");
+              }}
+              className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+            >
+              Clear all sections
+            </button>
+          </aside>
+
+          <div className="space-y-4">
+            {totalQuestions === 0 && (
+              <div className="rounded-xl border border-dashed border-border bg-card p-10 text-center">
+                <h2 className="font-display text-lg font-bold">No questions added yet</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Open the{" "}
+                  <Link to="/" className="text-primary underline">
+                    question bank
+                  </Link>{" "}
+                  and use “Add to worksheet”. Questions land in the right section automatically.
+                </p>
+              </div>
+            )}
+            {SECTION_KEYS.map((key) => (
+              <section key={key} className="rounded-xl border border-border bg-card shadow-paper">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                  <div>
+                    <h2 className="font-display text-base font-bold">{SECTION_META[key].title}</h2>
+                    <p className="text-xs text-muted-foreground">{SECTION_META[key].hint}</p>
+                  </div>
+                  <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                    {sectionQuestions[key].length} Q ·{" "}
+                    {sectionQuestions[key].reduce((s, q) => s + q.marks, 0)} marks
+                  </span>
+                </header>
+                <ul className="divide-y divide-border">
+                  {sectionQuestions[key].map((q, index) => (
+                    <li key={q.id} className="flex gap-3 p-4">
+                      <div className="flex flex-col gap-1">
+                        <button
+                          onClick={() => moveInSection(key, index, -1)}
+                          className="rounded border border-input p-1 hover:bg-muted"
+                          aria-label="Move up"
+                        >
+                          <ArrowUp className="size-3.5" />
+                        </button>
+                        <button
+                          onClick={() => moveInSection(key, index, 1)}
+                          className="rounded border border-input p-1 hover:bg-muted"
+                          aria-label="Move down"
+                        >
+                          <ArrowDown className="size-3.5" />
+                        </button>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <MathText className="text-sm">{q.content}</MathText>
+                        {q.options.map((o, i) => (
+                          <MathText key={i} className="text-sm">
+                            {o}
+                          </MathText>
+                        ))}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                          {q.marks} m
+                        </span>
+                        <select
+                          value={key}
+                          onChange={(e) => moveToSection(q.id, e.target.value as SectionKey)}
+                          className="rounded border border-input bg-card px-1.5 py-1 text-xs"
+                        >
+                          {SECTION_KEYS.map((s) => (
+                            <option key={s} value={s}>
+                              Section {s}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => removeFromWorksheet(q.id)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label="Remove question"
+                        >
+                          <X className="size-4" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                  {sectionQuestions[key].length === 0 && (
+                    <li className="px-4 py-6 text-center text-xs text-muted-foreground">
+                      Empty section
+                    </li>
+                  )}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab !== "build" && (
+        <PaperSheet
+          answerKey={tab === "key"}
+          config={worksheet.config}
+          sectionQuestions={sectionQuestions}
+        />
+      )}
+    </AppShell>
+  );
+}
+
+function PaperSheet({
+  config,
+  sectionQuestions,
+  answerKey,
+}: {
+  config: ReturnType<typeof useWorksheet>["config"];
+  sectionQuestions: Record<SectionKey, Question[]>;
+  answerKey: boolean;
+}) {
+  let number = 0;
+  return (
+    <div className="print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper">
+      {config.watermark && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="rotate-[-30deg] font-display text-6xl font-bold text-foreground/5">
+            {config.watermark}
+          </span>
+        </div>
+      )}
+      <header className="border-b border-foreground/20 pb-4 text-center">
+        {config.school && (
+          <h1 className="font-display text-xl font-bold uppercase">{config.school}</h1>
+        )}
+        <h2 className="font-display text-lg font-bold">
+          {config.examTitle}
+          {answerKey ? " — Marking Scheme" : ""}
+        </h2>
+        <p className="mt-1 text-sm">
+          {config.subject} · {config.classLevel}
+        </p>
+        <div className="mt-2 flex justify-between text-sm font-semibold">
+          <span>Time Allowed: {config.time}</span>
+          <span>Maximum Marks: {config.maxMarks}</span>
+        </div>
+      </header>
+
+      {!answerKey && config.instructions && (
+        <section className="mt-4 text-sm">
+          <h3 className="font-display font-bold">General Instructions</h3>
+          <div className="mt-1 whitespace-pre-line text-[13px]">{config.instructions}</div>
+        </section>
+      )}
+
+      {SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((key) => (
+        <section key={key} className="mt-6">
+          <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
+            {SECTION_META[key].title} — {SECTION_META[key].hint}
+          </h3>
+          <ol className="space-y-4">
+            {sectionQuestions[key].map((q) => {
+              number += 1;
+              return (
+                <li key={q.id} className="print-question flex gap-3 text-[14px]">
+                  <span className="font-semibold">{number}.</span>
+                  <div className="min-w-0 flex-1">
+                    <MathText>{q.content}</MathText>
+                    {q.options.map((o, i) => (
+                      <MathText key={i}>{o}</MathText>
+                    ))}
+                    {q.figureDescription && (
+                      <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
+                    )}
+                    {answerKey && (
+                      <div className="mt-2 rounded border border-foreground/15 bg-muted/60 p-2 text-[13px]">
+                        {q.solution ? (
+                          <MathText>{q.solution}</MathText>
+                        ) : (
+                          <span className="italic text-muted-foreground">
+                            No solution yet — generate one from the question bank.
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 font-semibold">[{q.marks}]</span>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      ))}
+
+      <footer className="mt-8 border-t border-foreground/20 pt-3 text-center text-xs text-muted-foreground">
+        <Download className="mx-auto mb-1 hidden size-3" />
+        End of {answerKey ? "marking scheme" : "question paper"}
+      </footer>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="mb-1 block text-xs font-medium text-muted-foreground">{label}</label>
+      <input value={value} onChange={(e) => onChange(e.target.value)} className={fieldClass} />
+    </div>
+  );
+}
