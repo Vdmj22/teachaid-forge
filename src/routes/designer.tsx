@@ -85,6 +85,7 @@ function DesignerPage() {
             number,
             content: [q.content, ...q.options].join("\n"),
             marks: q.marks,
+            diagramDataUrl: q.diagramDataUrl,
           };
         }),
       })),
@@ -371,9 +372,15 @@ function PaperSheet({
                     {q.options.map((o, i) => (
                       <MathText key={i}>{o}</MathText>
                     ))}
-                    {q.figureDescription && (
+                    {q.diagramDataUrl ? (
+                      <img
+                        src={q.diagramDataUrl}
+                        alt={q.figureDescription || "Question diagram"}
+                        className="mx-auto mt-2 max-h-64 max-w-full object-contain"
+                      />
+                    ) : q.figureDescription ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
-                    )}
+                    ) : null}
                     {answerKey && (
                       <div className="mt-2 rounded border border-foreground/15 bg-muted/60 p-2 text-[13px]">
                         {q.solution ? (

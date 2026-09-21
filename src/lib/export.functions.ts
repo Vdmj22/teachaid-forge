@@ -10,7 +10,12 @@ const DocxInput = z.object({
     z.object({
       heading: z.string(),
       questions: z.array(
-        z.object({ number: z.number(), content: z.string(), marks: z.number() }),
+        z.object({
+          number: z.number(),
+          content: z.string(),
+          marks: z.number(),
+          diagramDataUrl: z.string().optional(),
+        }),
       ),
     }),
   ),
@@ -19,7 +24,7 @@ const DocxInput = z.object({
 export const exportDocx = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => DocxInput.parse(input))
   .handler(async ({ data }) => {
-    const { Document, Packer, Paragraph, TextRun, AlignmentType } = await import("docx");
+    const { Document, Packer, Paragraph, TextRun, AlignmentType, ImageRun } = await import("docx");
 
     const children: InstanceType<typeof Paragraph>[] = [];
 
@@ -68,6 +73,24 @@ export const exportDocx = createServerFn({ method: "POST" })
           }),
         );
         lines.slice(1).forEach((line) => children.push(new Paragraph({ text: line })));
+        if (q.diagramDataUrl) {
+          const match = q.diagramDataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/);
+          if (match?.[2]) {
+            const binary = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
+            children.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  new ImageRun({
+                    data: binary,
+                    transformation: { width: 360, height: 240 },
+                    type: match[1] === "png" ? "png" : "jpg",
+                  }),
+                ],
+              }),
+            );
+          }
+        }
       }
     }
 

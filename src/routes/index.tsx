@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
   BrainCircuit,
   Copy,
+  ImageIcon,
   Loader2,
   Pencil,
   PlusCircle,
@@ -14,7 +15,12 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
-import { generateSolution, refineQuestions, suggestSimilar } from "@/lib/ai.functions";
+import {
+  generateQuestionDiagram,
+  generateSolution,
+  refineQuestions,
+  suggestSimilar,
+} from "@/lib/ai.functions";
 import {
   addQuestions,
   addToWorksheet,
@@ -67,6 +73,7 @@ function BankPage() {
   const runSolution = useServerFn(generateSolution);
   const runSimilar = useServerFn(suggestSimilar);
   const runRefine = useServerFn(refineQuestions);
+  const runDiagram = useServerFn(generateQuestionDiagram);
 
   const [query, setQuery] = useState("");
   const [subject, setSubject] = useState("All");
@@ -164,6 +171,28 @@ function BankPage() {
       toast.success(`${generated.length} similar questions added.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create similar questions.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDiagram(item: Question) {
+    if (!item.figureDescription.trim()) {
+      toast.error("Add a figure description before generating a diagram.");
+      return;
+    }
+    setBusyId(item.id);
+    try {
+      const diagram = await runDiagram({
+        data: { content: item.content, figureDescription: item.figureDescription },
+      });
+      updateQuestion(item.id, {
+        diagramDataUrl: diagram.dataUrl,
+        diagramMimeType: diagram.mimeType,
+      });
+      toast.success("Diagram generated and saved with the question.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not generate the diagram.");
     } finally {
       setBusyId(null);
     }
@@ -357,6 +386,13 @@ function BankPage() {
                   Figure: {item.figureDescription}
                 </p>
               )}
+              {item.diagramDataUrl && (
+                <img
+                  src={item.diagramDataUrl}
+                  alt={item.figureDescription || "Generated question diagram"}
+                  className="mt-3 max-h-64 w-full rounded-md border border-border bg-card object-contain p-2"
+                />
+              )}
               {item.solution && (
                 <details className="mt-3 rounded-md border border-border p-3">
                   <summary className="cursor-pointer text-sm font-semibold text-primary">
@@ -380,6 +416,14 @@ function BankPage() {
                   label="3 similar"
                   spinning={false}
                 />
+                {item.figureDescription && (
+                  <Action
+                    onClick={() => void handleDiagram(item)}
+                    icon={busyId === item.id ? Loader2 : ImageIcon}
+                    label={item.diagramDataUrl ? "Regenerate diagram" : "Generate diagram"}
+                    spinning={busyId === item.id}
+                  />
+                )}
                 <a
                   href={`https://www.google.com/search?q=${encodeURIComponent(item.content.replace(/\$/g, "").slice(0, 200))}`}
                   target="_blank"
