@@ -24,6 +24,10 @@ export const Route = createFileRoute("/api/gemini/action")({
     handlers: {
       POST: async ({ request }) => {
         try {
+          const origin = request.headers.get("origin");
+          if (origin && origin !== new URL(request.url).origin) {
+            return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+          }
           const parsed = RequestSchema.safeParse(await request.json());
           if (!parsed.success) {
             return Response.json({ error: "Invalid Gemini action request." }, { status: 400 });
