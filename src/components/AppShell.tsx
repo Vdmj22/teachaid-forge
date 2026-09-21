@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate } from "lucide-react";
+import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTheme } from "@/lib/theme";
 
 const NAV = [
   { to: "/", label: "Question Bank", icon: FileStack },
