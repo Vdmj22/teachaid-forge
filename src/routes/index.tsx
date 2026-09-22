@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   BrainCircuit,
   Copy,
+  FileDown,
   ImageIcon,
   Loader2,
   Pencil,
@@ -12,7 +13,13 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
+import {
+  downloadTextFile,
+  markdownToQuestions,
+  questionsToMarkdown,
+} from "@/lib/markdown";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
