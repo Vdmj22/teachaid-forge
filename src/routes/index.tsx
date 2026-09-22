@@ -129,6 +129,45 @@ function BankPage() {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((q) => selected.includes(q.id));
+
+  function toggleSelectAll() {
+    setSelected(allFilteredSelected ? [] : filtered.map((q) => q.id));
+  }
+
+  function addManyToWorksheet(items: Question[]) {
+    if (items.length === 0) {
+      toast.error("No questions to add.");
+      return;
+    }
+    items.forEach((q) => addToWorksheet(q));
+    toast.success(`${items.length} questions added to the worksheet.`);
+  }
+
+  function exportMarkdown(items: Question[]) {
+    if (items.length === 0) {
+      toast.error("No questions to export.");
+      return;
+    }
+    downloadTextFile(`examforge-questions-${Date.now()}.md`, questionsToMarkdown(items));
+    toast.success(`${items.length} questions exported as Markdown.`);
+  }
+
+  async function importMarkdown(file: File) {
+    try {
+      const parsed = markdownToQuestions(await file.text());
+      if (parsed.length === 0) {
+        toast.error("No questions found in that Markdown file.");
+        return;
+      }
+      addQuestions(parsed);
+      toast.success(`${parsed.length} questions imported from Markdown.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not read that file.");
+    }
+  }
+
   async function handleSolution(item: Question) {
     setBusyId(item.id);
     try {
