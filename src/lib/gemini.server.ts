@@ -1,6 +1,6 @@
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
-const TEXT_MODEL = "gemini-2.5-flash";
-const IMAGE_MODEL = "gemini-2.5-flash-image";
+const TEXT_MODEL = "gemini-3.6-flash";
+const IMAGE_MODEL = "gemini-3.1-flash-image";
 
 type GeminiPart = {
   text?: string;
@@ -15,7 +15,7 @@ type GeminiResponse = {
 export type GeminiFile = { name: string; mimeType: string; dataUrl: string };
 
 function getApiKey() {
-  const key = process.env["GEMINI_API_KEY"];
+  const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini is not connected. Add GEMINI_API_KEY to run this action.");
   return key;
 }
