@@ -149,6 +149,12 @@ function DesignerPage() {
             {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
             Word (.docx)
           </button>
+          <button
+            onClick={handleMarkdown}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <Download className="size-4" /> Markdown (.md)
+          </button>
         </div>
       </div>
 
