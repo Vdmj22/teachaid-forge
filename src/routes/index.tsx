@@ -319,6 +319,18 @@ function BankPage() {
             Re-tag chapter
           </button>
           <button
+            onClick={() => addManyToWorksheet(questions.filter((q) => selected.includes(q.id)))}
+            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <PlusCircle className="size-4" /> Add to worksheet
+          </button>
+          <button
+            onClick={() => exportMarkdown(questions.filter((q) => selected.includes(q.id)))}
+            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <FileDown className="size-4" /> Export .md
+          </button>
+          <button
             onClick={() => void handleBatchRefine()}
             disabled={batchBusy}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted disabled:opacity-60"
