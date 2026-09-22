@@ -240,7 +240,30 @@ function BankPage() {
             {questions.length} questions stored · {filtered.length} matching your filters
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".md,.markdown,text/markdown"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void importMarkdown(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            <Upload className="size-4" /> Import .md
+          </button>
+          <button
+            onClick={() => exportMarkdown(filtered)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            <FileDown className="size-4" /> Export .md
+          </button>
           <Link
             to="/ingest"
             className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
