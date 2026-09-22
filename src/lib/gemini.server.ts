@@ -1,6 +1,6 @@
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
-const TEXT_MODEL = "gemini-2.5-flash";
-const IMAGE_MODEL = "gemini-2.5-flash-image";
+const TEXT_MODEL = "gemini-3.6-flash";
+const IMAGE_MODEL = "gemini-3.1-flash-image";
 
 type GeminiPart = {
   text?: string;
@@ -15,7 +15,7 @@ type GeminiResponse = {
 export type GeminiFile = { name: string; mimeType: string; dataUrl: string };
 
 function getApiKey() {
-  const key = process.env["GEMINI_API_KEY"];
+  const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini is not connected. Add GEMINI_API_KEY to run this action.");
   return key;
 }
@@ -57,6 +57,21 @@ async function requestGemini(model: string, body: Record<string, unknown>) {
   return payload;
 }
 
+const SCHEMA_DROP = new Set(["additionalProperties", "$schema", "definitions", "$defs", "exclusiveMinimum", "exclusiveMaximum", "default", "examples"]);
+
+function sanitizeSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeSchema);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SCHEMA_DROP.has(key)) continue;
+      out[key] = sanitizeSchema(val);
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function generateStructured<T>({
   instruction,
   prompt,
@@ -73,7 +88,7 @@ export async function generateStructured<T>({
     contents: [{ role: "user", parts: [{ text: prompt }, ...files.map(dataPart)] }],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: schema,
+      responseSchema: sanitizeSchema(schema),
     },
   });
   const text = payload.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
