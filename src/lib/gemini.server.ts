@@ -73,7 +73,7 @@ export async function generateStructured<T>({
     contents: [{ role: "user", parts: [{ text: prompt }, ...files.map(dataPart)] }],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: schema,
+      responseSchema: sanitizeSchema(schema),
     },
   });
   const text = payload.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
