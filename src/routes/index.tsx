@@ -342,6 +342,45 @@ function BankPage() {
         </div>
       )}
 
+      {filtered.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAll}
+              className="size-4 accent-[oklch(0.42_0.082_196)]"
+            />
+            Select all {filtered.length} shown
+            {chapter !== "All" ? ` in “${chapter}”` : ""}
+          </label>
+          <button
+            onClick={() => addManyToWorksheet(filtered)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-1.5 hover:bg-muted"
+          >
+            <PlusCircle className="size-4" />
+            Add all shown to worksheet
+          </button>
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const topic = e.target.value;
+              if (!topic) return;
+              addManyToWorksheet(questions.filter((q) => q.chapter === topic));
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Add a whole topic…</option>
+            {chapters.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
           <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
