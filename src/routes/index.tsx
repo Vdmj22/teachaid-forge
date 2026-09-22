@@ -93,6 +93,7 @@ function BankPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Question | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const years = useMemo(
     () => Array.from(new Set(questions.map((q) => q.year).filter(Boolean))).sort(),
