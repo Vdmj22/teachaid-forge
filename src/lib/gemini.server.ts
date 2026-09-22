@@ -57,6 +57,21 @@ async function requestGemini(model: string, body: Record<string, unknown>) {
   return payload;
 }
 
+const SCHEMA_DROP = new Set(["additionalProperties", "$schema", "definitions", "$defs", "exclusiveMinimum", "exclusiveMaximum", "default", "examples"]);
+
+function sanitizeSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeSchema);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SCHEMA_DROP.has(key)) continue;
+      out[key] = sanitizeSchema(val);
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function generateStructured<T>({
   instruction,
   prompt,
