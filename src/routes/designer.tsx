@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, X } from "luc
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
+import { downloadTextFile } from "@/lib/markdown";
 import {
   clearWorksheet,
   moveInSection,
@@ -92,6 +93,32 @@ function DesignerPage() {
     };
   }
 
+  function handleMarkdown() {
+    if (totalQuestions === 0) {
+      toast.error("Add some questions to the paper first.");
+      return;
+    }
+    const payload = buildExportPayload();
+    const lines = [
+      `# ${payload.title}`,
+      payload.school ? `**${payload.school}**` : "",
+      "",
+      payload.meta.join(" · "),
+      "",
+      "## General Instructions",
+      payload.instructions,
+      "",
+    ];
+    payload.sections.forEach((section) => {
+      lines.push(`## ${section.heading}`, "");
+      section.questions.forEach((q) => {
+        lines.push(`**${q.number}.** ${q.content}  \n_[${q.marks} mark${q.marks === 1 ? "" : "s"}]_`, "");
+      });
+    });
+    downloadTextFile(`${payload.title.replace(/[^\w-]+/g, "-")}.md`, lines.join("\n"));
+    toast.success("Markdown file downloaded.");
+  }
+
   async function handleDocx() {
     if (totalQuestions === 0) {
       toast.error("Add some questions to the paper first.");
@@ -148,6 +175,12 @@ function DesignerPage() {
           >
             {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
             Word (.docx)
+          </button>
+          <button
+            onClick={handleMarkdown}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <Download className="size-4" /> Markdown (.md)
           </button>
         </div>
       </div>

@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   BrainCircuit,
   Copy,
+  FileDown,
   ImageIcon,
   Loader2,
   Pencil,
@@ -12,7 +13,13 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
+import {
+  downloadTextFile,
+  markdownToQuestions,
+  questionsToMarkdown,
+} from "@/lib/markdown";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
@@ -86,6 +93,7 @@ function BankPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Question | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const years = useMemo(
     () => Array.from(new Set(questions.map((q) => q.year).filter(Boolean))).sort(),
@@ -119,6 +127,45 @@ function BankPage() {
 
   function toggle(id: string) {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((q) => selected.includes(q.id));
+
+  function toggleSelectAll() {
+    setSelected(allFilteredSelected ? [] : filtered.map((q) => q.id));
+  }
+
+  function addManyToWorksheet(items: Question[]) {
+    if (items.length === 0) {
+      toast.error("No questions to add.");
+      return;
+    }
+    items.forEach((q) => addToWorksheet(q));
+    toast.success(`${items.length} questions added to the worksheet.`);
+  }
+
+  function exportMarkdown(items: Question[]) {
+    if (items.length === 0) {
+      toast.error("No questions to export.");
+      return;
+    }
+    downloadTextFile(`examforge-questions-${Date.now()}.md`, questionsToMarkdown(items));
+    toast.success(`${items.length} questions exported as Markdown.`);
+  }
+
+  async function importMarkdown(file: File) {
+    try {
+      const parsed = markdownToQuestions(await file.text());
+      if (parsed.length === 0) {
+        toast.error("No questions found in that Markdown file.");
+        return;
+      }
+      addQuestions(parsed);
+      toast.success(`${parsed.length} questions imported from Markdown.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not read that file.");
+    }
   }
 
   async function handleSolution(item: Question) {
@@ -233,7 +280,30 @@ function BankPage() {
             {questions.length} questions stored · {filtered.length} matching your filters
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".md,.markdown,text/markdown"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void importMarkdown(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            <Upload className="size-4" /> Import .md
+          </button>
+          <button
+            onClick={() => exportMarkdown(filtered)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            <FileDown className="size-4" /> Export .md
+          </button>
           <Link
             to="/ingest"
             className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
@@ -312,6 +382,18 @@ function BankPage() {
             Re-tag chapter
           </button>
           <button
+            onClick={() => addManyToWorksheet(questions.filter((q) => selected.includes(q.id)))}
+            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <PlusCircle className="size-4" /> Add to worksheet
+          </button>
+          <button
+            onClick={() => exportMarkdown(questions.filter((q) => selected.includes(q.id)))}
+            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <FileDown className="size-4" /> Export .md
+          </button>
+          <button
             onClick={() => void handleBatchRefine()}
             disabled={batchBusy}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted disabled:opacity-60"
@@ -332,6 +414,45 @@ function BankPage() {
           <button onClick={() => setSelected([])} className="ml-auto text-muted-foreground">
             Clear selection
           </button>
+        </div>
+      )}
+
+      {filtered.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAll}
+              className="size-4 accent-[oklch(0.42_0.082_196)]"
+            />
+            Select all {filtered.length} shown
+            {chapter !== "All" ? ` in “${chapter}”` : ""}
+          </label>
+          <button
+            onClick={() => addManyToWorksheet(filtered)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-1.5 hover:bg-muted"
+          >
+            <PlusCircle className="size-4" />
+            Add all shown to worksheet
+          </button>
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const topic = e.target.value;
+              if (!topic) return;
+              addManyToWorksheet(questions.filter((q) => q.chapter === topic));
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Add a whole topic…</option>
+            {chapters.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
