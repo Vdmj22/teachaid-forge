@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, X } from "luc
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
+import { downloadTextFile } from "@/lib/markdown";
 import {
   clearWorksheet,
   moveInSection,
