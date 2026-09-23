@@ -33,15 +33,19 @@ function dataPart(file: GeminiFile) {
 
 async function requestGemini(model: string, body: Record<string, unknown>) {
   const key = getApiKey();
+  const attempts = 5;
   let response: Response | undefined;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     response = await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent?key=${key}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (response.ok || (response.status !== 429 && response.status < 500)) break;
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 700 * 2 ** attempt));
+    if (attempt < attempts - 1) {
+      const wait = 800 * 2 ** attempt + Math.random() * 400;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   if (!response) throw new Error("Gemini did not return a response.");
@@ -49,6 +53,9 @@ async function requestGemini(model: string, body: Record<string, unknown>) {
   if (!response.ok) {
     const detail = payload.error?.message || `Request failed with status ${response.status}.`;
     if (response.status === 429) throw new Error(`Gemini quota is currently exhausted. ${detail}`);
+    if (response.status === 503 || /high demand|overloaded/i.test(detail)) {
+      throw new Error("Gemini is busy right now. It was retried a few times — please try again in a minute.");
+    }
     if (response.status === 400 && /api key/i.test(detail)) {
       throw new Error("The Gemini API key is invalid or cannot use the selected model.");
     }
