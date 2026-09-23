@@ -126,7 +126,14 @@ function DesignerPage() {
     }
     setExporting(true);
     try {
-      const { fileName, base64 } = await runDocx({ data: buildExportPayload() });
+      const { toPngDataUrl } = await import("@/lib/diagram");
+      const payload = buildExportPayload();
+      for (const section of payload.sections) {
+        for (const q of section.questions) {
+          if (q.diagramDataUrl) q.diagramDataUrl = await toPngDataUrl(q.diagramDataUrl);
+        }
+      }
+      const { fileName, base64 } = await runDocx({ data: payload });
       const link = document.createElement("a");
       link.href = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64}`;
       link.download = fileName;
