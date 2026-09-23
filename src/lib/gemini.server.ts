@@ -31,9 +31,8 @@ function dataPart(file: GeminiFile) {
   };
 }
 
-async function requestGemini(model: string, body: Record<string, unknown>) {
+async function requestGemini(model: string, body: Record<string, unknown>, attempts = 5) {
   const key = getApiKey();
-  const attempts = 5;
   let response: Response | undefined;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     response = await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent?key=${key}`, {
