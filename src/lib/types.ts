@@ -78,6 +78,7 @@ export const SECTION_KEYS: SectionKey[] = ["A", "B", "C", "D", "E"];
 
 export const SUBJECTS = [
   "Mathematics",
+  "Applied Mathematics",
   "Physics",
   "Chemistry",
   "Biology",
