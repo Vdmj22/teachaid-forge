@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Loader2, Sparkles, Trash2, Upload, Check } from "lucide-react";
+import { AlertCircle, Loader2, Sparkles, Trash2, Upload, Check } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
@@ -56,6 +56,7 @@ function IngestPage() {
   const [year, setYear] = useState("2025");
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<ReviewItem[]>([]);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
 
   async function onFiles(list: FileList | null) {
     if (!list) return;
@@ -83,11 +84,18 @@ function IngestPage() {
       toast.error("Paste some questions or add a file first.");
       return;
     }
+    setExtractionError(null);
     setLoading(true);
     try {
-      const extracted = (await runExtract({
+      const result = await runExtract({
         data: { text, files, subject, classLevel, board, year },
-      }));
+      });
+      if (result.error) {
+        setExtractionError(result.error);
+        toast.error(result.error);
+        return;
+      }
+      const extracted = result.questions;
 
       const existing = getQuestions();
       const reviewed: ReviewItem[] = extracted.map((q, i) => {
@@ -115,7 +123,11 @@ function IngestPage() {
       setItems(reviewed);
       toast.success(`${reviewed.length} questions extracted and checked for duplicates.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Extraction failed.");
+      const message = error instanceof Error
+        ? error.message
+        : "Extraction failed. Your text and files are still here; please try again.";
+      setExtractionError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -231,6 +243,22 @@ function IngestPage() {
           </p>
         </aside>
       </div>
+
+      {extractionError && (
+        <div
+          role="alert"
+          className="mt-4 flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <div>
+            <p className="font-semibold">Extraction paused</p>
+            <p>{extractionError}</p>
+            <p className="mt-1 text-muted-foreground">
+              Your pasted text and selected files have been kept.
+            </p>
+          </div>
+        </div>
+      )}
 
       {items.length > 0 && (
         <section className="mt-8 rounded-xl border border-border bg-card shadow-paper">

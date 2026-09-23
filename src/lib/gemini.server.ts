@@ -12,6 +12,22 @@ type GeminiResponse = {
   error?: { message?: string; status?: string };
 };
 
+export class GeminiServiceError extends Error {
+  readonly code: "quota" | "busy" | "configuration" | "provider";
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(
+    code: GeminiServiceError["code"],
+    message: string,
+    retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = "GeminiServiceError";
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export type GeminiFile = { name: string; mimeType: string; dataUrl: string };
 
 function getApiKey() {
@@ -33,34 +49,63 @@ function dataPart(file: GeminiFile) {
 
 async function requestGemini(model: string, body: Record<string, unknown>, attempts = 5) {
   const key = getApiKey();
-  let response: Response | undefined;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    response = await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent?key=${key}`, {
+    const response = await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent?key=${key}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (response.ok || (response.status !== 429 && response.status < 500)) break;
-    if (attempt < attempts - 1) {
-      const wait = 800 * 2 ** attempt + Math.random() * 400;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-  }
+    const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
+    if (response.ok) return payload;
 
-  if (!response) throw new Error("Gemini did not return a response.");
-  const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
-  if (!response.ok) {
     const detail = payload.error?.message || `Request failed with status ${response.status}.`;
-    if (response.status === 429) throw new Error(`Gemini quota is currently exhausted. ${detail}`);
-    if (response.status === 503 || /high demand|overloaded/i.test(detail)) {
-      throw new Error("Gemini is busy right now. It was retried a few times — please try again in a minute.");
+    const retryHeader = Number(response.headers.get("retry-after"));
+    const retryMatch = detail.match(/retry in\s+([\d.]+)s/i);
+    const retryAfterSeconds = Number.isFinite(retryHeader) && retryHeader > 0
+      ? Math.ceil(retryHeader)
+      : retryMatch
+        ? Math.ceil(Number(retryMatch[1]))
+        : undefined;
+
+    // A free-tier quota response will not recover by retrying immediately. Return control
+    // to the screen so the user's pasted text and selected files remain intact.
+    if (response.status === 429) {
+      const waitMessage = retryAfterSeconds
+        ? ` Try again in about ${retryAfterSeconds} seconds.`
+        : " Try again shortly, or check your Gemini billing and rate limits.";
+      throw new GeminiServiceError(
+        "quota",
+        `Gemini's request limit has been reached.${waitMessage}`,
+        retryAfterSeconds,
+      );
+    }
+
+    const isBusy = response.status === 503 || /high demand|overloaded/i.test(detail);
+    const canRetry = isBusy || response.status >= 500;
+    if (canRetry && attempt < attempts - 1) {
+      const wait = retryAfterSeconds
+        ? retryAfterSeconds * 1000
+        : 800 * 2 ** attempt + Math.random() * 400;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      continue;
+    }
+
+    if (isBusy) {
+      throw new GeminiServiceError(
+        "busy",
+        "Gemini is busy right now. It was retried a few times — please try again in a minute.",
+        retryAfterSeconds,
+      );
     }
     if (response.status === 400 && /api key/i.test(detail)) {
-      throw new Error("The Gemini API key is invalid or cannot use the selected model.");
+      throw new GeminiServiceError(
+        "configuration",
+        "The Gemini API key is invalid or cannot use the selected model.",
+      );
     }
-    throw new Error(`Gemini request failed: ${detail}`);
+    throw new GeminiServiceError("provider", `Gemini request failed: ${detail}`);
   }
-  return payload;
+  throw new GeminiServiceError("provider", "Gemini did not return a response.");
 }
 
 const SCHEMA_DROP = new Set(["additionalProperties", "$schema", "definitions", "$defs", "exclusiveMinimum", "exclusiveMaximum", "default", "examples"]);

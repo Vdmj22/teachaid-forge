@@ -68,15 +68,30 @@ const ExtractInput = z.object({
 export const extractQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./gemini.server");
-    const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
-      instruction: EXTRACTION_RULES,
-      prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
-      files: data.files,
-      schema: extractionSchema,
-    });
+    const { generateStructured, GeminiServiceError } = await import("./gemini.server");
+    try {
+      const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
+        instruction: EXTRACTION_RULES,
+        prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
+        files: data.files,
+        schema: extractionSchema,
+      });
 
-    return result.questions ?? [];
+      return { questions: result.questions ?? [], error: null, retryAfterSeconds: null };
+    } catch (error) {
+      if (error instanceof GeminiServiceError) {
+        return {
+          questions: [] as ExtractedQuestion[],
+          error: error.message,
+          retryAfterSeconds: error.retryAfterSeconds ?? null,
+        };
+      }
+      return {
+        questions: [] as ExtractedQuestion[],
+        error: "Question extraction could not be completed. Please try again.",
+        retryAfterSeconds: null,
+      };
+    }
   });
 
 const SolutionInput = z.object({
