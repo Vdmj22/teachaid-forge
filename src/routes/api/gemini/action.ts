@@ -48,7 +48,8 @@ export const Route = createFileRoute("/api/gemini/action")({
           );
         } catch (error) {
           const message = error instanceof Error ? error.message : "Gemini action failed.";
-          const status = message.includes("not connected") ? 503 : 502;
+          const code = error && typeof error === "object" && "code" in error ? error.code : null;
+          const status = code === "quota" ? 429 : message.includes("not connected") ? 503 : 502;
           return Response.json({ error: message }, { status });
         }
       },
