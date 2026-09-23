@@ -110,19 +110,23 @@ const DIAGRAM_BRIEF = (description: string, question: string) =>
   `Question: ${question}\n\nFigure specification: ${description}`;
 
 async function generateRasterDiagram(description: string, question: string) {
-  const payload = await requestGemini(IMAGE_MODEL, {
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            text: `Create a clean, accurate monochrome academic exam diagram for this question.\n\n${DIAGRAM_BRIEF(description, question)}\n\nUse a white background, crisp black lines, clear labels only where required by the specification, no decorative elements, no answer annotations, no watermark, and no title. The diagram must be suitable for printing in a CBSE or ICSE question paper.`,
-          },
-        ],
-      },
-    ],
-    generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
-  });
+  const payload = await requestGemini(
+    IMAGE_MODEL,
+    {
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Create a clean, accurate monochrome academic exam diagram for this question.\n\n${DIAGRAM_BRIEF(description, question)}\n\nUse a white background, crisp black lines, clear labels only where required by the specification, no decorative elements, no answer annotations, no watermark, and no title. The diagram must be suitable for printing in a CBSE or ICSE question paper.`,
+            },
+          ],
+        },
+      ],
+      generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+    },
+    1,
+  );
   const image = payload.candidates?.[0]?.content?.parts?.find((part) => part.inlineData)?.inlineData;
   if (!image?.data) throw new Error("Gemini did not return a diagram image.");
   const mimeType = image.mimeType || "image/png";
