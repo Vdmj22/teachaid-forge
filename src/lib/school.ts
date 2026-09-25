@@ -1,0 +1,69 @@
+import { useSyncExternalStore } from "react";
+import type { User } from "@supabase/supabase-js";
+import { supabase } from "@/integrations/supabase/client";
+import { setCloudSchool } from "./store";
+
+export type SchoolRole = "admin" | "teacher";
+
+export interface SchoolSession {
+  ready: boolean;
+  user: User | null;
+  school: { id: string; name: string; joinCode: string } | null;
+  role: SchoolRole | null;
+}
+
+let session: SchoolSession = { ready: false, user: null, school: null, role: null };
+const listeners = new Set<() => void>();
+let started = false;
+
+function set(next: SchoolSession) {
+  session = next;
+  listeners.forEach((l) => l());
+}
+
+export async function refreshSchool() {
+  const { data } = await supabase.auth.getUser();
+  const user = data.user ?? null;
+  if (!user) {
+    set({ ready: true, user: null, school: null, role: null });
+    setCloudSchool(null);
+    return;
+  }
+  await supabase.rpc("accept_invite");
+  const { data: member } = await supabase
+    .from("school_members")
+    .select("role, school_id, schools(id, name, join_code)")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const s = member?.schools as { id: string; name: string; join_code: string } | null | undefined;
+  const school = s ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
+  set({ ready: true, user, school, role: school ? (member!.role as SchoolRole) : null });
+  setCloudSchool(school?.id ?? null);
+}
+
+function start() {
+  if (started || typeof window === "undefined") return;
+  started = true;
+  void refreshSchool();
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
+      setTimeout(() => void refreshSchool(), 0);
+    }
+  });
+}
+
+function subscribe(l: () => void) {
+  start();
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null };
+
+export function useSchool(): SchoolSession {
+  return useSyncExternalStore(subscribe, () => session, () => serverSnapshot);
+}
+
+export function canDelete() {
+  return !session.school || session.role === "admin";
+}

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { Question, WorksheetState, SectionKey } from "./types";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import type { Question, WorksheetState, SectionKey, Difficulty, QuestionType } from "./types";
 import { SECTION_KEYS } from "./types";
 
 const QUESTIONS_KEY = "examforge.questions.v1";
@@ -23,18 +25,28 @@ const emptyWorksheet: WorksheetState = {
 let questions: Question[] = [];
 let worksheet: WorksheetState = emptyWorksheet;
 let hydrated = false;
+/** When set, the question bank is the school's shared cloud bank. */
+let cloudSchoolId: string | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
   listeners.forEach((l) => l());
 }
 
+function readLocal(): Question[] {
+  try {
+    const q = window.localStorage.getItem(QUESTIONS_KEY);
+    return q ? (JSON.parse(q) as Question[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 function hydrate() {
   if (hydrated || typeof window === "undefined") return;
   hydrated = true;
   try {
-    const q = window.localStorage.getItem(QUESTIONS_KEY);
-    if (q) questions = JSON.parse(q) as Question[];
+    if (!cloudSchoolId) questions = readLocal();
     const w = window.localStorage.getItem(WORKSHEET_KEY);
     if (w) {
       const parsed = JSON.parse(w) as WorksheetState;
@@ -50,7 +62,7 @@ function hydrate() {
 }
 
 function persistQuestions() {
-  if (typeof window !== "undefined")
+  if (typeof window !== "undefined" && !cloudSchoolId)
     window.localStorage.setItem(QUESTIONS_KEY, JSON.stringify(questions));
   emit();
 }
@@ -59,6 +71,100 @@ function persistWorksheet() {
   if (typeof window !== "undefined")
     window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
   emit();
+}
+
+type Row = {
+  id: string;
+  content: string;
+  options: unknown;
+  figure_description: string;
+  subject: string;
+  class_level: string;
+  board: string;
+  year: string;
+  chapter: string;
+  marks: number;
+  difficulty: string;
+  question_type: string;
+  solution: string | null;
+  diagram_data_url: string | null;
+  diagram_mime_type: string | null;
+  created_at: string;
+};
+
+function fromRow(r: Row): Question {
+  return {
+    id: r.id,
+    content: r.content,
+    options: Array.isArray(r.options) ? (r.options as string[]) : [],
+    figureDescription: r.figure_description,
+    subject: r.subject,
+    classLevel: r.class_level,
+    board: r.board,
+    year: r.year,
+    chapter: r.chapter,
+    marks: r.marks,
+    difficulty: r.difficulty as Difficulty,
+    questionType: r.question_type as QuestionType,
+    solution: r.solution ?? undefined,
+    diagramDataUrl: r.diagram_data_url ?? undefined,
+    diagramMimeType: r.diagram_mime_type ?? undefined,
+    createdAt: new Date(r.created_at).getTime(),
+  };
+}
+
+function toRow(q: Partial<Question>) {
+  const out: Record<string, unknown> = {};
+  if (q.id !== undefined) out.id = q.id;
+  if (q.content !== undefined) out.content = q.content;
+  if (q.options !== undefined) out.options = q.options;
+  if (q.figureDescription !== undefined) out.figure_description = q.figureDescription;
+  if (q.subject !== undefined) out.subject = q.subject;
+  if (q.classLevel !== undefined) out.class_level = q.classLevel;
+  if (q.board !== undefined) out.board = q.board;
+  if (q.year !== undefined) out.year = q.year;
+  if (q.chapter !== undefined) out.chapter = q.chapter;
+  if (q.marks !== undefined) out.marks = q.marks;
+  if (q.difficulty !== undefined) out.difficulty = q.difficulty;
+  if (q.questionType !== undefined) out.question_type = q.questionType;
+  if ("solution" in q) out.solution = q.solution ?? null;
+  if ("diagramDataUrl" in q) out.diagram_data_url = q.diagramDataUrl ?? null;
+  if ("diagramMimeType" in q) out.diagram_mime_type = q.diagramMimeType ?? null;
+  return out;
+}
+
+function cloudError(error: { message: string } | null, what: string) {
+  if (error) toast.error(`Could not ${what}: ${error.message}`);
+}
+
+/** Switches the bank between this device (null) and a school's shared bank. */
+export async function setCloudSchool(schoolId: string | null) {
+  if (typeof window === "undefined") return;
+  hydrate();
+  cloudSchoolId = schoolId;
+  if (!schoolId) {
+    questions = readLocal();
+    emit();
+    return;
+  }
+  const { data, error } = await supabase
+    .from("questions")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at", { ascending: false })
+    .limit(5000);
+  if (error) return cloudError(error, "load the school bank");
+  if (cloudSchoolId !== schoolId) return;
+  questions = (data as Row[]).map(fromRow);
+  emit();
+}
+
+export function isCloudBank() {
+  return cloudSchoolId !== null;
+}
+
+export function getLocalQuestions(): Question[] {
+  return typeof window === "undefined" ? [] : readLocal();
 }
 
 function subscribe(listener: () => void) {
@@ -88,26 +194,68 @@ export function getQuestions() {
   return questions;
 }
 
+function newId(i: number) {
+  if (cloudSchoolId) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function insertCloud(items: Question[]) {
+  const schoolId = cloudSchoolId;
+  if (!schoolId || items.length === 0) return Promise.resolve(true);
+  return supabase
+    .from("questions")
+    .insert(items.map((q) => ({ ...toRow(q), school_id: schoolId })) as never)
+    .then(({ error }) => {
+      cloudError(error, "save questions");
+      return !error;
+    });
+}
+
 export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   const created = items.map((item, i) => ({
     ...item,
-    id: `${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 8)}`,
+    id: newId(i),
     createdAt: Date.now(),
   }));
   questions = [...created, ...questions];
   persistQuestions();
+  void insertCloud(created);
   return created;
+}
+
+/** Copies questions saved on this device into the school bank. */
+export async function importLocalToSchool() {
+  const local = readLocal();
+  const copies = local.map((q, i) => ({ ...q, id: crypto.randomUUID(), createdAt: Date.now() + i }));
+  for (let i = 0; i < copies.length; i += 200) {
+    const ok = await insertCloud(copies.slice(i, i + 200));
+    if (!ok) return 0;
+  }
+  if (cloudSchoolId) await setCloudSchool(cloudSchoolId);
+  return copies.length;
 }
 
 export function updateQuestion(id: string, patch: Partial<Question>) {
   questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
   persistQuestions();
+  if (cloudSchoolId)
+    void supabase
+      .from("questions")
+      .update(toRow(patch) as never)
+      .eq("id", id)
+      .then(({ error }) => cloudError(error, "save the change"));
 }
 
 export function updateMany(ids: string[], patch: Partial<Question>) {
   const set = new Set(ids);
   questions = questions.map((q) => (set.has(q.id) ? { ...q, ...patch } : q));
   persistQuestions();
+  if (cloudSchoolId && ids.length)
+    void supabase
+      .from("questions")
+      .update(toRow(patch) as never)
+      .in("id", ids)
+      .then(({ error }) => cloudError(error, "save the changes"));
 }
 
 export function deleteQuestions(ids: string[]) {
@@ -115,12 +263,27 @@ export function deleteQuestions(ids: string[]) {
   const removed = questions.filter((q) => set.has(q.id));
   questions = questions.filter((q) => !set.has(q.id));
   persistQuestions();
+  if (cloudSchoolId && ids.length) {
+    const schoolId = cloudSchoolId;
+    void supabase
+      .from("questions")
+      .delete()
+      .in("id", ids)
+      .select("id")
+      .then(({ data, error }) => {
+        if (error || (data?.length ?? 0) < ids.length) {
+          toast.error(error ? error.message : "Only school admins can delete questions.");
+          void setCloudSchool(schoolId);
+        }
+      });
+  }
   return removed;
 }
 
 export function restoreQuestions(items: Question[]) {
   questions = [...items, ...questions];
   persistQuestions();
+  void insertCloud(items);
 }
 
 export function setPaperConfig(patch: Partial<WorksheetState["config"]>) {
