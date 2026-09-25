@@ -155,27 +155,26 @@ const DIAGRAM_BRIEF = (description: string, question: string) =>
   `Question: ${question}\n\nFigure specification: ${description}`;
 
 async function generateRasterDiagram(description: string, question: string) {
-  const payload = await requestGemini(
-    IMAGE_MODEL,
-    {
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Create a clean, accurate monochrome academic exam diagram for this question.\n\n${DIAGRAM_BRIEF(description, question)}\n\nUse a white background, crisp black lines, clear labels only where required by the specification, no decorative elements, no answer annotations, no watermark, and no title. The diagram must be suitable for printing in a CBSE or ICSE question paper.`,
-            },
-          ],
-        },
-      ],
-      generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
-    },
-    1,
-  );
-  const image = payload.candidates?.[0]?.content?.parts?.find((part) => part.inlineData)?.inlineData;
-  if (!image?.data) throw new Error("Gemini did not return a diagram image.");
-  const mimeType = image.mimeType || "image/png";
-  return { mimeType, dataUrl: `data:${mimeType};base64,${image.data}` };
+  const key = process.env["LOVABLE_API_KEY"];
+  if (!key) throw new Error("AI image generation is not configured.");
+  const prompt = `Create a clean, accurate monochrome academic exam diagram for this question.\n\n${DIAGRAM_BRIEF(description, question)}\n\nUse a white background, crisp black lines, clear labels only where required by the specification, no decorative elements, no answer annotations, no watermark, and no title. The diagram must be suitable for printing in a CBSE or ICSE question paper.`;
+  const res = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "openai/gpt-image-2.5-sunburst", prompt }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    data?: Array<{ b64_json?: string }>;
+    error?: { message?: string } | string;
+    message?: string;
+  };
+  if (!res.ok) {
+    const msg = typeof payload.error === "string" ? payload.error : payload.error?.message || payload.message;
+    throw new Error(msg || `Image generation failed (${res.status}).`);
+  }
+  const b64 = payload.data?.[0]?.b64_json;
+  if (!b64) throw new Error("No diagram image was returned.");
+  return { mimeType: "image/png", dataUrl: `data:image/png;base64,${b64}` };
 }
 
 function cleanSvg(raw: string) {

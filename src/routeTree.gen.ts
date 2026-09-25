@@ -10,13 +10,20 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
+import { Route as SchoolRouteImport } from './routes/school'
 import { Route as ApiGeminiActionRouteImport } from './routes/api/gemini/action'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthRoute = AuthRouteImport.update({
+  id: '/auth',
+  path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DesignerRoute = DesignerRouteImport.update({
@@ -29,6 +36,11 @@ const IngestRoute = IngestRouteImport.update({
   path: '/ingest',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SchoolRoute = SchoolRouteImport.update({
+  id: '/school',
+  path: '/school',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiGeminiActionRoute = ApiGeminiActionRouteImport.update({
   id: '/api/gemini/action',
   path: '/api/gemini/action',
@@ -37,35 +49,51 @@ const ApiGeminiActionRoute = ApiGeminiActionRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/school': typeof SchoolRoute
   '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/school': typeof SchoolRoute
   '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/school': typeof SchoolRoute
   '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/designer' | '/ingest' | '/api/gemini/action'
+  fullPaths:
+    '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/api/gemini/action'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/designer' | '/ingest' | '/api/gemini/action'
-  id: '__root__' | '/' | '/designer' | '/ingest' | '/api/gemini/action'
+  to: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/api/gemini/action'
+  id:
+    | '__root__'
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/school'
+    | '/api/gemini/action'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AuthRoute: typeof AuthRoute
   DesignerRoute: typeof DesignerRoute
   IngestRoute: typeof IngestRoute
+  SchoolRoute: typeof SchoolRoute
   ApiGeminiActionRoute: typeof ApiGeminiActionRoute
 }
 
@@ -76,6 +104,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth': {
+      id: '/auth'
+      path: '/auth'
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/designer': {
@@ -92,6 +127,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IngestRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/school': {
+      id: '/school'
+      path: '/school'
+      fullPath: '/school'
+      preLoaderRoute: typeof SchoolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/gemini/action': {
       id: '/api/gemini/action'
       path: '/api/gemini/action'
@@ -104,8 +146,10 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AuthRoute: AuthRoute,
   DesignerRoute: DesignerRoute,
   IngestRoute: IngestRoute,
+  SchoolRoute: SchoolRoute,
   ApiGeminiActionRoute: ApiGeminiActionRoute,
 }
 export const routeTree = rootRouteImport

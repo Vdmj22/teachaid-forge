@@ -1,0 +1,188 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { AppShell } from "@/components/AppShell";
+import { refreshSchool, useSchool } from "@/lib/school";
+import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
+
+export const Route = createFileRoute("/school")({
+  head: () => ({
+    meta: [
+      { title: "My school · ExamForge Studio" },
+      { name: "description", content: "Create or join a school, manage teachers and share one question bank." },
+      { property: "og:title", content: "My school · ExamForge Studio" },
+      { property: "og:description", content: "Create or join a school, manage teachers and share one question bank." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: SchoolPage,
+});
+
+const input = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
+const btn = "rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60";
+
+function SchoolPage() {
+  const { ready, user, school, role } = useSchool();
+  if (!ready) return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
+  if (!user)
+    return (
+      <AppShell>
+        <div className="mx-auto max-w-md rounded-lg border border-border bg-card p-6 text-center">
+          <h1 className="font-display text-2xl font-bold">School accounts</h1>
+          <p className="my-3 text-sm text-muted-foreground">Sign in to create or join your school's shared question bank.</p>
+          <Link to="/auth" className={btn}>Sign in</Link>
+        </div>
+      </AppShell>
+    );
+  return <AppShell>{school ? <SchoolAdmin school={school} isAdmin={role === "admin"} /> : <Onboard />}</AppShell>;
+}
+
+function Onboard() {
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run(fn: "create_school" | "join_school") {
+    setBusy(true);
+    const { error } = fn === "create_school"
+      ? await supabase.rpc("create_school", { _name: name })
+      : await supabase.rpc("join_school", { _code: code });
+    setBusy(false);
+    if (error) return toast.error(error.message);
+    toast.success(fn === "create_school" ? "School created — you're the admin." : "You've joined the school.");
+    await refreshSchool();
+  }
+  return (
+    <div className="mx-auto grid max-w-3xl gap-4 md:grid-cols-2">
+      <div className="rounded-lg border border-border bg-card p-5">
+        <h2 className="font-display text-lg font-bold">Register a school</h2>
+        <p className="mb-3 text-sm text-muted-foreground">You'll become its admin.</p>
+        <input className={input} placeholder="School name" value={name} onChange={(e) => setName(e.target.value)} />
+        <button disabled={busy} onClick={() => run("create_school")} className={`${btn} mt-3`}>Create school</button>
+      </div>
+      <div className="rounded-lg border border-border bg-card p-5">
+        <h2 className="font-display text-lg font-bold">Join with a code</h2>
+        <p className="mb-3 text-sm text-muted-foreground">Ask your school admin for the join code.</p>
+        <input className={input} placeholder="e.g. 4F9A21BC" value={code} onChange={(e) => setCode(e.target.value)} />
+        <button disabled={busy} onClick={() => run("join_school")} className={`${btn} mt-3`}>Join school</button>
+      </div>
+      <p className="text-sm text-muted-foreground md:col-span-2">Invited by email? Sign in with that address and you'll be added automatically.</p>
+    </div>
+  );
+}
+
+type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher" };
+type Invite = { id: string; email: string; role: "admin" | "teacher" };
+
+function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string }; isAdmin: boolean }) {
+  const { user } = useSchool();
+  const [members, setMembers] = useState<Member[]>([]);
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [email, setEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"teacher" | "admin">("teacher");
+  const [importing, setImporting] = useState(false);
+  const localCount = getLocalQuestions().length;
+
+  const load = useCallback(async () => {
+    const m = await supabase.from("school_members").select("id, user_id, email, role").eq("school_id", school.id).order("created_at");
+    setMembers((m.data ?? []) as Member[]);
+    if (isAdmin) {
+      const i = await supabase.from("school_invites").select("id, email, role").eq("school_id", school.id);
+      setInvites((i.data ?? []) as Invite[]);
+    }
+  }, [school.id, isAdmin]);
+  useEffect(() => void load(), [load]);
+
+  async function invite() {
+    const { error } = await supabase.from("school_invites").insert({ school_id: school.id, email: email.trim().toLowerCase(), role: inviteRole });
+    if (error) return toast.error(error.message);
+    toast.success(`Invite saved. ${email} joins automatically when they sign in.`);
+    setEmail("");
+    void load();
+  }
+  async function setRole(m: Member, r: "admin" | "teacher") {
+    const { error } = await supabase.from("school_members").update({ role: r }).eq("id", m.id);
+    if (error) toast.error(error.message); else void load();
+  }
+  async function remove(m: Member) {
+    if (!window.confirm(`Remove ${m.email ?? "this member"} from the school?`)) return;
+    const { error } = await supabase.from("school_members").delete().eq("id", m.id);
+    if (error) toast.error(error.message); else void load();
+  }
+  async function cancelInvite(id: string) {
+    await supabase.from("school_invites").delete().eq("id", id);
+    void load();
+  }
+  async function doImport() {
+    setImporting(true);
+    const n = await importLocalToSchool();
+    setImporting(false);
+    if (n) toast.success(`${n} questions copied into ${school.name}'s bank.`);
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <div className="rounded-lg border border-border bg-card p-5">
+        <h1 className="font-display text-2xl font-bold">{school.name}</h1>
+        <p className="text-sm text-muted-foreground">You are signed in as {isAdmin ? "an admin" : "a teacher"}.</p>
+        {isAdmin && (
+          <p className="mt-3 text-sm">Teacher join code: <span className="rounded bg-muted px-2 py-1 font-mono font-bold tracking-widest">{school.joinCode}</span></p>
+        )}
+      </div>
+
+      {localCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
+          <p className="text-sm">{localCount} questions are saved on this device. Copy them into the school bank?</p>
+          <button disabled={importing} onClick={doImport} className={btn}>{importing ? "Copying…" : "Import to school bank"}</button>
+        </div>
+      )}
+
+      <div className="rounded-lg border border-border bg-card p-5">
+        <h2 className="mb-3 font-display text-lg font-bold">Staff</h2>
+        <ul className="divide-y divide-border">
+          {members.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+              <span className="flex-1">{m.email ?? "Member"}{m.user_id === user?.id ? " (you)" : ""}</span>
+              {isAdmin && m.user_id !== user?.id ? (
+                <>
+                  <select value={m.role} onChange={(e) => setRole(m, e.target.value as "admin" | "teacher")} className="rounded-md border border-input bg-background px-2 py-1">
+                    <option value="teacher">Teacher</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button onClick={() => remove(m)} className="text-destructive">Remove</button>
+                </>
+              ) : (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {isAdmin && (
+        <div className="rounded-lg border border-border bg-card p-5">
+          <h2 className="mb-3 font-display text-lg font-bold">Invite by email</h2>
+          <div className="flex flex-wrap gap-2">
+            <input className={`${input} flex-1`} type="email" placeholder="teacher@school.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "teacher" | "admin")} className="rounded-md border border-input bg-background px-2">
+              <option value="teacher">Teacher</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button disabled={!email.includes("@")} onClick={invite} className={btn}>Invite</button>
+          </div>
+          {invites.length > 0 && (
+            <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
+              {invites.map((i) => (
+                <li key={i.id} className="flex justify-between">
+                  <span>{i.email} · {i.role} · pending</span>
+                  <button onClick={() => cancelInvite(i.id)} className="text-destructive">Cancel</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

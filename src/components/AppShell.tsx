@@ -46,9 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
             {theme === "dark" ? "Light" : "Dark"}
           </button>
-          <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
-            Guest mode · saved on this device
-          </span>
+          <AccountArea />
         </div>
       </header>
       <main className="mx-auto max-w-[1400px] px-5 py-6">{children}</main>
