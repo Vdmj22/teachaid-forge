@@ -14,16 +14,181 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      questions: {
+        Row: {
+          board: string
+          chapter: string
+          class_level: string
+          content: string
+          created_at: string
+          created_by: string
+          diagram_data_url: string | null
+          diagram_mime_type: string | null
+          difficulty: string
+          figure_description: string
+          id: string
+          marks: number
+          options: Json
+          question_type: string
+          school_id: string
+          solution: string | null
+          subject: string
+          year: string
+        }
+        Insert: {
+          board?: string
+          chapter?: string
+          class_level?: string
+          content: string
+          created_at?: string
+          created_by?: string
+          diagram_data_url?: string | null
+          diagram_mime_type?: string | null
+          difficulty?: string
+          figure_description?: string
+          id?: string
+          marks?: number
+          options?: Json
+          question_type?: string
+          school_id: string
+          solution?: string | null
+          subject?: string
+          year?: string
+        }
+        Update: {
+          board?: string
+          chapter?: string
+          class_level?: string
+          content?: string
+          created_at?: string
+          created_by?: string
+          diagram_data_url?: string | null
+          diagram_mime_type?: string | null
+          difficulty?: string
+          figure_description?: string
+          id?: string
+          marks?: number
+          options?: Json
+          question_type?: string
+          school_id?: string
+          solution?: string | null
+          subject?: string
+          year?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "questions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      school_invites: {
+        Row: {
+          created_at: string
+          email: string
+          id: string
+          role: Database["public"]["Enums"]["school_role"]
+          school_id: string
+        }
+        Insert: {
+          created_at?: string
+          email: string
+          id?: string
+          role?: Database["public"]["Enums"]["school_role"]
+          school_id: string
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          id?: string
+          role?: Database["public"]["Enums"]["school_role"]
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "school_invites_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      school_members: {
+        Row: {
+          created_at: string
+          email: string | null
+          id: string
+          role: Database["public"]["Enums"]["school_role"]
+          school_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          role?: Database["public"]["Enums"]["school_role"]
+          school_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          role?: Database["public"]["Enums"]["school_role"]
+          school_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "school_members_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schools: {
+        Row: {
+          created_at: string
+          created_by: string
+          id: string
+          join_code: string
+          name: string
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          id?: string
+          join_code?: string
+          name: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          id?: string
+          join_code?: string
+          name?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      accept_invite: { Args: never; Returns: string }
+      create_school: { Args: { _name: string }; Returns: string }
+      is_school_admin: { Args: { _school: string }; Returns: boolean }
+      is_school_member: { Args: { _school: string }; Returns: boolean }
+      join_school: { Args: { _code: string }; Returns: string }
     }
     Enums: {
-      [_ in never]: never
+      school_role: "admin" | "teacher"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +315,8 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      school_role: ["admin", "teacher"],
+    },
   },
 } as const
