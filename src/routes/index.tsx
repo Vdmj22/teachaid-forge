@@ -20,6 +20,7 @@ import {
   markdownToQuestions,
   questionsToMarkdown,
 } from "@/lib/markdown";
+import { useSchool } from "@/lib/school";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
@@ -261,6 +262,8 @@ function BankPage() {
     }
   }
 
+  const { school, role } = useSchool();
+  const allowDelete = !school || role === "admin";
   function handleBulkDelete() {
     if (!window.confirm(`Delete ${selected.length} questions? This can be undone from the toast.`))
       return;
@@ -405,12 +408,12 @@ function BankPage() {
             )}
             AI refine text
           </button>
-          <button
+          {allowDelete && <button
             onClick={handleBulkDelete}
             className="inline-flex items-center gap-2 rounded-md bg-destructive px-3 py-2 font-medium text-destructive-foreground hover:opacity-90"
           >
             <Trash2 className="size-4" /> Delete
-          </button>
+          </button>}
           <button onClick={() => setSelected([])} className="ml-auto text-muted-foreground">
             Clear selection
           </button>
