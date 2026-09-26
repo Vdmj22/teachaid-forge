@@ -65,7 +65,7 @@ async function generateRasterDiagram(description: string, question: string) {
 function cleanSvg(raw: string) {
   const start = raw.indexOf("<svg");
   const end = raw.lastIndexOf("</svg>");
-  if (start < 0 || end < 0) throw new Error("Gemini did not return a usable diagram.");
+  if (start < 0 || end < 0) throw new Error("The AI did not return a usable diagram.");
   let svg = raw.slice(start, end + 6);
   // Strip anything that could execute or load remote content.
   svg = svg
