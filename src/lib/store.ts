@@ -115,21 +115,21 @@ function fromRow(r: Row): Question {
 
 function toRow(q: Partial<Question>) {
   const out: Record<string, unknown> = {};
-  if (q.id !== undefined) out.id = q.id;
-  if (q.content !== undefined) out.content = q.content;
-  if (q.options !== undefined) out.options = q.options;
-  if (q.figureDescription !== undefined) out.figure_description = q.figureDescription;
-  if (q.subject !== undefined) out.subject = q.subject;
-  if (q.classLevel !== undefined) out.class_level = q.classLevel;
-  if (q.board !== undefined) out.board = q.board;
-  if (q.year !== undefined) out.year = q.year;
-  if (q.chapter !== undefined) out.chapter = q.chapter;
-  if (q.marks !== undefined) out.marks = q.marks;
-  if (q.difficulty !== undefined) out.difficulty = q.difficulty;
-  if (q.questionType !== undefined) out.question_type = q.questionType;
-  if ("solution" in q) out.solution = q.solution ?? null;
-  if ("diagramDataUrl" in q) out.diagram_data_url = q.diagramDataUrl ?? null;
-  if ("diagramMimeType" in q) out.diagram_mime_type = q.diagramMimeType ?? null;
+  if (q.id !== undefined) out["id"] = q.id;
+  if (q.content !== undefined) out["content"] = q.content;
+  if (q.options !== undefined) out["options"] = q.options;
+  if (q.figureDescription !== undefined) out["figure_description"] = q.figureDescription;
+  if (q.subject !== undefined) out["subject"] = q.subject;
+  if (q.classLevel !== undefined) out["class_level"] = q.classLevel;
+  if (q.board !== undefined) out["board"] = q.board;
+  if (q.year !== undefined) out["year"] = q.year;
+  if (q.chapter !== undefined) out["chapter"] = q.chapter;
+  if (q.marks !== undefined) out["marks"] = q.marks;
+  if (q.difficulty !== undefined) out["difficulty"] = q.difficulty;
+  if (q.questionType !== undefined) out["question_type"] = q.questionType;
+  if ("solution" in q) out["solution"] = q.solution ?? null;
+  if ("diagramDataUrl" in q) out["diagram_data_url"] = q.diagramDataUrl ?? null;
+  if ("diagramMimeType" in q) out["diagram_mime_type"] = q.diagramMimeType ?? null;
   return out;
 }
 

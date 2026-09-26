@@ -49,7 +49,7 @@ function Onboard() {
       ? await supabase.rpc("create_school", { _name: name })
       : await supabase.rpc("join_school", { _code: code });
     setBusy(false);
-    if (error) return toast.error(error.message);
+    if (error) { toast.error(error.message); return; }
     toast.success(fn === "create_school" ? "School created — you're the admin." : "You've joined the school.");
     await refreshSchool();
   }
@@ -92,11 +92,11 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
       setInvites((i.data ?? []) as Invite[]);
     }
   }, [school.id, isAdmin]);
-  useEffect(() => void load(), [load]);
+  useEffect(() => { void load(); }, [load]);
 
   async function invite() {
     const { error } = await supabase.from("school_invites").insert({ school_id: school.id, email: email.trim().toLowerCase(), role: inviteRole });
-    if (error) return toast.error(error.message);
+    if (error) { toast.error(error.message); return; }
     toast.success(`Invite saved. ${email} joins automatically when they sign in.`);
     setEmail("");
     void load();
