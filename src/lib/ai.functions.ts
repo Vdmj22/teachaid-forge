@@ -68,7 +68,7 @@ const ExtractInput = z.object({
 export const extractQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured, GeminiServiceError } = await import("./gemini.server");
+    const { generateStructured, AiServiceError } = await import("./ai.server");
     try {
       const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
         instruction: EXTRACTION_RULES,
@@ -79,7 +79,7 @@ export const extractQuestions = createServerFn({ method: "POST" })
 
       return { questions: result.questions ?? [], error: null, retryAfterSeconds: null };
     } catch (error) {
-      if (error instanceof GeminiServiceError) {
+      if (error instanceof AiServiceError) {
         return {
           questions: [] as ExtractedQuestion[],
           error: error.message,
@@ -104,7 +104,7 @@ const SolutionInput = z.object({
 export const generateSolution = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SolutionInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./gemini.server");
+    const { generateStructured } = await import("./ai.server");
     const result = await generateStructured<{ solution: string }>({
       instruction: `Write a step-by-step marking-scheme style solution for a ${data.classLevel} ${data.subject} question worth ${data.marks} marks. Use $...$ / $$...$$ LaTeX and \\dfrac. Number each step and end with the final answer.`,
       prompt: data.content,
@@ -129,7 +129,7 @@ const SimilarInput = z.object({
 export const suggestSimilar = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SimilarInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./gemini.server");
+    const { generateStructured } = await import("./ai.server");
     const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
       instruction: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
       prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
@@ -143,7 +143,7 @@ const RefineInput = z.object({ contents: z.array(z.string()) });
 export const refineQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => RefineInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./gemini.server");
+    const { generateStructured } = await import("./ai.server");
     const result = await generateStructured<{ refined: string[] }>({
       instruction: `${EXTRACTION_RULES}\n\nClean up the wording and LaTeX of each given question without changing its meaning. Return the refined text in the same order.`,
       prompt: JSON.stringify(data.contents),
@@ -165,6 +165,6 @@ const DiagramInput = z.object({
 export const generateQuestionDiagram = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => DiagramInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateDiagram } = await import("./gemini.server");
+    const { generateDiagram } = await import("./ai.server");
     return generateDiagram(data.figureDescription, data.content);
   });
