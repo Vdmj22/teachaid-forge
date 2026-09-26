@@ -14,7 +14,6 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
 import { Route as SchoolRouteImport } from './routes/school'
-import { Route as ApiGeminiActionRouteImport } from './routes/api/gemini/action'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -41,11 +40,6 @@ const SchoolRoute = SchoolRouteImport.update({
   path: '/school',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGeminiActionRoute = ApiGeminiActionRouteImport.update({
-  id: '/api/gemini/action',
-  path: '/api/gemini/action',
-  getParentRoute: () => rootRouteImport,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -53,7 +47,6 @@ export interface FileRoutesByFullPath {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
-  '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -61,7 +54,6 @@ export interface FileRoutesByTo {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
-  '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -70,22 +62,13 @@ export interface FileRoutesById {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
-  '/api/gemini/action': typeof ApiGeminiActionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/api/gemini/action'
+  fullPaths: '/' | '/auth' | '/designer' | '/ingest' | '/school'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/api/gemini/action'
-  id:
-    | '__root__'
-    | '/'
-    | '/auth'
-    | '/designer'
-    | '/ingest'
-    | '/school'
-    | '/api/gemini/action'
+  to: '/' | '/auth' | '/designer' | '/ingest' | '/school'
+  id: '__root__' | '/' | '/auth' | '/designer' | '/ingest' | '/school'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -94,7 +77,6 @@ export interface RootRouteChildren {
   DesignerRoute: typeof DesignerRoute
   IngestRoute: typeof IngestRoute
   SchoolRoute: typeof SchoolRoute
-  ApiGeminiActionRoute: typeof ApiGeminiActionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -134,13 +116,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/gemini/action': {
-      id: '/api/gemini/action'
-      path: '/api/gemini/action'
-      fullPath: '/api/gemini/action'
-      preLoaderRoute: typeof ApiGeminiActionRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
@@ -150,7 +125,6 @@ const rootRouteChildren: RootRouteChildren = {
   DesignerRoute: DesignerRoute,
   IngestRoute: IngestRoute,
   SchoolRoute: SchoolRoute,
-  ApiGeminiActionRoute: ApiGeminiActionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
