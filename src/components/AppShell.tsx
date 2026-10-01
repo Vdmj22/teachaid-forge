@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { useSchool } from "@/lib/school";
-import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, Moon, Sun, LogOut, School } from "lucide-react";
+import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, Moon, Sun, LogOut, School, Presentation } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTheme } from "@/lib/theme";
 
@@ -9,6 +9,7 @@ const NAV = [
   { to: "/", label: "Question Bank", icon: FileStack },
   { to: "/ingest", label: "Ingestion Terminal", icon: ScanLine },
   { to: "/designer", label: "Paper Designer", icon: LayoutTemplate },
+  { to: "/slides", label: "Slides", icon: Presentation },
   { to: "/school", label: "My School", icon: School },
 ] as const;
 

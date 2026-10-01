@@ -14,6 +14,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
 import { Route as SchoolRouteImport } from './routes/school'
+import { Route as SlidesRouteImport } from './routes/slides'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,11 @@ const SchoolRoute = SchoolRouteImport.update({
   path: '/school',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SlidesRoute = SlidesRouteImport.update({
+  id: '/slides',
+  path: '/slides',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +53,7 @@ export interface FileRoutesByFullPath {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
+  '/slides': typeof SlidesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +61,7 @@ export interface FileRoutesByTo {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
+  '/slides': typeof SlidesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,13 +70,15 @@ export interface FileRoutesById {
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
+  '/slides': typeof SlidesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/designer' | '/ingest' | '/school'
+  fullPaths: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/designer' | '/ingest' | '/school'
-  id: '__root__' | '/' | '/auth' | '/designer' | '/ingest' | '/school'
+  to: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+  id:
+    '__root__' | '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -77,6 +87,7 @@ export interface RootRouteChildren {
   DesignerRoute: typeof DesignerRoute
   IngestRoute: typeof IngestRoute
   SchoolRoute: typeof SchoolRoute
+  SlidesRoute: typeof SlidesRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -116,6 +127,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/slides': {
+      id: '/slides'
+      path: '/slides'
+      fullPath: '/slides'
+      preLoaderRoute: typeof SlidesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -125,6 +143,7 @@ const rootRouteChildren: RootRouteChildren = {
   DesignerRoute: DesignerRoute,
   IngestRoute: IngestRoute,
   SchoolRoute: SchoolRoute,
+  SlidesRoute: SlidesRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
