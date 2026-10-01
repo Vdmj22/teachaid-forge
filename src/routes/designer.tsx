@@ -127,12 +127,12 @@ function DesignerPage() {
     const need = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter(
       (q) => q.figureDescription && !q.diagramDataUrl,
     );
-    if (!need.length) return toast.info("Every figure in this paper already has a diagram.");
+    if (!need.length) { toast.info("Every figure in this paper already has a diagram."); return; }
     setDrawing(true);
     let done = 0;
     for (const q of need) {
       try {
-        const res = await runDiagram({ data: { content: q.content, figureDescription: q.figureDescription! } });
+        const res = await runDiagram({ data: { content: q.content, figureDescription: q.figureDescription } });
         updateQuestion(q.id, { diagramDataUrl: res.dataUrl, diagramMimeType: res.mimeType });
         done++;
       } catch (e) {
