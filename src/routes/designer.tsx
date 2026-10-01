@@ -6,6 +6,8 @@ import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, X } from "luc
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
+import { generateQuestionDiagram } from "@/lib/ai.functions";
+import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
   clearWorksheet,
@@ -46,6 +48,8 @@ function DesignerPage() {
   const runDocx = useServerFn(exportDocx);
   const [tab, setTab] = useState<"build" | "preview" | "key">("build");
   const [exporting, setExporting] = useState(false);
+  const runDiagram = useServerFn(generateQuestionDiagram);
+  const [drawing, setDrawing] = useState(false);
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -119,6 +123,27 @@ function DesignerPage() {
     toast.success("Markdown file downloaded.");
   }
 
+  async function drawAllDiagrams() {
+    const need = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter(
+      (q) => q.figureDescription && !q.diagramDataUrl,
+    );
+    if (!need.length) return toast.info("Every figure in this paper already has a diagram.");
+    setDrawing(true);
+    let done = 0;
+    for (const q of need) {
+      try {
+        const res = await runDiagram({ data: { content: q.content, figureDescription: q.figureDescription! } });
+        updateQuestion(q.id, { diagramDataUrl: res.dataUrl, diagramMimeType: res.mimeType });
+        done++;
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Diagram failed");
+        break;
+      }
+    }
+    setDrawing(false);
+    if (done) toast.success(`${done} diagram${done === 1 ? "" : "s"} drawn`);
+  }
+
   async function handleDocx() {
     if (totalQuestions === 0) {
       toast.error("Add some questions to the paper first.");
@@ -169,6 +194,14 @@ function DesignerPage() {
               {t === "build" ? "Build" : t === "preview" ? "Print preview" : "Answer key"}
             </button>
           ))}
+          <button
+            onClick={() => void drawAllDiagrams()}
+            disabled={drawing}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            {drawing ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4 rotate-180" />}
+            Draw all diagrams
+          </button>
           <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
