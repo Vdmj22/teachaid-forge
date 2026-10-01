@@ -114,7 +114,7 @@ function IngestPage() {
           options: q.options ?? [],
           figureDescription: q.figureDescription ?? "",
           tempId: `t-${Date.now()}-${i}`,
-          selected: status !== "EXACT",
+          selected: true,
           status,
           matchId: match?.id,
           matchPreview: status === "UNIQUE" ? undefined : match?.content.slice(0, 120),
@@ -137,8 +137,8 @@ function IngestPage() {
     setItems((prev) => prev.map((i) => (i.tempId === tempId ? { ...i, ...next } : i)));
   }
 
-  function commit() {
-    const chosen = items.filter((i) => i.selected);
+  function commit(all = false) {
+    const chosen = all ? items : items.filter((i) => i.selected);
     if (chosen.length === 0) {
       toast.error("Select at least one question to save.");
       return;
@@ -278,10 +278,16 @@ function IngestPage() {
                 Discard all
               </button>
               <button
-                onClick={commit}
+                onClick={() => commit(false)}
+                className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+              >
+                Save selected
+              </button>
+              <button
+                onClick={() => commit(true)}
                 className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
               >
-                <Check className="size-4" /> Save to question bank
+                <Check className="size-4" /> Save all {items.length} to question bank
               </button>
             </div>
           </header>
