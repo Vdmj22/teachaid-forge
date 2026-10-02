@@ -13,6 +13,10 @@ import {
   Trash2,
   Upload,
   X,
+  Library,
+  Pencil,
+  Copy,
+  FileDown,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
@@ -66,6 +70,68 @@ function SlidesPage() {
   const [loading, setLoading] = useState(false);
   const [drawing, setDrawing] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [exportingPpt, setExportingPpt] = useState(false);
+
+  function patchSlide(id: string, patch: Partial<Slide>) {
+    setSlides((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  }
+
+  function addFromBank(ids: string[]) {
+    const chosen = bank.filter((q) => ids.includes(q.id));
+    const made: Slide[] = chosen.map((q) => ({
+      id: crypto.randomUUID(),
+      content: q.content,
+      options: q.options ?? [],
+      figureDescription: q.figureDescription ?? "",
+      chapter: q.chapter,
+      marks: q.marks,
+      difficulty: q.difficulty,
+      questionType: q.questionType,
+      diagramDataUrl: q.diagramDataUrl,
+      diagramMimeType: q.diagramMimeType,
+    }));
+    setSlides((p) => [...p, ...made]);
+    setPicker(false);
+    toast.success(`${made.length} slides added from the question bank`);
+  }
+
+  async function exportPpt() {
+    setExportingPpt(true);
+    try {
+      const { exportSlidesToPptx } = await import("@/lib/pptx-export");
+      await exportSlidesToPptx(slides, `${subject} ${classLevel} slides`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "PowerPoint export failed");
+    } finally {
+      setExportingPpt(false);
+    }
+  }
+
+  async function copyDiagram(dataUrl: string) {
+    try {
+      const { toPngDataUrl } = await import("@/lib/diagram");
+      const png = await toPngDataUrl(dataUrl, 1200, 900);
+      const blob = await (await fetch(png)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast.success("Diagram copied — paste it anywhere");
+    } catch {
+      toast.error("Your browser blocked copying. Right-click the diagram and choose Copy image.");
+    }
+  }
+
+  function onPasteImage(e: React.ClipboardEvent, id: string) {
+    const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+    if (!file) return;
+    e.preventDefault();
+    const r = new FileReader();
+    r.onload = () => {
+      patchSlide(id, { diagramDataUrl: String(r.result), diagramMimeType: file.type });
+      toast.success("Diagram pasted");
+    };
+    r.readAsDataURL(file);
+  }
 
   useEffect(() => {
     try {
@@ -186,8 +252,15 @@ function SlidesPage() {
             Upload a question paper PDF — every question becomes a slide, with diagrams drawn where needed.
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setPicker(true)} className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground">
+            <Library className="size-4" /> Add from question bank
+          </button>
         {slides.length > 0 && (
-          <div className="flex flex-wrap gap-2">
+          <>
+            <button onClick={() => void exportPpt()} disabled={exportingPpt} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60">
+              {exportingPpt ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} PowerPoint (.pptx)
+            </button>
             <button onClick={() => void drawMissing(slides)} disabled={!!drawing} className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60">
               {drawing ? <Loader2 className="size-4 animate-spin" /> : <ImageIcon className="size-4" />} Draw missing diagrams
             </button>
@@ -198,8 +271,9 @@ function SlidesPage() {
             <button onClick={() => setPresenting(true)} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground">
               <Maximize className="size-4" /> Present
             </button>
-          </div>
+          </>
         )}
+        </div>
       </div>
 
       <div className="no-print mb-6 grid gap-3 rounded-xl border border-border bg-card p-4 shadow-paper md:grid-cols-[1fr_180px_160px_auto] md:items-end">
@@ -244,10 +318,41 @@ function SlidesPage() {
             ))}
           </aside>
           <div>
-            <SlideView slide={slide} index={current} total={slides.length} />
+            <div tabIndex={0} onPaste={(e) => onPasteImage(e, slide.id)} className="outline-none" title="Click here and press Ctrl+V to paste a diagram">
+              <SlideView slide={slide} index={current} total={slides.length} />
+            </div>
+            {editing && (
+              <div className="mt-3 space-y-2 rounded-xl border border-border bg-card p-3" onPaste={(e) => onPasteImage(e, slide.id)}>
+                <label className="block text-xs font-semibold text-muted-foreground">Question text (use $...$ for maths)</label>
+                <textarea className={fieldClass + " min-h-24 font-mono"} value={slide.content} onChange={(e) => patchSlide(slide.id, { content: e.target.value })} />
+                <label className="block text-xs font-semibold text-muted-foreground">Options / sub-parts (one per line)</label>
+                <textarea className={fieldClass + " min-h-20 font-mono"} value={slide.options.join("\n")} onChange={(e) => patchSlide(slide.id, { options: e.target.value.split("\n") })} />
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-1.5">
+                    <Upload className="size-4" /> Replace diagram
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                      const f = e.target.files?.[0]; if (!f) return;
+                      const r = new FileReader(); r.onload = () => patchSlide(slide.id, { diagramDataUrl: String(r.result), diagramMimeType: f.type }); r.readAsDataURL(f);
+                    }} />
+                  </label>
+                  {slide.diagramDataUrl && (
+                    <button onClick={() => patchSlide(slide.id, { diagramDataUrl: undefined, diagramMimeType: undefined })} className="rounded-md border border-input px-3 py-1.5">Remove diagram</button>
+                  )}
+                  <span className="text-xs text-muted-foreground">Tip: copy any picture and press Ctrl+V here to paste it as the diagram.</span>
+                </div>
+              </div>
+            )}
             <div className="mt-3 flex items-center justify-between">
               <button onClick={() => go(-1)} className="rounded-md border border-input p-2"><ChevronLeft className="size-4" /></button>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setEditing((v) => !v)} className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${editing ? "border-primary bg-primary text-primary-foreground" : "border-input"}`}>
+                  <Pencil className="size-4" /> {editing ? "Done editing" : "Edit text"}
+                </button>
+                {slide.diagramDataUrl && (
+                  <button onClick={() => void copyDiagram(slide.diagramDataUrl!)} className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm">
+                    <Copy className="size-4" /> Copy diagram
+                  </button>
+                )}
                 {slide.figureDescription && (
                   <button
                     disabled={!!drawing}
@@ -288,6 +393,8 @@ function SlidesPage() {
           </div>
         ))}
       </div>
+
+      {picker && <BankPicker bank={bank} onClose={() => setPicker(false)} onAdd={addFromBank} />}
 
       {presenting && slide && (
         <div
@@ -331,6 +438,54 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
         ) : slide.figureDescription ? (
           <div className="w-2/5 self-center rounded-md border border-dashed border-input p-3 text-sm italic text-muted-foreground">Figure: {slide.figureDescription}</div>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+function BankPicker({ bank, onClose, onAdd }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void }) {
+  const [q, setQ] = useState("");
+  const [chapter, setChapter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const chapters = Array.from(new Set(bank.map((b) => b.chapter).filter(Boolean))).sort();
+  const shown = bank.filter(
+    (b) => (!chapter || b.chapter === chapter) && (!q || b.content.toLowerCase().includes(q.toLowerCase())),
+  );
+  const toggle = (id: string) =>
+    setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" onClick={onClose}>
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-border bg-card shadow-paper" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-border p-4">
+          <h2 className="font-display text-lg font-bold">Pick questions for slides</h2>
+          <button onClick={onClose}><X className="size-5" /></button>
+        </div>
+        <div className="flex flex-wrap gap-2 border-b border-border p-3">
+          <input className={fieldClass + " flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className={fieldClass + " w-48"} value={chapter} onChange={(e) => setChapter(e.target.value)}>
+            <option value="">All chapters</option>
+            {chapters.map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <button onClick={() => setPicked(new Set(shown.map((s) => s.id)))} className="rounded-md border border-input px-3 py-2 text-sm">Select all shown</button>
+        </div>
+        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No questions in your bank match.</p>}
+          {shown.map((b) => (
+            <label key={b.id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${picked.has(b.id) ? "border-primary bg-secondary" : "border-border"}`}>
+              <input type="checkbox" checked={picked.has(b.id)} onChange={() => toggle(b.id)} />
+              <div className="min-w-0 flex-1">
+                <div className="line-clamp-2"><MathText>{b.content}</MathText></div>
+                <div className="mt-1 text-xs text-muted-foreground">{b.chapter || "No chapter"} · {b.marks} marks{b.diagramDataUrl ? " · has diagram" : ""}</div>
+              </div>
+            </label>
+          ))}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border p-3">
+          <button onClick={onClose} className="rounded-md border border-input px-3 py-2 text-sm">Cancel</button>
+          <button disabled={!picked.size} onClick={() => onAdd(Array.from(picked))} className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+            Add {picked.size} as slides
+          </button>
+        </div>
       </div>
     </div>
   );
