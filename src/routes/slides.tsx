@@ -120,13 +120,13 @@ function SlidesPage() {
   }
 
   async function generate() {
-    if (!files.length) return toast.error("Upload a PDF or image first.");
+    if (!files.length) { toast.error("Upload a PDF or image first."); return; }
     setLoading(true);
     try {
       const res = await runExtract({ data: { text: "", files, subject, classLevel, board: "CBSE", year: "2025" } });
-      if (res.error) return toast.error(res.error);
+      if (res.error) { toast.error(res.error); return; }
       const made: Slide[] = res.questions.map((q) => ({ ...q, id: crypto.randomUUID() }));
-      if (!made.length) return toast.error("No questions found in that file.");
+      if (!made.length) { toast.error("No questions found in that file."); return; }
       setSlides(made);
       setCurrent(0);
       toast.success(`${made.length} slides created. Drawing diagrams…`);
@@ -293,9 +293,9 @@ function SlidesPage() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6"
           onClick={() => go(1)}
-          onTouchStart={(e) => ((e.currentTarget as HTMLElement).dataset.x = String(e.touches[0]?.clientX ?? 0))}
+          onTouchStart={(e) => ((e.currentTarget as HTMLElement).dataset["x"] = String(e.touches[0]?.clientX ?? 0))}
           onTouchEnd={(e) => {
-            const start = Number((e.currentTarget as HTMLElement).dataset.x ?? 0);
+            const start = Number((e.currentTarget as HTMLElement).dataset["x"] ?? 0);
             const dx = (e.changedTouches[0]?.clientX ?? 0) - start;
             if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
           }}
