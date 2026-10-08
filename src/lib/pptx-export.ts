@@ -8,6 +8,7 @@ export interface PptSlide {
   questionType: string;
   marks: number;
   diagramDataUrl?: string | undefined;
+  inkDataUrl?: string | undefined;
 }
 
 function imageSize(dataUrl: string): Promise<{ w: number; h: number }> {
@@ -62,6 +63,9 @@ export async function exportSlidesToPptx(slides: PptSlide[], title: string) {
       slide.addImage({
         data: png, x: 8.1 + (boxW - w * r) / 2, y: 1.1 + (boxH - h * r) / 2, w: w * r, h: h * r,
       });
+    }
+    if (s.inkDataUrl) {
+      slide.addImage({ data: s.inkDataUrl, x: 0, y: 0, w: 13.333, h: 7.5 });
     }
     slide.addNotes(`LaTeX source:\n${s.content}\n${s.options.join("\n")}`);
   }
