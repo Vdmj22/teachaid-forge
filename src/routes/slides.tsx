@@ -233,16 +233,27 @@ function SlidesPage() {
     [slides.length],
   );
 
+  const exitPresent = useCallback(() => {
+    setPresenting(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (!presenting) return;
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    const onFs = () => { if (!document.fullscreenElement) setPresenting(false); };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight" || e.key === " ") go(1);
-      if (e.key === "ArrowLeft") go(-1);
-      if (e.key === "Escape") setPresenting(false);
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") go(1);
+      if (e.key === "ArrowLeft" || e.key === "PageUp") go(-1);
+      if (e.key === "Escape") exitPresent();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [presenting, go]);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFs);
+    };
+  }, [presenting, go, exitPresent]);
 
   const slide = slides[current];
   const slideId = slide?.id;
@@ -411,7 +422,7 @@ function SlidesPage() {
 
       {presenting && slide && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-background p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-card"
           onClick={() => { if (tool === "none") go(1); }}
           onTouchStart={(e) => ((e.currentTarget as HTMLElement).dataset["x"] = String(e.touches[0]?.clientX ?? 0))}
           onTouchEnd={(e) => {
@@ -421,12 +432,14 @@ function SlidesPage() {
             if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
           }}
         >
-          <button onClick={(e) => { e.stopPropagation(); setPresenting(false); }} className="absolute right-4 top-4 rounded-md border border-input p-2"><X className="size-5" /></button>
-          <div className="relative w-full max-w-6xl">
+          <div className="relative" style={{ width: "min(100vw, calc(100vh * 16 / 9))", height: "min(100vh, calc(100vw * 9 / 16))" }}>
             <SlideView slide={slide} index={current} total={slides.length} big />
             <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
           </div>
-          <InkToolbar tool={tool} setTool={setTool} />
+          <button onClick={(e) => { e.stopPropagation(); exitPresent(); }} aria-label="Exit presentation" className="absolute right-3 top-3 z-10 rounded-md border border-input bg-card/80 p-2 opacity-40 hover:opacity-100"><X className="size-5" /></button>
+          <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 opacity-50 transition-opacity hover:opacity-100">
+            <InkToolbar tool={tool} setTool={setTool} />
+          </div>
         </div>
       )}
     </AppShell>
@@ -435,7 +448,10 @@ function SlidesPage() {
 
 function SlideView({ slide, index, total, big }: { slide: Slide; index: number; total: number; big?: boolean }) {
   return (
-    <div className={`relative flex aspect-video w-full flex-col overflow-hidden rounded-xl border border-border bg-card p-[5%] shadow-paper ${big ? "text-3xl" : "text-xl"}`}>
+    <div
+      className={`relative flex w-full flex-col overflow-hidden bg-card ${big ? "h-full p-[4%]" : "aspect-video rounded-xl border border-border p-[5%] shadow-paper text-xl"}`}
+      style={big ? { fontSize: "min(2.6vw, 4.6vh)" } : undefined}
+    >
       <div className="mb-3 flex justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         <span>{slide.questionType} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}</span>
         <span>{index + 1} / {total}</span>
