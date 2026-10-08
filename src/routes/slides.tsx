@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
+import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { addQuestions, useQuestions } from "@/lib/store";
 import { CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
@@ -52,6 +53,7 @@ interface Slide {
   questionType: QuestionType;
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
+  inkDataUrl?: string | undefined;
 }
 
 const KEY = "examforge.slides.v1";
@@ -69,6 +71,7 @@ function SlidesPage() {
   const [classLevel, setClassLevel] = useState("Class 10");
   const [loading, setLoading] = useState(false);
   const [drawing, setDrawing] = useState<string | null>(null);
+  const [tool, setTool] = useState<InkTool>("none");
   const [presenting, setPresenting] = useState(false);
   const [picker, setPicker] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -242,6 +245,14 @@ function SlidesPage() {
   }, [presenting, go]);
 
   const slide = slides[current];
+  const slideId = slide?.id;
+  const inkChange = useCallback(
+    (url: string | undefined) => {
+      if (!slideId) return;
+      setSlides((p) => p.map((x) => (x.id === slideId ? { ...x, inkDataUrl: url } : x)));
+    },
+    [slideId],
+  );
 
   return (
     <AppShell>
@@ -318,8 +329,10 @@ function SlidesPage() {
             ))}
           </aside>
           <div>
-            <div tabIndex={0} onPaste={(e) => onPasteImage(e, slide.id)} className="outline-none" title="Click here and press Ctrl+V to paste a diagram">
+            <div className="mb-2"><InkToolbar tool={tool} setTool={setTool} /></div>
+            <div tabIndex={0} onPaste={(e) => onPasteImage(e, slide.id)} className="relative outline-none" title="Click here and press Ctrl+V to paste a diagram">
               <SlideView slide={slide} index={current} total={slides.length} />
+              <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
             </div>
             {editing && (
               <div className="mt-3 space-y-2 rounded-xl border border-border bg-card p-3" onPaste={(e) => onPasteImage(e, slide.id)}>
@@ -398,17 +411,22 @@ function SlidesPage() {
 
       {presenting && slide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6"
-          onClick={() => go(1)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-background p-6"
+          onClick={() => { if (tool === "none") go(1); }}
           onTouchStart={(e) => ((e.currentTarget as HTMLElement).dataset["x"] = String(e.touches[0]?.clientX ?? 0))}
           onTouchEnd={(e) => {
+            if (tool !== "none") return;
             const start = Number((e.currentTarget as HTMLElement).dataset["x"] ?? 0);
             const dx = (e.changedTouches[0]?.clientX ?? 0) - start;
             if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
           }}
         >
           <button onClick={(e) => { e.stopPropagation(); setPresenting(false); }} className="absolute right-4 top-4 rounded-md border border-input p-2"><X className="size-5" /></button>
-          <div className="w-full max-w-6xl"><SlideView slide={slide} index={current} total={slides.length} big /></div>
+          <div className="relative w-full max-w-6xl">
+            <SlideView slide={slide} index={current} total={slides.length} big />
+            <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+          </div>
+          <InkToolbar tool={tool} setTool={setTool} />
         </div>
       )}
     </AppShell>
