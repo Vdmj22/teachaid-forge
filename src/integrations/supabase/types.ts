@@ -16,8 +16,10 @@ export type Database = {
     Tables: {
       questions: {
         Row: {
+          answer: string | null
           board: string
           chapter: string
+          chapter_key: string
           class_level: string
           content: string
           created_at: string
@@ -27,17 +29,26 @@ export type Database = {
           difficulty: string
           figure_description: string
           id: string
+          import_batch: string
           marks: number
           options: Json
           question_type: string
           school_id: string
           solution: string | null
+          source: string
           subject: string
+          subtopic: string
+          syllabus: string
+          tags: string[]
+          topic: string
+          updated_at: string
           year: string
         }
         Insert: {
+          answer?: string | null
           board?: string
           chapter?: string
+          chapter_key?: string
           class_level?: string
           content: string
           created_at?: string
@@ -47,17 +58,26 @@ export type Database = {
           difficulty?: string
           figure_description?: string
           id?: string
+          import_batch?: string
           marks?: number
           options?: Json
           question_type?: string
           school_id: string
           solution?: string | null
+          source?: string
           subject?: string
+          subtopic?: string
+          syllabus?: string
+          tags?: string[]
+          topic?: string
+          updated_at?: string
           year?: string
         }
         Update: {
+          answer?: string | null
           board?: string
           chapter?: string
+          chapter_key?: string
           class_level?: string
           content?: string
           created_at?: string
@@ -67,12 +87,19 @@ export type Database = {
           difficulty?: string
           figure_description?: string
           id?: string
+          import_batch?: string
           marks?: number
           options?: Json
           question_type?: string
           school_id?: string
           solution?: string | null
+          source?: string
           subject?: string
+          subtopic?: string
+          syllabus?: string
+          tags?: string[]
+          topic?: string
+          updated_at?: string
           year?: string
         }
         Relationships: [
@@ -175,6 +202,53 @@ export type Database = {
           name?: string
         }
         Relationships: []
+      }
+      syllabus_chapters: {
+        Row: {
+          board: string
+          class_level: string
+          created_at: string
+          id: string
+          name: string
+          number: number
+          school_id: string
+          session: string
+          subject: string
+          topics: string[]
+        }
+        Insert: {
+          board: string
+          class_level: string
+          created_at?: string
+          id?: string
+          name: string
+          number?: number
+          school_id: string
+          session?: string
+          subject: string
+          topics?: string[]
+        }
+        Update: {
+          board?: string
+          class_level?: string
+          created_at?: string
+          id?: string
+          name?: string
+          number?: number
+          school_id?: string
+          session?: string
+          subject?: string
+          topics?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "syllabus_chapters_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
