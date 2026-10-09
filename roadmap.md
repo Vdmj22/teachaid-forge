@@ -1,6 +1,6 @@
 # Roadmap
 
-- [ ] Add per-slide question font, size, alignment and position controls, including presentation and PowerPoint export.
+- [x] Add per-slide question font, size, alignment and position controls, including presentation and PowerPoint export.
 - [x] Report the highest-traffic competitor pages for ExamForge Studio.
 - [x] Replace the current Lovable AI extraction/solution path with a secure Gemini proxy using the user's key.
 - [x] Add per-question diagram generation from `figureDescription` and save generated images in the question bank.
