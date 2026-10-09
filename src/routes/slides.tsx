@@ -21,6 +21,8 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
+import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
+import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { addQuestions, useQuestions } from "@/lib/store";
 import { CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
@@ -54,6 +56,7 @@ interface Slide {
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
   inkDataUrl?: string | undefined;
+  questionLayout?: Partial<QuestionLayout> | undefined;
 }
 
 const KEY = "examforge.slides.v1";
@@ -243,6 +246,7 @@ function SlidesPage() {
     document.documentElement.requestFullscreen?.().catch(() => {});
     const onFs = () => { if (!document.fullscreenElement) setPresenting(false); };
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && (e.target.matches("input, textarea, select") || e.target.isContentEditable)) return;
       if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") go(1);
       if (e.key === "ArrowLeft" || e.key === "PageUp") go(-1);
       if (e.key === "Escape") exitPresent();
@@ -340,6 +344,16 @@ function SlidesPage() {
             ))}
           </aside>
           <div>
+            <QuestionLayoutToolbar
+              value={questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription))}
+              onChange={(patch) => patchSlide(slide.id, { questionLayout: questionLayout({ ...questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription)), ...patch }) })}
+              onReset={() => patchSlide(slide.id, { questionLayout: undefined })}
+              onApplyAll={() => {
+                const layout = questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription));
+                setSlides((prev) => prev.map((s) => ({ ...s, questionLayout: { ...layout } })));
+                toast.success("Question layout applied to all slides");
+              }}
+            />
             <div className="mb-2"><InkToolbar tool={tool} setTool={setTool} /></div>
             <div tabIndex={0} onPaste={(e) => onPasteImage(e, slide.id)} className="relative outline-none" title="Click here and press Ctrl+V to paste a diagram">
               <SlideView slide={slide} index={current} total={slides.length} />
@@ -373,7 +387,7 @@ function SlidesPage() {
                   <Pencil className="size-4" /> {editing ? "Done editing" : "Edit text"}
                 </button>
                 {slide.diagramDataUrl && (
-                  <button onClick={() => void copyDiagram(slide.diagramDataUrl!)} className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm">
+                    <button onClick={() => { if (slide.diagramDataUrl) void copyDiagram(slide.diagramDataUrl); }} className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm">
                     <Copy className="size-4" /> Copy diagram
                   </button>
                 )}
@@ -447,20 +461,21 @@ function SlidesPage() {
 }
 
 function SlideView({ slide, index, total, big }: { slide: Slide; index: number; total: number; big?: boolean }) {
+  const layout = questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription));
   return (
     <div
       className={`relative flex w-full flex-col overflow-hidden bg-card ${big ? "h-full p-[4%]" : "aspect-video rounded-xl border border-border p-[5%] shadow-paper text-xl"}`}
-      style={big ? { fontSize: "min(2.6vw, 4.6vh)" } : undefined}
+      style={{ containerType: "inline-size" }}
     >
       <div className="mb-3 flex justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         <span>{slide.questionType} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}</span>
         <span>{index + 1} / {total}</span>
       </div>
       <div className="flex min-h-0 flex-1 gap-6">
-        <div className="min-w-0 flex-1 overflow-auto">
-          <div className="font-display font-semibold leading-snug"><MathText>{slide.content}</MathText></div>
+        <div data-testid="slide-question" className="absolute min-w-0 overflow-auto leading-snug" style={{ left: `${layout.x}%`, top: `${layout.y}%`, width: `${layout.width}%`, maxHeight: `${96 - layout.y}%`, fontFamily: layout.font, fontSize: `${layout.fontSize * 4 / 3 / 12.8}cqw`, textAlign: layout.align }}>
+          <div style={{ fontWeight: layout.bold ? 600 : 400 }}><MathText>{slide.content}</MathText></div>
           {slide.options.length > 0 && (
-            <ol className="mt-4 space-y-2">
+            <ol className="mt-4 space-y-2 text-[0.846em]">
               {slide.options.map((o, i) => (
                 <li key={i}><MathText>{o}</MathText></li>
               ))}
@@ -468,9 +483,9 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
           )}
         </div>
         {slide.diagramDataUrl ? (
-          <img src={slide.diagramDataUrl} alt="Diagram" className="max-h-full w-2/5 self-center rounded-md bg-white object-contain p-2" />
+          <img src={slide.diagramDataUrl} alt="Diagram" className="ml-auto max-h-full w-2/5 self-center rounded-md bg-card object-contain p-2" />
         ) : slide.figureDescription ? (
-          <div className="w-2/5 self-center rounded-md border border-dashed border-input p-3 text-sm italic text-muted-foreground">Figure: {slide.figureDescription}</div>
+          <div className="ml-auto w-2/5 self-center rounded-md border border-dashed border-input p-3 text-sm italic text-muted-foreground">Figure: {slide.figureDescription}</div>
         ) : null}
       </div>
     </div>

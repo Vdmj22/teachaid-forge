@@ -8,3 +8,5 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+- Store question typography and percentage-based text-box geometry per slide using the shared slide-layout module; preview, presentation, print and PowerPoint reuse these values so layout changes survive saving and export.
