@@ -90,6 +90,14 @@ type Row = {
   diagram_data_url: string | null;
   diagram_mime_type: string | null;
   created_at: string;
+  topic?: string;
+  subtopic?: string;
+  source?: string;
+  syllabus?: string;
+  chapter_key?: string;
+  answer?: string | null;
+  tags?: string[];
+  import_batch?: string;
 };
 
 function fromRow(r: Row): Question {
@@ -109,6 +117,14 @@ function fromRow(r: Row): Question {
     solution: r.solution ?? undefined,
     diagramDataUrl: r.diagram_data_url ?? undefined,
     diagramMimeType: r.diagram_mime_type ?? undefined,
+    topic: r.topic || undefined,
+    subtopic: r.subtopic || undefined,
+    source: r.source || undefined,
+    syllabus: r.syllabus || undefined,
+    chapterKey: r.chapter_key || undefined,
+    answer: r.answer ?? undefined,
+    tags: r.tags ?? [],
+    importBatch: r.import_batch || undefined,
     createdAt: new Date(r.created_at).getTime(),
   };
 }
@@ -130,6 +146,10 @@ function toRow(q: Partial<Question>) {
   if ("solution" in q) out["solution"] = q.solution ?? null;
   if ("diagramDataUrl" in q) out["diagram_data_url"] = q.diagramDataUrl ?? null;
   if ("diagramMimeType" in q) out["diagram_mime_type"] = q.diagramMimeType ?? null;
+  const str: [keyof Question, string][] = [["topic","topic"],["subtopic","subtopic"],["source","source"],["syllabus","syllabus"],["chapterKey","chapter_key"],["importBatch","import_batch"]];
+  for (const [k, col] of str) if (k in q) out[col] = (q[k] as string | undefined) ?? "";
+  if ("answer" in q) out["answer"] = q.answer ?? null;
+  if (q.tags !== undefined) out["tags"] = q.tags;
   return out;
 }
 
