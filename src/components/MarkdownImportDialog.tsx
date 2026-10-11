@@ -1,0 +1,384 @@
+import { useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { CheckCircle2, FileUp, Loader2, X } from "lucide-react";
+import { MathText } from "@/components/MathText";
+import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
+import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
+import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
+import { dupKey, normaliseText } from "@/lib/qbank";
+import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
+
+const field =
+  "rounded-md border border-input bg-card px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring/40";
+
+type DupAction = "skip" | "keep" | "replace";
+interface Row extends ParsedQuestion {
+  rowId: string;
+  include: boolean;
+  dupAction: DupAction;
+}
+
+interface Summary {
+  detected: number;
+  imported: number;
+  replaced: number;
+  skipped: number;
+  duplicates: number;
+  failed: number;
+  batch: string;
+}
+
+function validate(row: Row, custom: Chapter[]): Row {
+  const issues: string[] = [];
+  if (!row.content.trim()) issues.push("Empty question text");
+  if (!(row.marks > 0)) issues.push("Missing marks");
+  if (!row.board) issues.push("Missing board");
+  if (!row.classLevel) issues.push("Missing class");
+  if (!row.subject) issues.push("Missing subject");
+  const list = chaptersFor(row.board || "All", row.classLevel, row.subject, custom);
+  let chapterKey = row.chapterKey;
+  if (!row.chapter) issues.push("Missing chapter");
+  else if (list.length === 0) issues.push("No syllabus configured for this class/subject");
+  else {
+    const hit = list.find((c) => c.name === row.chapter);
+    chapterKey = hit?.key;
+    if (!hit) issues.push(`Unknown chapter “${row.chapter}”`);
+  }
+  return { ...row, issues, chapterKey };
+}
+
+const BLOCKING = /Empty|Missing marks|Missing class|Missing subject|Missing board/;
+export function rowStatus(r: { issues: string[] }) {
+  if (r.issues.some((i) => BLOCKING.test(i))) return "error" as const;
+  if (r.issues.length) return "review" as const;
+  return "ok" as const;
+}
+
+export function MarkdownImportDialog({
+  defaults,
+  onClose,
+  onImported,
+}: {
+  defaults: { board: string; classLevel: string; subject: string };
+  onClose: () => void;
+  onImported: (batch: string) => void;
+}) {
+  const bank = useQuestions();
+  const custom = useCustomChapters();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [ctx, setCtx] = useState(defaults);
+  const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<Summary | null>(null);
+
+  const bankByKey = useMemo(() => {
+    const m = new Map<string, Question>();
+    bank.forEach((q) => m.set(dupKey(q), q));
+    return m;
+  }, [bank]);
+  const bankByText = useMemo(() => {
+    const m = new Map<string, Question>();
+    bank.forEach((q) => m.set(normaliseText(q.content), q));
+    return m;
+  }, [bank]);
+
+  function dupOf(r: Row) {
+    return bankByKey.get(dupKey(r)) ?? null;
+  }
+
+  function parseAll(list = files, c = ctx) {
+    const parsed = list.flatMap((f) =>
+      parseMarkdown(f.text, { ...c, customChapters: custom }).map((q, i) => ({
+        ...q,
+        rowId: `${f.name}-${i}`,
+        include: true,
+        dupAction: "skip" as DupAction,
+      })),
+    );
+    const seen = new Set<string>();
+    setRows(
+      parsed.map((r) => {
+        const v = validate(r, custom);
+        const k = dupKey(v);
+        const dupInFile = seen.has(k);
+        seen.add(k);
+        if (dupInFile) v.issues = [...v.issues, "Repeated within the file"];
+        return { ...v, include: rowStatus(v) === "ok" && !dupInFile };
+      }),
+    );
+    setSummary(null);
+  }
+
+  async function onFiles(fl: FileList | null) {
+    if (!fl?.length) return;
+    const list = await Promise.all(
+      Array.from(fl).map(async (f) => ({ name: f.name, text: await f.text() })),
+    );
+    setFiles(list);
+    parseAll(list);
+  }
+
+  function patch(rowId: string, p: Partial<Row>) {
+    setRows((prev) => prev.map((r) => (r.rowId === rowId ? validate({ ...r, ...p }, custom) : r)));
+  }
+
+  async function runImport() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const batch = `md-${new Date().toISOString().slice(0, 19)}`;
+      let skipped = 0;
+      let failed = 0;
+      let replaced = 0;
+      let duplicates = 0;
+      const toAdd: Omit<Question, "id" | "createdAt">[] = [];
+      for (const r of rows) {
+        if (rowStatus(r) === "error") {
+          failed++;
+          continue;
+        }
+        if (!r.include) {
+          skipped++;
+          continue;
+        }
+        const { rowId: _r, include: _i, dupAction, number: _n, chapterNumber: _c, issues: _x, ...q } = r;
+        const existing = dupOf(r) ?? bankByText.get(normaliseText(r.content)) ?? null;
+        const item = { ...q, importBatch: batch, tags: q.tags ?? [] };
+        if (existing && dupKey(existing) === dupKey(r)) {
+          duplicates++;
+          if (dupAction === "skip") {
+            skipped++;
+            continue;
+          }
+          if (dupAction === "replace") {
+            updateQuestion(existing.id, item);
+            replaced++;
+            continue;
+          }
+        }
+        toAdd.push(item);
+      }
+      if (rows.some((r) => r.include && dupOf(r) && r.dupAction === "replace")) {
+        if (!window.confirm("Some existing questions will be replaced. Continue?")) {
+          setBusy(false);
+          return;
+        }
+      }
+      if (toAdd.length) addQuestions(toAdd);
+      setSummary({
+        detected: rows.length,
+        imported: toAdd.length,
+        replaced,
+        skipped,
+        duplicates,
+        failed,
+        batch,
+      });
+      if (toAdd.length + replaced) onImported(batch);
+      toast.success(`${toAdd.length} imported${replaced ? `, ${replaced} replaced` : ""}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const counts = useMemo(() => {
+    let ok = 0, review = 0, error = 0, dup = 0;
+    rows.forEach((r) => {
+      const s = rowStatus(r);
+      if (s === "ok") ok++;
+      else if (s === "review") review++;
+      else error++;
+      if (dupOf(r)) dup++;
+    });
+    return { ok, review, error, dup };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, bankByKey]);
+
+  const toImport = rows.filter((r) => r.include && rowStatus(r) !== "error" && !(dupOf(r) && r.dupAction === "skip")).length;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3" role="dialog" aria-label="Import Markdown">
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col rounded-xl border border-border bg-card shadow-paper">
+        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Import Markdown questions</h2>
+            <p className="text-xs text-muted-foreground">
+              1 Upload · 2 Parse & validate · 3 Review · 4 Import · 5 Verify in the bank
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-2 border-b border-border px-5 py-3 text-sm">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">Default board</span>
+            <select className={field} value={ctx.board} onChange={(e) => setCtx({ ...ctx, board: e.target.value })}>
+              {BOARDS.map((b) => <option key={b}>{b}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">Default class</span>
+            <select className={field} value={ctx.classLevel} onChange={(e) => setCtx({ ...ctx, classLevel: e.target.value })}>
+              <option value="">Detect from file</option>
+              {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">Default subject</span>
+            <select className={field} value={ctx.subject} onChange={(e) => setCtx({ ...ctx, subject: e.target.value })}>
+              <option value="">Detect from file</option>
+              {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
+            </select>
+          </label>
+          <input ref={fileRef} type="file" multiple accept=".md,.markdown,text/markdown" className="hidden" onChange={(e) => { void onFiles(e.target.files); e.target.value = ""; }} />
+          <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground">
+            <FileUp className="size-4" /> Choose .md files
+          </button>
+          {files.length > 0 && (
+            <button onClick={() => parseAll()} className="rounded-md border border-input px-3 py-2 hover:bg-muted">
+              Re-parse with these defaults
+            </button>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {files.length ? files.map((f) => f.name).join(", ") : "Defaults apply only when the file does not say."}
+          </span>
+        </div>
+
+        {rows.length > 0 && (
+          <div className="flex flex-wrap gap-3 px-5 py-2 text-xs">
+            <span>{rows.length} detected</span>
+            <span className="text-success">{counts.ok} valid</span>
+            <span className="text-warning-foreground">{counts.review} need review</span>
+            <span className="text-destructive">{counts.error} with errors</span>
+            <span>{counts.dup} already in bank</span>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-auto px-5 pb-3">
+          {rows.length === 0 ? (
+            <div className="py-12 text-center text-sm text-muted-foreground">
+              <p>Upload a question paper, question bank, or chapter-wise collection.</p>
+              <pre className="mx-auto mt-4 max-w-md rounded-md bg-muted p-3 text-left text-xs">{`---
+board: CBSE
+class: 12
+subject: Mathematics
+---
+## Chapter 3: Matrices
+### Topic: Types of matrices
+1. Find |2A| if |A| = 4. [1 mark] [Easy]
+(a) 8  (b) 16  (c) 32  (d) 64 — one per line
+Answer: (c)
+2. Prove that ... (3 marks) (CBSE 2023)
+Solution: ...`}</pre>
+            </div>
+          ) : (
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-card text-left text-muted-foreground">
+                <tr>
+                  <th className="p-1">Save</th>
+                  <th className="p-1">Question</th>
+                  <th className="p-1">Class / Subject</th>
+                  <th className="p-1">Chapter / Topic</th>
+                  <th className="p-1">Marks</th>
+                  <th className="p-1">Difficulty / Type</th>
+                  <th className="p-1">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const s = rowStatus(r);
+                  const dup = dupOf(r);
+                  const chapters = chaptersFor(r.board || "All", r.classLevel, r.subject, custom);
+                  return (
+                    <tr key={r.rowId} className="border-t border-border align-top">
+                      <td className="p-1">
+                        <input type="checkbox" aria-label={`Include question ${r.number}`} disabled={s === "error"} checked={r.include && s !== "error"} onChange={(e) => setRows((p) => p.map((x) => x.rowId === r.rowId ? { ...x, include: e.target.checked } : x))} />
+                      </td>
+                      <td className="max-w-[300px] p-1">
+                        <span className="font-semibold text-muted-foreground">Q{r.number}</span>
+                        <MathText className="line-clamp-4 text-xs">{r.content}</MathText>
+                        {r.options.length > 0 && <p className="text-muted-foreground">{r.options.length} options{r.answer ? ` · Ans ${r.answer}` : ""}</p>}
+                      </td>
+                      <td className="p-1">
+                        <select className={`${field} mb-1 w-28`} value={r.classLevel} onChange={(e) => patch(r.rowId, { classLevel: e.target.value })}>
+                          <option value="">—</option>
+                          {CLASS_LEVELS.map((c) => <option key={c}>{c}</option>)}
+                        </select>
+                        <select className={`${field} w-28`} value={r.subject} onChange={(e) => patch(r.rowId, { subject: e.target.value })}>
+                          <option value="">—</option>
+                          {[...new Set([...SUBJECTS, r.subject].filter(Boolean))].map((c) => <option key={c}>{c}</option>)}
+                        </select>
+                      </td>
+                      <td className="p-1">
+                        <select className={`${field} mb-1 w-44`} value={r.chapter} onChange={(e) => patch(r.rowId, { chapter: e.target.value })}>
+                          <option value="">—</option>
+                          {r.chapter && !chapters.some((c) => c.name === r.chapter) && <option value={r.chapter}>{r.chapter} (unknown)</option>}
+                          {chapters.map((c) => <option key={c.key} value={c.name}>{c.number}. {c.name}</option>)}
+                        </select>
+                        <input className={`${field} w-44`} placeholder="Topic" value={r.topic ?? ""} onChange={(e) => patch(r.rowId, { topic: e.target.value || undefined })} />
+                      </td>
+                      <td className="p-1">
+                        <input type="number" min={0} className={`${field} w-14`} value={r.marks || ""} onChange={(e) => patch(r.rowId, { marks: Number(e.target.value) })} />
+                      </td>
+                      <td className="p-1">
+                        <select className={`${field} mb-1 w-28`} value={r.difficulty} onChange={(e) => patch(r.rowId, { difficulty: e.target.value as Difficulty })}>
+                          {DIFFICULTIES.map((d) => <option key={d}>{d}</option>)}
+                        </select>
+                        <select className={`${field} w-28`} value={r.questionType} onChange={(e) => patch(r.rowId, { questionType: e.target.value as QuestionType })}>
+                          {QUESTION_TYPES.map((d) => <option key={d}>{d}</option>)}
+                        </select>
+                      </td>
+                      <td className="w-44 p-1">
+                        <span className={`rounded-full px-2 py-0.5 font-semibold ${s === "ok" ? "bg-success/15 text-success" : s === "review" ? "bg-warning/25 text-warning-foreground" : "bg-destructive/10 text-destructive"}`}>
+                          {s === "ok" ? "Valid" : s === "review" ? "Review" : "Error"}
+                        </span>
+                        {r.issues.map((i) => <p key={i} className="mt-1 text-muted-foreground">{i}</p>)}
+                        {dup && (
+                          <div className="mt-1">
+                            <p className="font-medium text-warning-foreground">Duplicate in bank</p>
+                            <select className={`${field} mt-1`} value={r.dupAction} onChange={(e) => setRows((p) => p.map((x) => x.rowId === r.rowId ? { ...x, dupAction: e.target.value as DupAction } : x))}>
+                              <option value="skip">Skip</option>
+                              <option value="keep">Keep both</option>
+                              <option value="replace">Replace existing</option>
+                            </select>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3 text-sm">
+          {summary ? (
+            <div className="flex flex-wrap items-center gap-3" data-testid="import-summary">
+              <CheckCircle2 className="size-5 text-success" />
+              <span>Detected {summary.detected}</span>
+              <span>Imported {summary.imported}</span>
+              {summary.replaced > 0 && <span>Replaced {summary.replaced}</span>}
+              <span>Skipped {summary.skipped}</span>
+              <span>Duplicates {summary.duplicates}</span>
+              <span>Failed {summary.failed}</span>
+            </div>
+          ) : (
+            <span className="text-muted-foreground">Rows with errors can’t be saved until fixed. Rows marked “Review” are unticked until you check them.</span>
+          )}
+          <div className="ml-auto flex gap-2">
+            <button onClick={onClose} className="rounded-md border border-input px-4 py-2">{summary ? "Done" : "Cancel"}</button>
+            {!summary && (
+              <button disabled={busy || toImport === 0} onClick={() => void runImport()} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">
+                {busy && <Loader2 className="size-4 animate-spin" />} Import {toImport} questions
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
