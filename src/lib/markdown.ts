@@ -230,16 +230,16 @@ export function parseMarkdown(markdown: string, context: ImportContext): ParsedQ
       if (cur) cur.mode = "options";
       continue;
     }
-    const ans = line.match(/^\s*(?:\*\*)?(answer|ans|correct answer)\.?(?:\*\*)?\s*[:\-]\s*(?:\*\*)?\s*(.*)$/i);
+    const ans = line.match(/^\s*(?:\*\*)?(?:answer|ans|correct answer)\.?\s*[:\-]\s*(?:\*\*)?\s*(.*)$/i);
     if (ans && cur) {
       cur.mode = "answer";
-      if (ans[2]) cur.answer.push(ans[2]);
+      if (ans[1]) cur.answer.push(ans[1]);
       continue;
     }
-    const sol = line.match(/^\s*(?:\*\*)?(solution|explanation)(?:\*\*)?\s*[:\-]?\s*(?:\*\*)?\s*(.*)$/i);
-    if (sol && cur && /^\s*(\*\*)?(solution|explanation)/i.test(line) && /[:\-]|\*\*$/.test(line.slice(0, 30))) {
+    const sol = line.match(/^\s*(?:\*\*)?(?:solution|explanation)\s*(?::\s*(?:\*\*)?|\*\*|$)\s*(.*)$/i);
+    if (sol && cur) {
       cur.mode = "solution";
-      if (sol[2]) cur.solution.push(sol[2]);
+      if (sol[1]) cur.solution.push(sol[1]);
       continue;
     }
     const fig = line.match(/^\s*\*\*Figure:\*\*\s*(.*)$/i);
