@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { setCloudSchool } from "./store";
+import { setChapterSchool } from "./syllabus";
 
 export type SchoolRole = "admin" | "teacher";
 
@@ -27,6 +28,7 @@ export async function refreshSchool() {
   if (!user) {
     set({ ready: true, user: null, school: null, role: null });
     setCloudSchool(null);
+    void setChapterSchool(null);
     return;
   }
   await supabase.rpc("accept_invite");
@@ -39,6 +41,7 @@ export async function refreshSchool() {
   const school = s ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
   set({ ready: true, user, school, role: school ? (member!.role as SchoolRole) : null });
   setCloudSchool(school?.id ?? null);
+  void setChapterSchool(school?.id ?? null);
 }
 
 function start() {

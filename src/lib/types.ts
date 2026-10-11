@@ -25,6 +25,14 @@ export interface Question {
   solution?: string | undefined;
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
+  topic?: string | undefined;
+  subtopic?: string | undefined;
+  source?: string | undefined;
+  syllabus?: string | undefined;
+  chapterKey?: string | undefined;
+  answer?: string | undefined;
+  tags?: string[] | undefined;
+  importBatch?: string | undefined;
   createdAt: number;
 }
 
@@ -87,10 +95,13 @@ export const SUBJECTS = [
   "Social Science",
   "Computer Science",
   "Economics",
+  "Hindi",
+  "Accountancy",
+  "Business Studies",
 ];
 
-export const CLASS_LEVELS = ["Class 9", "Class 10", "Class 11", "Class 12"];
+export const CLASS_LEVELS = Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`);
 
-export const BOARDS = ["CBSE", "ICSE", "State Board", "JEE", "NEET"];
+export const BOARDS = ["CBSE", "ICSE", "ISC", "State Board", "JEE", "NEET"];
 
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
