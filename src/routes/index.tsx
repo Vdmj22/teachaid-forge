@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   BrainCircuit,
@@ -14,12 +14,18 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
 } from "lucide-react";
+import { downloadTextFile, questionsToMarkdown, QUESTION_TYPES } from "@/lib/markdown";
+import { MarkdownImportDialog } from "@/components/MarkdownImportDialog";
+import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import {
-  downloadTextFile,
-  markdownToQuestions,
-  questionsToMarkdown,
-} from "@/lib/markdown";
+  addCustomChapters,
+  chaptersFor,
+  normaliseClass,
+  removeCustomChapter,
+  useCustomChapters,
+} from "@/lib/syllabus";
 import { useSchool } from "@/lib/school";
 import { AppShell } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
@@ -31,6 +37,7 @@ import {
 } from "@/lib/ai.functions";
 import {
   addQuestions,
+  isCloudBank,
   addToWorksheet,
   deleteQuestions,
   restoreQuestions,
@@ -40,6 +47,7 @@ import {
   useWorksheet,
 } from "@/lib/store";
 import {
+  BOARDS,
   CLASS_LEVELS,
   DIFFICULTIES,
   SUBJECTS,
@@ -69,6 +77,134 @@ export const Route = createFileRoute("/")({
 const fieldClass =
   "rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
+const FILTER_KEY = "examforge.bankFilters.v1";
+const PAGE_SIZE = 40;
+interface Filters {
+  query: string;
+  board: string;
+  subject: string;
+  classLevel: string;
+  marks: string;
+  year: string;
+  chapter: string;
+  topic: string;
+  difficulty: string;
+  qtype: string;
+  batch: string;
+}
+const DEFAULT_FILTERS: Filters = {
+  query: "",
+  board: "All",
+  subject: "All",
+  classLevel: "All",
+  marks: "All",
+  year: "All",
+  chapter: "All",
+  topic: "All",
+  difficulty: "All",
+  qtype: "All",
+  batch: "",
+};
+
+function latestBatch(qs: Question[]) {
+  let best: string | undefined;
+  for (const q of qs) if (q.importBatch && (!best || q.importBatch > best)) best = q.importBatch;
+  return best;
+}
+
+function StatCard({ label, value, hint }: { label: string; value: number; hint: string }) {
+  return (
+    <div className="rounded-xl border border-border bg-card px-4 py-3 shadow-paper">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="font-display text-2xl font-bold">{value}</p>
+      <p className="truncate text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
+function ChapterManager({
+  initial,
+  canEdit,
+  onClose,
+}: {
+  initial: { board: string; classLevel: string; subject: string };
+  canEdit: boolean;
+  onClose: () => void;
+}) {
+  const custom = useCustomChapters();
+  const [ctx, setCtx] = useState(initial);
+  const [session, setSession] = useState("2025-26");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const list = chaptersFor(ctx.board, ctx.classLevel, ctx.subject, custom);
+  const usingCustom = list.some((c) => c.custom);
+  async function save() {
+    const names = text.split("\n").map((l) => l.replace(/^\s*\d+[.):-]?\s*/, "").trim()).filter(Boolean);
+    if (!names.length) return;
+    setBusy(true);
+    try {
+      await addCustomChapters(
+        names.map((name, i) => ({ ...ctx, session, number: (usingCustom ? list.length : 0) + i + 1, name, topics: [] })),
+      );
+      setText("");
+      toast.success(`${names.length} chapters saved.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save chapters.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" role="dialog" aria-label="Syllabus chapters">
+      <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
+        <h2 className="font-display text-lg font-bold">Syllabus chapters</h2>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <select className={fieldClass} value={ctx.board} onChange={(e) => setCtx({ ...ctx, board: e.target.value })}>
+            {BOARDS.map((b) => <option key={b}>{b}</option>)}
+          </select>
+          <select className={fieldClass} value={ctx.classLevel} onChange={(e) => setCtx({ ...ctx, classLevel: e.target.value })}>
+            {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
+          </select>
+          <select className={fieldClass} value={ctx.subject} onChange={(e) => setCtx({ ...ctx, subject: e.target.value })}>
+            {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
+          </select>
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          {list.length === 0 ? "No syllabus configured yet." : usingCustom ? "Your school’s custom chapter list:" : `Built-in ${list[0]?.board} syllabus (${list[0]?.session}):`}
+        </p>
+        <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto text-sm">
+          {list.map((c) => (
+            <li key={c.key} className="flex items-center gap-2">
+              <span className="w-6 text-right text-muted-foreground">{c.number}.</span>
+              <span className="flex-1">{c.name}</span>
+              {c.custom && canEdit && (
+                <button aria-label={`Remove ${c.name}`} onClick={() => void removeCustomChapter(c.key)} className="text-destructive">
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+        {canEdit ? (
+          <div className="mt-4">
+            <p className="text-xs font-semibold">Add chapters (one per line). A custom list replaces the built-in one for this board, class and subject.</p>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} className={`${fieldClass} mt-1 w-full`} placeholder={"1. Relations and Functions\n2. Inverse Trigonometric Functions"} />
+            <div className="mt-2 flex items-center gap-2">
+              <input value={session} onChange={(e) => setSession(e.target.value)} className={`${fieldClass} w-28`} aria-label="Session" />
+              <button disabled={busy} onClick={() => void save()} className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">Save chapters</button>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-4 text-xs text-muted-foreground">Only school admins can change the chapter list.</p>
+        )}
+        <div className="mt-4 text-right">
+          <button onClick={onClose} className="rounded-md border border-input px-4 py-2 text-sm">Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const diffColor: Record<Difficulty, string> = {
   Easy: "bg-success/15 text-success",
   Medium: "bg-warning/25 text-warning-foreground",
@@ -83,43 +219,121 @@ function BankPage() {
   const runRefine = useServerFn(refineQuestions);
   const runDiagram = useServerFn(generateQuestionDiagram);
 
-  const [query, setQuery] = useState("");
-  const [subject, setSubject] = useState("All");
-  const [classLevel, setClassLevel] = useState("All");
-  const [marks, setMarks] = useState("All");
-  const [year, setYear] = useState("All");
-  const [chapter, setChapter] = useState("All");
-  const [difficulty, setDifficulty] = useState("All");
+  const custom = useCustomChapters();
+  const [f, setF] = useState<Filters>(DEFAULT_FILTERS);
+  const [filtersLoaded, setFiltersLoaded] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(FILTER_KEY);
+      if (saved) setF({ ...DEFAULT_FILTERS, ...(JSON.parse(saved) as Partial<Filters>) });
+    } catch {
+      /* ignore */
+    }
+    setFiltersLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (filtersLoaded) window.sessionStorage.setItem(FILTER_KEY, JSON.stringify(f));
+  }, [f, filtersLoaded]);
+  const set = (patch: Partial<Filters>) => {
+    setF((prev) => ({ ...prev, ...patch }));
+    setPage(1);
+  };
+  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch } = f;
+  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Question | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const loading = !filtersLoaded;
 
   const years = useMemo(
     () => Array.from(new Set(questions.map((q) => q.year).filter(Boolean))).sort(),
     [questions],
   );
-  const chapters = useMemo(
-    () => Array.from(new Set(questions.map((q) => q.chapter).filter(Boolean))).sort(),
-    [questions],
+  /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
+  const scoped = useMemo(
+    () =>
+      questions.filter(
+        (q) =>
+          (board === "All" || q.board === board) &&
+          (classLevel === "All" || normaliseClass(q.classLevel) === classLevel) &&
+          (subject === "All" || q.subject === subject),
+      ),
+    [questions, board, classLevel, subject],
   );
+  const syllabusChapters = useMemo(
+    () =>
+      classLevel !== "All" && subject !== "All"
+        ? chaptersFor(board, classLevel, subject, custom)
+        : [],
+    [board, classLevel, subject, custom],
+  );
+  const chapters = useMemo(() => {
+    const fromBank = scoped.map((q) => q.chapter).filter(Boolean);
+    const syl = syllabusChapters.map((c) => c.name);
+    const extra = Array.from(new Set(fromBank.filter((c) => !syl.includes(c)))).sort();
+    return [...syl, ...extra];
+  }, [scoped, syllabusChapters]);
+  const topics = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          scoped
+            .filter((q) => chapter === "All" || q.chapter === chapter)
+            .map((q) => q.topic ?? "")
+            .filter(Boolean),
+        ),
+      ).sort(),
+    [scoped, chapter],
+  );
+  // Reset selections that are no longer valid for the chosen class/subject/chapter.
+  useEffect(() => {
+    if (chapter !== "All" && !chapters.includes(chapter)) set({ chapter: "All", topic: "All" });
+    else if (topic !== "All" && !topics.includes(topic)) set({ topic: "All" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapters, topics]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return questions.filter((item) => {
-      if (q && !(item.content + " " + item.chapter).toLowerCase().includes(q)) return false;
-      if (subject !== "All" && item.subject !== subject) return false;
-      if (classLevel !== "All" && item.classLevel !== classLevel) return false;
+    return scoped.filter((item) => {
+      if (
+        q &&
+        !`${item.content} ${item.chapter} ${item.topic ?? ""} ${item.subtopic ?? ""} ${(item.tags ?? []).join(" ")}`
+          .toLowerCase()
+          .includes(q)
+      )
+        return false;
       if (year !== "All" && item.year !== year) return false;
       if (chapter !== "All" && item.chapter !== chapter) return false;
+      if (topic !== "All" && item.topic !== topic) return false;
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;
+      if (qtype !== "All" && item.questionType !== qtype) return false;
+      if (batch && item.importBatch !== batch) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
       return true;
     });
-  }, [questions, query, subject, classLevel, year, chapter, difficulty, marks]);
+  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks]);
+
+  /** Explains which filter removes everything when nothing matches. */
+  const blockers = useMemo(() => {
+    if (filtered.length || !questions.length) return [];
+    const labels: [keyof Filters, string][] = [
+      ["board", "Board"], ["classLevel", "Class"], ["subject", "Subject"], ["chapter", "Chapter"],
+      ["topic", "Topic"], ["marks", "Marks"], ["year", "Year"], ["difficulty", "Difficulty"],
+      ["qtype", "Type"], ["query", "Search"], ["batch", "Import batch"],
+    ];
+    return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
+  }, [filtered.length, questions.length, f]);
+
+  const shown = filtered.slice(0, page * PAGE_SIZE);
+  const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
+    (k) => f[k] !== DEFAULT_FILTERS[k],
+  ).length;
 
   const inWorksheet = useMemo(
     () => new Set(Object.values(worksheet.sections).flat()),
@@ -153,20 +367,6 @@ function BankPage() {
     }
     downloadTextFile(`examforge-questions-${Date.now()}.md`, questionsToMarkdown(items));
     toast.success(`${items.length} questions exported as Markdown.`);
-  }
-
-  async function importMarkdown(file: File) {
-    try {
-      const parsed = markdownToQuestions(await file.text());
-      if (parsed.length === 0) {
-        toast.error("No questions found in that Markdown file.");
-        return;
-      }
-      addQuestions(parsed);
-      toast.success(`${parsed.length} questions imported from Markdown.`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not read that file.");
-    }
   }
 
   async function handleSolution(item: Question) {
@@ -284,19 +484,8 @@ function BankPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".md,.markdown,text/markdown"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void importMarkdown(file);
-              e.target.value = "";
-            }}
-          />
           <button
-            onClick={() => fileRef.current?.click()}
+            onClick={() => setImportOpen(true)}
             className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
           >
             <Upload className="size-4" /> Import .md
@@ -319,7 +508,24 @@ function BankPage() {
           >
             Worksheet ({inWorksheet.size})
           </Link>
+          <button
+            onClick={() => setAutoOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90"
+          >
+            <Wand2 className="size-4" /> Auto-Select Questions
+          </button>
         </div>
+      </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Questions" value={questions.length} hint={isCloudBank() ? "School bank" : "On this device"} />
+        <StatCard label="Chapters" value={new Set(questions.map((q) => q.chapter).filter(Boolean)).size} hint="tagged in the bank" />
+        <StatCard label="Subjects" value={new Set(questions.map((q) => q.subject).filter(Boolean)).size} hint={`${new Set(questions.map((q) => q.classLevel)).size} classes`} />
+        <StatCard
+          label="Last import"
+          value={questions.filter((q) => q.importBatch && q.importBatch === latestBatch(questions)).length}
+          hint={latestBatch(questions) ? latestBatch(questions)!.replace("md-", "").replace("T", " ") : "No Markdown imports yet"}
+        />
       </div>
 
       <div className="mb-5 rounded-xl border border-border bg-card p-3 shadow-paper">
@@ -327,29 +533,41 @@ function BankPage() {
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search question text or chapter…"
+            onChange={(e) => set({ query: e.target.value })}
+            placeholder="Search question text, chapter, topic or keyword…"
+            aria-label="Search questions"
             className={`${fieldClass} w-full pl-9`}
           />
         </div>
         <div className="flex flex-wrap gap-2">
-          <Facet value={subject} onChange={setSubject} options={SUBJECTS} label="Subject" />
-          <Facet value={classLevel} onChange={setClassLevel} options={CLASS_LEVELS} label="Class" />
-          <Facet
-            value={marks}
-            onChange={setMarks}
-            options={["1", "2", "3", "4", "5+"]}
-            label="Marks"
-          />
-          <Facet value={year} onChange={setYear} options={years} label="Year" />
-          <Facet value={chapter} onChange={setChapter} options={chapters} label="Chapter" />
-          <Facet
-            value={difficulty}
-            onChange={setDifficulty}
-            options={DIFFICULTIES}
-            label="Difficulty"
-          />
+          <Facet value={board} onChange={(v) => set({ board: v })} options={BOARDS} label="Board" />
+          <Facet value={classLevel} onChange={(v) => set({ classLevel: v })} options={CLASS_LEVELS} label="Class" />
+          <Facet value={subject} onChange={(v) => set({ subject: v })} options={SUBJECTS} label="Subject" />
+          <Facet value={chapter} onChange={(v) => set({ chapter: v, topic: "All" })} options={chapters} label="Chapter" />
+          {topics.length > 0 && <Facet value={topic} onChange={(v) => set({ topic: v })} options={topics} label="Topic" />}
+          <Facet value={marks} onChange={(v) => set({ marks: v })} options={["1", "2", "3", "4", "5+"]} label="Marks" />
+          <Facet value={year} onChange={(v) => set({ year: v })} options={years} label="Year" />
+          <Facet value={difficulty} onChange={(v) => set({ difficulty: v })} options={DIFFICULTIES} label="Difficulty" />
+          <Facet value={qtype} onChange={(v) => set({ qtype: v })} options={QUESTION_TYPES} label="Type" />
+          {batch && (
+            <button onClick={() => set({ batch: "" })} className="rounded-full border border-primary px-3 py-1 text-xs text-primary">
+              Showing last import ✕
+            </button>
+          )}
+          {activeFilters > 0 && (
+            <button onClick={() => { setF(DEFAULT_FILTERS); setPage(1); }} className="rounded-md px-3 py-2 text-sm text-primary hover:bg-muted">
+              Reset filters ({activeFilters})
+            </button>
+          )}
+          <button onClick={() => setChaptersOpen(true)} className="ml-auto rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted">
+            Syllabus chapters…
+          </button>
         </div>
+        {classLevel !== "All" && subject !== "All" && syllabusChapters.length === 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            No syllabus is configured for {board === "All" ? "" : `${board} `}{classLevel} {subject}. Showing chapters found in your questions — admins can add the chapter list under “Syllabus chapters…”.
+          </p>
+        )}
       </div>
 
       {selected.length > 0 && (
@@ -459,16 +677,34 @@ function BankPage() {
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-12 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Loading questions…
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
-          <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Head to the Ingestion Terminal and paste a past paper to fill your bank.
-          </p>
+          {questions.length === 0 ? (
+            <>
+              <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Import a Markdown file or paste a past paper in the Ingestion Terminal to fill your bank.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="font-display text-lg font-bold">No questions match these filters</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Filters in use: {blockers.join(", ")}. Your bank has {scoped.length} questions for the chosen board, class and subject.
+              </p>
+              <button onClick={() => { setF(DEFAULT_FILTERS); setPage(1); }} className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
+                Reset filters
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
-          {filtered.map((item) => (
+          {shown.map((item) => (
             <article
               key={item.id}
               className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper"
@@ -572,6 +808,37 @@ function BankPage() {
         </div>
       )}
 
+      {!loading && shown.length < filtered.length && (
+        <div className="mt-4 text-center">
+          <button onClick={() => setPage(page + 1)} className="rounded-md border border-input px-4 py-2 text-sm hover:bg-muted">
+            Show more ({filtered.length - shown.length} remaining)
+          </button>
+        </div>
+      )}
+      {importOpen && (
+        <MarkdownImportDialog
+          defaults={{
+            board: board === "All" ? "CBSE" : board,
+            classLevel: classLevel === "All" ? "" : classLevel,
+            subject: subject === "All" ? "" : subject,
+          }}
+          onClose={() => setImportOpen(false)}
+          onImported={(b) => { setF({ ...DEFAULT_FILTERS, batch: b }); setPage(1); }}
+        />
+      )}
+      {autoOpen && (
+        <AutoSelectDialog
+          defaults={{ board, classLevel: classLevel === "All" ? "" : classLevel, subject: subject === "All" ? "" : subject }}
+          onClose={() => setAutoOpen(false)}
+        />
+      )}
+      {chaptersOpen && (
+        <ChapterManager
+          initial={{ board: board === "All" ? "CBSE" : board, classLevel: classLevel === "All" ? "Class 10" : classLevel, subject: subject === "All" ? "Mathematics" : subject }}
+          canEdit={allowDelete}
+          onClose={() => setChaptersOpen(false)}
+        />
+      )}
       {editing && <EditDialog question={editing} onClose={() => setEditing(null)} />}
     </AppShell>
   );
