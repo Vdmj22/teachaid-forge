@@ -1,0 +1,301 @@
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Trash2, X } from "lucide-react";
+import { MathText } from "@/components/MathText";
+import { addToWorksheet, useQuestions, useWorksheet } from "@/lib/store";
+import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
+import { autoSelect, eligiblePool, normaliseText, type AutoSelectCriteria } from "@/lib/qbank";
+import { QUESTION_TYPES } from "@/lib/markdown";
+import { BOARDS, CLASS_LEVELS, SECTION_KEYS, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
+
+const field =
+  "rounded-md border border-input bg-card px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring/40";
+const MARK_VALUES = [1, 2, 3, 4, 5, 6];
+
+export function AutoSelectDialog({
+  defaults,
+  onClose,
+}: {
+  defaults: { board: string; classLevel: string; subject: string };
+  onClose: () => void;
+}) {
+  const bank = useQuestions();
+  const worksheet = useWorksheet();
+  const custom = useCustomChapters();
+  const [board, setBoard] = useState(defaults.board || "All");
+  const [classLevel, setClassLevel] = useState(defaults.classLevel || "Class 10");
+  const [subject, setSubject] = useState(defaults.subject || "Mathematics");
+  const [chapters, setChapters] = useState<string[]>([]);
+  const [types, setTypes] = useState<QuestionType[]>([]);
+  const [yearFrom, setYearFrom] = useState("");
+  const [yearTo, setYearTo] = useState("");
+  const [dist, setDist] = useState<Record<number, number>>({ 1: 20, 2: 5, 3: 6, 4: 3, 5: 4 });
+  const [useDiff, setUseDiff] = useState(false);
+  const [diff, setDiff] = useState<Record<Difficulty, number>>({ Easy: 30, Medium: 50, Hard: 20 });
+  const [allowRepeats, setAllowRepeats] = useState(false);
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000));
+  const [picked, setPicked] = useState<Question[] | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [acceptedShortfall, setAcceptedShortfall] = useState(false);
+
+  // Chapter options: syllabus chapters + any chapter names present in the bank for this class/subject.
+  const chapterOptions = useMemo(() => {
+    const syl = chaptersFor(board, classLevel, subject, custom).map((c) => c.name);
+    const inBank = bank
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .map((q) => q.chapter)
+      .filter(Boolean);
+    return [...new Set([...syl, ...inBank])];
+  }, [board, classLevel, subject, custom, bank]);
+
+  const inPaper = useMemo(() => SECTION_KEYS.flatMap((s) => worksheet.sections[s]), [worksheet.sections]);
+
+  const criteria: AutoSelectCriteria = {
+    board,
+    classLevel,
+    subject,
+    chapters,
+    topics: [],
+    types,
+    yearFrom,
+    yearTo,
+    distribution: dist,
+    difficulty: useDiff ? diff : null,
+    excludeIds: allowRepeats ? [] : inPaper,
+    seed,
+  };
+  const pool = useMemo(() => eligiblePool(bank, criteria), [bank, board, classLevel, subject, chapters, types, yearFrom, yearTo, allowRepeats, inPaper]); // eslint-disable-line react-hooks/exhaustive-deps
+  const availability = useMemo(() => {
+    const m: Record<number, number> = {};
+    pool.forEach((q) => (m[q.marks] = (m[q.marks] ?? 0) + 1));
+    return m;
+  }, [pool]);
+  const availableDiff = useMemo(() => {
+    const m: Record<string, number> = { Easy: 0, Medium: 0, Hard: 0 };
+    pool.forEach((q) => (m[q.difficulty] = (m[q.difficulty] ?? 0) + 1));
+    return m;
+  }, [pool]);
+
+  const totalWanted = MARK_VALUES.reduce((s, m) => s + m * (dist[m] ?? 0), 0);
+  const diffSum = diff.Easy + diff.Medium + diff.Hard;
+
+  function generate(nextSeed = seed) {
+    if (!chapters.length) {
+      toast.error("Choose at least one chapter.");
+      return;
+    }
+    if (useDiff && diffSum !== 100) {
+      toast.error("Difficulty percentages must add up to 100.");
+      return;
+    }
+    const res = autoSelect(bank, { ...criteria, seed: nextSeed });
+    setPicked(res.picked);
+    setWarnings(res.warnings);
+    setAcceptedShortfall(false);
+  }
+
+  function replace(i: number) {
+    if (!picked) return;
+    const cur = picked[i]!;
+    const used = new Set(picked.map((q) => q.id));
+    const usedText = new Set(picked.map((q) => normaliseText(q.content)));
+    const alt = pool.filter(
+      (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(normaliseText(q.content)),
+    );
+    const sameDiff = alt.filter((q) => q.difficulty === cur.difficulty);
+    const choice = (sameDiff.length ? sameDiff : alt)[Math.floor(Math.random() * (sameDiff.length || alt.length))];
+    if (!choice) return toast.error(`No other ${cur.marks}-mark question available in the selected chapters.`);
+    setPicked(picked.map((q, j) => (j === i ? choice : q)));
+  }
+
+  function move(i: number, d: -1 | 1) {
+    if (!picked) return;
+    const j = i + d;
+    if (j < 0 || j >= picked.length) return;
+    const next = [...picked];
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    setPicked(next);
+  }
+
+  function addManual(id: string) {
+    const q = pool.find((x) => x.id === id);
+    if (q && picked && !picked.some((p) => p.id === id)) setPicked([...picked, q]);
+  }
+
+  function transfer() {
+    if (!picked?.length) return;
+    picked.forEach((q) => addToWorksheet(q));
+    toast.success(`${picked.length} questions added to the Paper Designer.`);
+    onClose();
+  }
+
+  const summary = useMemo(() => {
+    return chapters.map((c) => {
+      const avail = pool.filter((q) => q.chapter === c).length;
+      const sel = (picked ?? []).filter((q) => q.chapter === c);
+      return { c, avail, sel: sel.length, marks: sel.reduce((s, q) => s + q.marks, 0) };
+    });
+  }, [chapters, pool, picked]);
+  const pickedMarks = (picked ?? []).reduce((s, q) => s + q.marks, 0);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3" role="dialog" aria-label="Auto-select questions">
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col rounded-xl border border-border bg-card shadow-paper">
+        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Auto-select questions</h2>
+            <p className="text-xs text-muted-foreground">Picks only from your bank, only from the chapters you choose.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted"><X className="size-4" /></button>
+        </div>
+        <div className="grid flex-1 gap-4 overflow-auto p-5 lg:grid-cols-[340px_1fr]">
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-3 gap-2">
+              <select aria-label="Board" className={field} value={board} onChange={(e) => { setBoard(e.target.value); setChapters([]); }}>
+                <option value="All">All boards</option>
+                {BOARDS.map((b) => <option key={b}>{b}</option>)}
+              </select>
+              <select aria-label="Class" className={field} value={classLevel} onChange={(e) => { setClassLevel(e.target.value); setChapters([]); }}>
+                {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
+              </select>
+              <select aria-label="Subject" className={field} value={subject} onChange={(e) => { setSubject(e.target.value); setChapters([]); }}>
+                {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
+              </select>
+            </div>
+            <div className="rounded-md border border-border p-2">
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold">
+                <span>Chapters ({chapters.length})</span>
+                <span className="flex gap-2">
+                  <button className="text-primary" onClick={() => setChapters(chapterOptions)}>All</button>
+                  <button className="text-muted-foreground" onClick={() => setChapters([])}>None</button>
+                </span>
+              </div>
+              <div className="max-h-44 space-y-0.5 overflow-auto">
+                {chapterOptions.length === 0 && <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>}
+                {chapterOptions.map((c) => {
+                  const n = bank.filter((q) => q.chapter === c && q.classLevel === classLevel && q.subject === subject).length;
+                  return (
+                    <label key={c} className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={chapters.includes(c)} onChange={(e) => setChapters(e.target.checked ? [...chapters, c] : chapters.filter((x) => x !== c))} />
+                      <span className="flex-1">{c}</span>
+                      <span className="text-muted-foreground">{n}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="rounded-md border border-border p-2">
+              <p className="mb-1 text-xs font-semibold">Questions per marks · target {totalWanted} marks</p>
+              <div className="grid grid-cols-3 gap-2">
+                {MARK_VALUES.map((m) => (
+                  <label key={m} className="text-xs">
+                    {m}-mark <span className="text-muted-foreground">({availability[m] ?? 0} avail.)</span>
+                    <input type="number" min={0} aria-label={`${m}-mark questions`} className={`${field} w-full`} value={dist[m] ?? 0} onChange={(e) => setDist({ ...dist, [m]: Math.max(0, Number(e.target.value)) })} />
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-md border border-border p-2">
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                <input type="checkbox" checked={useDiff} onChange={(e) => setUseDiff(e.target.checked)} /> Difficulty mix (%)
+              </label>
+              {useDiff && (
+                <div className="mt-1 grid grid-cols-3 gap-2">
+                  {(["Easy", "Medium", "Hard"] as Difficulty[]).map((d) => (
+                    <label key={d} className="text-xs">
+                      {d} <span className="text-muted-foreground">({availableDiff[d]})</span>
+                      <input type="number" min={0} max={100} className={`${field} w-full`} value={diff[d]} onChange={(e) => setDiff({ ...diff, [d]: Number(e.target.value) })} />
+                    </label>
+                  ))}
+                  {diffSum !== 100 && <p className="col-span-3 text-xs text-destructive">Adds up to {diffSum}%, must be 100%.</p>}
+                </div>
+              )}
+            </div>
+            <div className="rounded-md border border-border p-2">
+              <p className="mb-1 text-xs font-semibold">Question types (optional)</p>
+              <div className="flex flex-wrap gap-1">
+                {QUESTION_TYPES.map((t) => (
+                  <button key={t} onClick={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])} className={`rounded-full border px-2 py-0.5 text-xs ${types.includes(t) ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-xs">
+                Years
+                <input className={`${field} w-20`} placeholder="from" value={yearFrom} onChange={(e) => setYearFrom(e.target.value)} />
+                <input className={`${field} w-20`} placeholder="to" value={yearTo} onChange={(e) => setYearTo(e.target.value)} />
+              </div>
+              <label className="mt-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={allowRepeats} onChange={(e) => setAllowRepeats(e.target.checked)} /> Allow questions already in the paper
+              </label>
+              <label className="mt-2 flex items-center gap-2 text-xs">
+                Seed <input type="number" className={`${field} w-24`} value={seed} onChange={(e) => setSeed(Number(e.target.value))} />
+                <span className="text-muted-foreground">same seed = same paper</span>
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => generate()} className="flex-1 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground">Generate selection</button>
+              <button aria-label="New random selection" onClick={() => { const s = Math.floor(Math.random() * 100000); setSeed(s); generate(s); }} className="rounded-md border border-input px-3 py-2 hover:bg-muted"><Shuffle className="size-4" /></button>
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-3">
+            {picked === null ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">{pool.length} questions match these settings. Pick chapters and generate.</p>
+            ) : (
+              <>
+                {warnings.length > 0 && (
+                  <div className="rounded-md border border-warning/50 bg-warning/10 p-3 text-xs" role="alert">
+                    <p className="mb-1 flex items-center gap-1 font-semibold"><AlertTriangle className="size-4" /> Not enough questions for this request</p>
+                    {warnings.map((w) => <p key={w}>{w}</p>)}
+                    <p className="mt-1">Available difficulty mix: Easy {availableDiff.Easy}, Medium {availableDiff.Medium}, Hard {availableDiff.Hard}.</p>
+                    <label className="mt-2 flex items-center gap-2 font-medium">
+                      <input type="checkbox" checked={acceptedShortfall} onChange={(e) => setAcceptedShortfall(e.target.checked)} /> Accept the shorter selection
+                    </label>
+                  </div>
+                )}
+                <table className="w-full text-xs" data-testid="chapter-summary">
+                  <thead className="text-left text-muted-foreground"><tr><th>Chapter</th><th className="text-right">Available</th><th className="text-right">Selected</th><th className="text-right">Marks</th></tr></thead>
+                  <tbody>
+                    {summary.map((s) => <tr key={s.c} className="border-t border-border"><td>{s.c}</td><td className="text-right">{s.avail}</td><td className="text-right">{s.sel}</td><td className="text-right">{s.marks}</td></tr>)}
+                    <tr className="border-t border-border font-semibold"><td>Total</td><td className="text-right">{pool.length}</td><td className="text-right">{picked.length}</td><td className="text-right">{pickedMarks} / {totalWanted}</td></tr>
+                  </tbody>
+                </table>
+                <ol className="space-y-2">
+                  {picked.map((q, i) => (
+                    <li key={q.id} className="rounded-md border border-border p-2">
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+                        <strong>{i + 1}.</strong>
+                        <span className="rounded-full bg-primary/10 px-2 text-primary">{q.marks}m</span>
+                        <span className="rounded-full bg-muted px-2">{q.difficulty}</span>
+                        <span className="text-muted-foreground">{q.chapter}</span>
+                        <span className="ml-auto flex gap-1">
+                          <button aria-label="Move up" onClick={() => move(i, -1)} className="rounded p-1 hover:bg-muted"><ArrowUp className="size-3.5" /></button>
+                          <button aria-label="Move down" onClick={() => move(i, 1)} className="rounded p-1 hover:bg-muted"><ArrowDown className="size-3.5" /></button>
+                          <button aria-label="Replace" onClick={() => replace(i)} className="rounded p-1 hover:bg-muted"><RefreshCw className="size-3.5" /></button>
+                          <button aria-label="Remove" onClick={() => setPicked(picked.filter((_, j) => j !== i))} className="rounded p-1 hover:bg-muted"><Trash2 className="size-3.5" /></button>
+                        </span>
+                      </div>
+                      <MathText className="text-sm">{q.content}</MathText>
+                    </li>
+                  ))}
+                </ol>
+                <select className={`${field} w-full`} value="" onChange={(e) => addManual(e.target.value)} aria-label="Add a question manually">
+                  <option value="">+ Add a question manually…</option>
+                  {pool.filter((q) => !picked.some((p) => p.id === q.id)).slice(0, 300).map((q) => (
+                    <option key={q.id} value={q.id}>[{q.marks}m · {q.chapter}] {q.content.slice(0, 90)}</option>
+                  ))}
+                </select>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-3 border-t border-border px-5 py-3 text-sm">
+          <span className="text-muted-foreground">{picked ? `${picked.length} questions · ${pickedMarks} marks` : ""}</span>
+          <div className="ml-auto flex gap-2">
+            <button onClick={onClose} className="rounded-md border border-input px-4 py-2">Cancel</button>
+            <button disabled={!picked?.length || (warnings.length > 0 && !acceptedShortfall)} onClick={transfer} className="rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">Add to Paper Designer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
