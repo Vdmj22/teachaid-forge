@@ -191,7 +191,7 @@ export function chaptersFor(
     (b === "All" || c.board === b) && c.classLevel === classLevel && c.subject === subject;
   const own = customList.filter((c) => match(c, board));
   if (own.length) return [...own].sort((a, b) => a.number - b.number);
-  const b = board === "All" ? "All" : (ALIASES[board] ?? board);
+  const b = board === "All" ? "CBSE" : (ALIASES[board] ?? board);
   const found = BUILT_IN.filter((c) => match(c, b));
   // Dedupe by name when "All" boards are combined.
   const seen = new Set<string>();
