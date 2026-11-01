@@ -51,6 +51,7 @@ function DesignerPage() {
   const [exporting, setExporting] = useState(false);
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -195,6 +196,12 @@ function DesignerPage() {
               {t === "build" ? "Build" : t === "preview" ? "Print preview" : "Answer key"}
             </button>
           ))}
+          <button
+            onClick={() => setAutoOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
+          >
+            <Wand2 className="size-4" /> Auto-Select Questions
+          </button>
           <button
             onClick={() => void drawAllDiagrams()}
             disabled={drawing}
@@ -381,6 +388,12 @@ function DesignerPage() {
           answerKey={tab === "key"}
           config={worksheet.config}
           sectionQuestions={sectionQuestions}
+        />
+      )}
+      {autoOpen && (
+        <AutoSelectDialog
+          defaults={{ board: "All", classLevel: worksheet.config.classLevel, subject: worksheet.config.subject }}
+          onClose={() => setAutoOpen(false)}
         />
       )}
     </AppShell>
