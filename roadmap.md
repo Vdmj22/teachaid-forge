@@ -8,3 +8,4 @@
 - [x] Diagram images via Lovable's built-in picture model (line-drawing fallback). Needs AI credits top-up to produce pictures.
 - [x] School login: create/join by code or email invite, admin & teacher roles, shared cloud bank, import device questions.
 - [x] Removed Gemini; all AI runs on Lovable AI.
+- [x] Question Bank upgrade: class/subject-aware chapters (syllabus master + school custom chapters), smart Markdown import with review/duplicates/summary, full filters with reset + pagination, Auto-Select Questions for Paper Designer.
