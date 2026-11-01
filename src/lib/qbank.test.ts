@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { autoSelect, splitByDifficulty } from "./qbank";
+import { parseMarkdown, questionsToMarkdown } from "./markdown";
+import { chaptersFor } from "./syllabus";
+import type { Question } from "./types";
+
+const q = (id: string, chapter: string, marks: number, difficulty: Question["difficulty"] = "Medium"): Question => ({
+  id, content: `Question ${id} text`, options: [], figureDescription: "", subject: "Mathematics",
+  classLevel: "Class 12", board: "CBSE", year: "2024", chapter, marks, difficulty,
+  questionType: "Short Answer", createdAt: 0,
+});
+
+describe("syllabus mapping", () => {
+  it("Class 11 and Class 12 Mathematics have different chapters", () => {
+    const c11 = chaptersFor("CBSE", "Class 11", "Mathematics").map((c) => c.name);
+    const c12 = chaptersFor("CBSE", "Class 12", "Mathematics").map((c) => c.name);
+    expect(c11).toContain("Sets");
+    expect(c12).not.toContain("Sets");
+    expect(c12).toContain("Matrices");
+  });
+  it("Applied Mathematics has its own chapter list", () => {
+    const applied = chaptersFor("CBSE", "Class 12", "Applied Mathematics").map((c) => c.name);
+    expect(applied).toContain("Financial Mathematics");
+    expect(applied).not.toContain("Vector Algebra");
+  });
+});
+
+describe("markdown import", () => {
+  const md = `---\nboard: CBSE\nclass: 12\nsubject: Mathematics\n---\n## Chapter 3: Matrices\n1. Find |2A|. [1 mark]\n(a) 2\n(b) 8\nAnswer: (b)\n## Chapter 9: Nonsense\n2. No marks here.\n`;
+  it("maps chapters and flags unknown chapter and missing marks", () => {
+    const r = parseMarkdown(md, { board: "CBSE", classLevel: "", subject: "" });
+    expect(r[0]!.chapter).toBe("Matrices");
+    expect(r[0]!.marks).toBe(1);
+    expect(r[0]!.issues).toEqual([]);
+    expect(r[1]!.marks).toBe(0);
+    expect(r[1]!.issues).toContain("Missing marks");
+    expect(r[1]!.issues.some((i) => i.startsWith("Unknown chapter"))).toBe(true);
+  });
+  it("export then import keeps chapter, marks, options and answer", () => {
+    const r = parseMarkdown(md, { board: "CBSE", classLevel: "", subject: "" });
+    const back = parseMarkdown(questionsToMarkdown(r.map((x, i) => ({ ...x, id: `${i}`, createdAt: 0 }))), { board: "", classLevel: "", subject: "" });
+    expect(back[0]!.chapter).toBe("Matrices");
+    expect(back[0]!.options.length).toBe(2);
+    expect(back[0]!.answer).toBe("(b)");
+    expect(back[0]!.classLevel).toBe("Class 12");
+  });
+});
+
+describe("auto select", () => {
+  const bank = [q("1", "Matrices", 1), q("2", "Matrices", 1), q("3", "Determinants", 1), q("4", "Probability", 1)];
+  it("never picks from unselected chapters and warns on shortfall", () => {
+    const r = autoSelect(bank, { board: "All", classLevel: "Class 12", subject: "Mathematics", chapters: ["Matrices", "Determinants"], topics: [], types: [], yearFrom: "", yearTo: "", distribution: { 1: 5 }, difficulty: null, excludeIds: [], seed: 1 });
+    expect(r.picked.length).toBe(3);
+    expect(r.picked.some((p) => p.chapter === "Probability")).toBe(false);
+    expect(r.warnings.length).toBe(1);
+  });
+  it("same seed gives the same selection", () => {
+    const c = { board: "All", classLevel: "Class 12", subject: "Mathematics", chapters: ["Matrices", "Determinants"], topics: [], types: [], yearFrom: "", yearTo: "", distribution: { 1: 2 }, difficulty: null, excludeIds: [], seed: 42 };
+    expect(autoSelect(bank, c).picked.map((p) => p.id)).toEqual(autoSelect(bank, c).picked.map((p) => p.id));
+  });
+  it("splits 10 questions 30/50/20 into 3/5/2", () => {
+    expect(splitByDifficulty(10, { Easy: 30, Medium: 50, Hard: 20 })).toEqual({ Easy: 3, Medium: 5, Hard: 2 });
+  });
+});
