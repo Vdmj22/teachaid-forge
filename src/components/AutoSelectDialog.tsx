@@ -104,7 +104,10 @@ export function AutoSelectDialog({
     );
     const sameDiff = alt.filter((q) => q.difficulty === cur.difficulty);
     const choice = (sameDiff.length ? sameDiff : alt)[Math.floor(Math.random() * (sameDiff.length || alt.length))];
-    if (!choice) return toast.error(`No other ${cur.marks}-mark question available in the selected chapters.`);
+    if (!choice) {
+      toast.error(`No other ${cur.marks}-mark question available in the selected chapters.`);
+      return;
+    }
     setPicked(picked.map((q, j) => (j === i ? choice : q)));
   }
 
@@ -246,7 +249,7 @@ export function AutoSelectDialog({
                   <div className="rounded-md border border-warning/50 bg-warning/10 p-3 text-xs" role="alert">
                     <p className="mb-1 flex items-center gap-1 font-semibold"><AlertTriangle className="size-4" /> Not enough questions for this request</p>
                     {warnings.map((w) => <p key={w}>{w}</p>)}
-                    <p className="mt-1">Available difficulty mix: Easy {availableDiff.Easy}, Medium {availableDiff.Medium}, Hard {availableDiff.Hard}.</p>
+                    <p className="mt-1">Available difficulty mix: Easy {availableDiff["Easy"]}, Medium {availableDiff["Medium"]}, Hard {availableDiff["Hard"]}.</p>
                     <label className="mt-2 flex items-center gap-2 font-medium">
                       <input type="checkbox" checked={acceptedShortfall} onChange={(e) => setAcceptedShortfall(e.target.checked)} /> Accept the shorter selection
                     </label>
