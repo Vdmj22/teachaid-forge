@@ -229,9 +229,11 @@ function DesignerPage() {
         heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
+          const withYear =
+            worksheet.config.showYearTag && q.year ? [q.content, ...q.options, `[${q.year}]`] : [q.content, ...q.options];
           return {
             number,
-            content: [q.content, ...q.options].join("\n"),
+            content: withYear.join("\n"),
             marks: q.marks,
             diagramDataUrl: q.diagramDataUrl,
           };
@@ -344,6 +346,19 @@ function DesignerPage() {
             <Wand2 className="size-4" /> Auto-Select Questions
           </button>
           <button
+            onClick={() => void savePaper()}
+            disabled={savingPaper}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save paper
+          </button>
+          <button
+            onClick={() => setPapersOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <FolderOpen className="size-4" /> Saved papers{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
+          </button>
+          <button
             onClick={() => void drawAllDiagrams()}
             disabled={drawing}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
@@ -413,6 +428,14 @@ function DesignerPage() {
               value={worksheet.config.watermark}
               onChange={(v) => setPaperConfig({ watermark: v })}
             />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={worksheet.config.showYearTag}
+                onChange={(e) => setPaperConfig({ showYearTag: e.target.checked })}
+              />
+              Show year tag on questions
+            </label>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 General instructions
