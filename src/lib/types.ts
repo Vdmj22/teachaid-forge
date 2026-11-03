@@ -67,6 +67,7 @@ export interface PaperConfig {
   maxMarks: string;
   instructions: string;
   watermark: string;
+  showYearTag: boolean;
 }
 
 export interface WorksheetState {

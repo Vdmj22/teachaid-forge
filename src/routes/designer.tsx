@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, Wand2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { MathText } from "@/components/MathText";
@@ -16,10 +16,25 @@ import {
   moveToSection,
   removeFromWorksheet,
   setPaperConfig,
+  setWorksheetSections,
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { SECTION_KEYS, SECTION_META, type Question, type SectionKey } from "@/lib/types";
+import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { useSchool } from "@/lib/school";
+import { supabase } from "@/integrations/supabase/client";
+
+interface SavedPaper {
+  id: string;
+  title: string;
+  createdAt: string;
+  config: PaperConfig;
+  sections: Record<SectionKey, string[]>;
+  createdBy?: string | undefined;
+  authorEmail?: string | undefined;
+}
+
+const PAPERS_KEY = "examforge.papers.v1";
 
 export const Route = createFileRoute("/designer")({
   head: () => ({
@@ -52,6 +67,132 @@ function DesignerPage() {
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
+  const school = useSchool();
+  const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
+  const [papersOpen, setPapersOpen] = useState(false);
+  const [savingPaper, setSavingPaper] = useState(false);
+
+  useEffect(() => {
+    if (school.school) {
+      void supabase
+        .from("saved_papers")
+        .select("id, title, config, sections, created_by, created_at")
+        .eq("school_id", school.school.id)
+        .order("created_at", { ascending: false })
+        .then(({ data, error }) => {
+          if (error) return toast.error(`Could not load saved papers: ${error.message}`);
+          const rows = (data ?? []) as {
+            id: string;
+            title: string;
+            config: PaperConfig;
+            sections: Record<SectionKey, string[]>;
+            created_by: string;
+            created_at: string;
+          }[];
+          setSavedPapers(
+            rows.map((r) => ({
+              id: r.id,
+              title: r.title,
+              createdAt: r.created_at,
+              config: r.config,
+              sections: r.sections,
+              createdBy: r.created_by,
+            })),
+          );
+        });
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(PAPERS_KEY);
+      setSavedPapers(raw ? (JSON.parse(raw) as SavedPaper[]) : []);
+    } catch {
+      setSavedPapers([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [school.school?.id, school.ready]);
+
+  async function savePaper() {
+    setSavingPaper(true);
+    const title = worksheet.config.examTitle || "Untitled paper";
+    try {
+      if (school.school && school.user) {
+        const { error } = await supabase.from("saved_papers").insert({
+          school_id: school.school.id,
+          created_by: school.user.id,
+          title,
+          kind: "paper",
+          config: worksheet.config,
+          sections: worksheet.sections,
+        } as never);
+        if (error) throw error;
+        const { data, error: err2 } = await supabase
+          .from("saved_papers")
+          .select("id, title, config, sections, created_by, created_at")
+          .eq("school_id", school.school.id)
+          .order("created_at", { ascending: false });
+        if (err2) throw err2;
+        const rows = (data ?? []) as {
+          id: string;
+          title: string;
+          config: PaperConfig;
+          sections: Record<SectionKey, string[]>;
+          created_by: string;
+          created_at: string;
+        }[];
+        setSavedPapers(
+          rows.map((r) => ({
+            id: r.id,
+            title: r.title,
+            createdAt: r.created_at,
+            config: r.config,
+            sections: r.sections,
+            createdBy: r.created_by,
+          })),
+        );
+        toast.success(`"${title}" saved to the school library.`);
+      } else {
+        const entry: SavedPaper = {
+          id: crypto.randomUUID(),
+          title,
+          createdAt: new Date().toISOString(),
+          config: worksheet.config,
+          sections: worksheet.sections,
+        };
+        const list = [entry, ...savedPapers];
+        localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
+        setSavedPapers(list);
+        toast.success(`"${title}" saved on this device.`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the paper.");
+    } finally {
+      setSavingPaper(false);
+    }
+  }
+
+  function loadPaper(p: SavedPaper) {
+    setPaperConfig(p.config);
+    setWorksheetSections(p.sections);
+    setPapersOpen(false);
+    setTab("build");
+    toast.success(`Loaded "${p.title}".`);
+  }
+
+  async function deletePaper(p: SavedPaper) {
+    if (!window.confirm(`Delete "${p.title}"? This cannot be undone.`)) return;
+    if (school.school) {
+      const { error } = await supabase.from("saved_papers").delete().eq("id", p.id);
+      if (error) return toast.error(`Could not delete: ${error.message}`);
+    } else {
+      const list = savedPapers.filter((x) => x.id !== p.id);
+      localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
+    }
+    setSavedPapers((list) => list.filter((x) => x.id !== p.id));
+    toast.success("Paper deleted.");
+  }
+
+  const canDeletePaper = (p: SavedPaper) =>
+    !school.school || school.role === "admin" || p.createdBy === school.user?.id;
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -88,9 +229,11 @@ function DesignerPage() {
         heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
+          const withYear =
+            worksheet.config.showYearTag && q.year ? [q.content, ...q.options, `[${q.year}]`] : [q.content, ...q.options];
           return {
             number,
-            content: [q.content, ...q.options].join("\n"),
+            content: withYear.join("\n"),
             marks: q.marks,
             diagramDataUrl: q.diagramDataUrl,
           };
@@ -203,6 +346,19 @@ function DesignerPage() {
             <Wand2 className="size-4" /> Auto-Select Questions
           </button>
           <button
+            onClick={() => void savePaper()}
+            disabled={savingPaper}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save paper
+          </button>
+          <button
+            onClick={() => setPapersOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <FolderOpen className="size-4" /> Saved papers{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
+          </button>
+          <button
             onClick={() => void drawAllDiagrams()}
             disabled={drawing}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
@@ -272,6 +428,14 @@ function DesignerPage() {
               value={worksheet.config.watermark}
               onChange={(v) => setPaperConfig({ watermark: v })}
             />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={worksheet.config.showYearTag}
+                onChange={(e) => setPaperConfig({ showYearTag: e.target.checked })}
+              />
+              Show year tag on questions
+            </label>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 General instructions
@@ -396,6 +560,15 @@ function DesignerPage() {
           onClose={() => setAutoOpen(false)}
         />
       )}
+      {papersOpen && (
+        <SavedPapersDialog
+          papers={savedPapers}
+          canDelete={canDeletePaper}
+          onLoad={loadPaper}
+          onDelete={(p) => void deletePaper(p)}
+          onClose={() => setPapersOpen(false)}
+        />
+      )}
     </AppShell>
   );
 }
@@ -456,6 +629,9 @@ function PaperSheet({
                   <span className="font-semibold">{number}.</span>
                   <div className="min-w-0 flex-1">
                     <MathText>{q.content}</MathText>
+                    {config.showYearTag && q.year ? (
+                      <span className="ml-1 align-middle text-xs text-muted-foreground">[{q.year}]</span>
+                    ) : null}
                     {q.options.map((o, i) => (
                       <MathText key={i}>{o}</MathText>
                     ))}
@@ -492,6 +668,77 @@ function PaperSheet({
         <Download className="mx-auto mb-1 hidden size-3" />
         End of {answerKey ? "marking scheme" : "question paper"}
       </footer>
+    </div>
+  );
+}
+
+function SavedPapersDialog({
+  papers,
+  canDelete,
+  onLoad,
+  onDelete,
+  onClose,
+}: {
+  papers: SavedPaper[];
+  canDelete: (p: SavedPaper) => boolean;
+  onLoad: (p: SavedPaper) => void;
+  onDelete: (p: SavedPaper) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3"
+      role="dialog"
+      aria-label="Saved papers"
+    >
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card shadow-paper">
+        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Saved papers</h2>
+            <p className="text-xs text-muted-foreground">
+              Papers stay saved with their full format until deleted by a school admin (or their author).
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto p-4">
+          {papers.length === 0 ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              No saved papers yet. Use “Save paper” to keep the current paper — header, sections and format — for later.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {papers.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{p.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(p.createdAt).toLocaleString()}
+                      {p.authorEmail ? ` · ${p.authorEmail}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => onLoad(p)}
+                    className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                  >
+                    Load
+                  </button>
+                  {canDelete(p) && (
+                    <button
+                      onClick={() => onDelete(p)}
+                      className="rounded-md border border-input px-3 py-1.5 text-xs text-destructive hover:bg-muted"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

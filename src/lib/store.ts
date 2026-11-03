@@ -18,6 +18,7 @@ const emptyWorksheet: WorksheetState = {
     instructions:
       "1. This question paper contains 5 sections A to E.\n2. All questions are compulsory. Internal choice is provided in some questions.\n3. Draw neat figures wherever required.\n4. Use of a calculator is not permitted.",
     watermark: "",
+    showYearTag: false,
   },
   sections: { A: [], B: [], C: [], D: [], E: [] },
 };
@@ -308,6 +309,16 @@ export function restoreQuestions(items: Question[]) {
 
 export function setPaperConfig(patch: Partial<WorksheetState["config"]>) {
   worksheet = { ...worksheet, config: { ...worksheet.config, ...patch } };
+  persistWorksheet();
+}
+
+/** Replaces the whole section layout, e.g. when loading a saved paper. */
+export function setWorksheetSections(sections: Record<SectionKey, string[]>) {
+  const clean = { ...worksheet.sections };
+  SECTION_KEYS.forEach((s) => {
+    clean[s] = sections[s] ?? [];
+  });
+  worksheet = { ...worksheet, sections: clean };
   persistWorksheet();
 }
 

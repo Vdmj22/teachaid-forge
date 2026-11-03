@@ -112,6 +112,47 @@ export type Database = {
           },
         ]
       }
+      saved_papers: {
+        Row: {
+          config: Json
+          created_at: string
+          created_by: string
+          id: string
+          kind: string
+          school_id: string
+          sections: Json
+          title: string
+        }
+        Insert: {
+          config: Json
+          created_at?: string
+          created_by?: string
+          id?: string
+          kind?: string
+          school_id: string
+          sections: Json
+          title: string
+        }
+        Update: {
+          config?: Json
+          created_at?: string
+          created_by?: string
+          id?: string
+          kind?: string
+          school_id?: string
+          sections?: Json
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "saved_papers_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       school_invites: {
         Row: {
           created_at: string
