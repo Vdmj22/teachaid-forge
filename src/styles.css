@@ -132,6 +132,14 @@
     display: none !important;
   }
 
+  /* Never print the hosting badge */
+  a[href*="lovable.app"],
+  a[href*="lovable.dev"],
+  [data-lovable-badge],
+  #lovable-badge {
+    display: none !important;
+  }
+
   .print-sheet {
     box-shadow: none !important;
     border: none !important;
