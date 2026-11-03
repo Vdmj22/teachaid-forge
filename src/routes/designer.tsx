@@ -560,6 +560,15 @@ function DesignerPage() {
           onClose={() => setAutoOpen(false)}
         />
       )}
+      {papersOpen && (
+        <SavedPapersDialog
+          papers={savedPapers}
+          canDelete={canDeletePaper}
+          onLoad={loadPaper}
+          onDelete={(p) => void deletePaper(p)}
+          onClose={() => setPapersOpen(false)}
+        />
+      )}
     </AppShell>
   );
 }
@@ -620,6 +629,9 @@ function PaperSheet({
                   <span className="font-semibold">{number}.</span>
                   <div className="min-w-0 flex-1">
                     <MathText>{q.content}</MathText>
+                    {config.showYearTag && q.year ? (
+                      <span className="ml-1 align-middle text-xs text-muted-foreground">[{q.year}]</span>
+                    ) : null}
                     {q.options.map((o, i) => (
                       <MathText key={i}>{o}</MathText>
                     ))}
@@ -656,6 +668,77 @@ function PaperSheet({
         <Download className="mx-auto mb-1 hidden size-3" />
         End of {answerKey ? "marking scheme" : "question paper"}
       </footer>
+    </div>
+  );
+}
+
+function SavedPapersDialog({
+  papers,
+  canDelete,
+  onLoad,
+  onDelete,
+  onClose,
+}: {
+  papers: SavedPaper[];
+  canDelete: (p: SavedPaper) => boolean;
+  onLoad: (p: SavedPaper) => void;
+  onDelete: (p: SavedPaper) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3"
+      role="dialog"
+      aria-label="Saved papers"
+    >
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card shadow-paper">
+        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Saved papers</h2>
+            <p className="text-xs text-muted-foreground">
+              Papers stay saved with their full format until deleted by a school admin (or their author).
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto p-4">
+          {papers.length === 0 ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              No saved papers yet. Use “Save paper” to keep the current paper — header, sections and format — for later.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {papers.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{p.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(p.createdAt).toLocaleString()}
+                      {p.authorEmail ? ` · ${p.authorEmail}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => onLoad(p)}
+                    className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                  >
+                    Load
+                  </button>
+                  {canDelete(p) && (
+                    <button
+                      onClick={() => onDelete(p)}
+                      className="rounded-md border border-input px-3 py-1.5 text-xs text-destructive hover:bg-muted"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
