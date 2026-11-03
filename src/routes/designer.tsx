@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Download, FileDown, Loader2, Printer, Wand2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { MathText } from "@/components/MathText";
@@ -16,10 +16,25 @@ import {
   moveToSection,
   removeFromWorksheet,
   setPaperConfig,
+  setWorksheetSections,
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { SECTION_KEYS, SECTION_META, type Question, type SectionKey } from "@/lib/types";
+import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { useSchool } from "@/lib/school";
+import { supabase } from "@/integrations/supabase/client";
+
+interface SavedPaper {
+  id: string;
+  title: string;
+  createdAt: string;
+  config: PaperConfig;
+  sections: Record<SectionKey, string[]>;
+  createdBy?: string | undefined;
+  authorEmail?: string | undefined;
+}
+
+const PAPERS_KEY = "examforge.papers.v1";
 
 export const Route = createFileRoute("/designer")({
   head: () => ({
@@ -52,6 +67,132 @@ function DesignerPage() {
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
+  const school = useSchool();
+  const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
+  const [papersOpen, setPapersOpen] = useState(false);
+  const [savingPaper, setSavingPaper] = useState(false);
+
+  useEffect(() => {
+    if (school.school) {
+      void supabase
+        .from("saved_papers")
+        .select("id, title, config, sections, created_by, created_at")
+        .eq("school_id", school.school.id)
+        .order("created_at", { ascending: false })
+        .then(({ data, error }) => {
+          if (error) return toast.error(`Could not load saved papers: ${error.message}`);
+          const rows = (data ?? []) as {
+            id: string;
+            title: string;
+            config: PaperConfig;
+            sections: Record<SectionKey, string[]>;
+            created_by: string;
+            created_at: string;
+          }[];
+          setSavedPapers(
+            rows.map((r) => ({
+              id: r.id,
+              title: r.title,
+              createdAt: r.created_at,
+              config: r.config,
+              sections: r.sections,
+              createdBy: r.created_by,
+            })),
+          );
+        });
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(PAPERS_KEY);
+      setSavedPapers(raw ? (JSON.parse(raw) as SavedPaper[]) : []);
+    } catch {
+      setSavedPapers([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [school.school?.id, school.ready]);
+
+  async function savePaper() {
+    setSavingPaper(true);
+    const title = worksheet.config.examTitle || "Untitled paper";
+    try {
+      if (school.school && school.user) {
+        const { error } = await supabase.from("saved_papers").insert({
+          school_id: school.school.id,
+          created_by: school.user.id,
+          title,
+          kind: "paper",
+          config: worksheet.config,
+          sections: worksheet.sections,
+        } as never);
+        if (error) throw error;
+        const { data, error: err2 } = await supabase
+          .from("saved_papers")
+          .select("id, title, config, sections, created_by, created_at")
+          .eq("school_id", school.school.id)
+          .order("created_at", { ascending: false });
+        if (err2) throw err2;
+        const rows = (data ?? []) as {
+          id: string;
+          title: string;
+          config: PaperConfig;
+          sections: Record<SectionKey, string[]>;
+          created_by: string;
+          created_at: string;
+        }[];
+        setSavedPapers(
+          rows.map((r) => ({
+            id: r.id,
+            title: r.title,
+            createdAt: r.created_at,
+            config: r.config,
+            sections: r.sections,
+            createdBy: r.created_by,
+          })),
+        );
+        toast.success(`"${title}" saved to the school library.`);
+      } else {
+        const entry: SavedPaper = {
+          id: crypto.randomUUID(),
+          title,
+          createdAt: new Date().toISOString(),
+          config: worksheet.config,
+          sections: worksheet.sections,
+        };
+        const list = [entry, ...savedPapers];
+        localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
+        setSavedPapers(list);
+        toast.success(`"${title}" saved on this device.`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the paper.");
+    } finally {
+      setSavingPaper(false);
+    }
+  }
+
+  function loadPaper(p: SavedPaper) {
+    setPaperConfig(p.config);
+    setWorksheetSections(p.sections);
+    setPapersOpen(false);
+    setTab("build");
+    toast.success(`Loaded "${p.title}".`);
+  }
+
+  async function deletePaper(p: SavedPaper) {
+    if (!window.confirm(`Delete "${p.title}"? This cannot be undone.`)) return;
+    if (school.school) {
+      const { error } = await supabase.from("saved_papers").delete().eq("id", p.id);
+      if (error) return toast.error(`Could not delete: ${error.message}`);
+    } else {
+      const list = savedPapers.filter((x) => x.id !== p.id);
+      localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
+    }
+    setSavedPapers((list) => list.filter((x) => x.id !== p.id));
+    toast.success("Paper deleted.");
+  }
+
+  const canDeletePaper = (p: SavedPaper) =>
+    !school.school || school.role === "admin" || p.createdBy === school.user?.id;
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
