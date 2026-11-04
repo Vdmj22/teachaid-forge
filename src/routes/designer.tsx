@@ -80,8 +80,11 @@ function DesignerPage() {
         .eq("school_id", school.school.id)
         .order("created_at", { ascending: false })
         .then(({ data, error }) => {
-          if (error) return toast.error(`Could not load saved papers: ${error.message}`);
-          const rows = (data ?? []) as {
+          if (error) {
+            toast.error(`Could not load saved papers: ${error.message}`);
+            return;
+          }
+          const rows = (data ?? []) as unknown as {
             id: string;
             title: string;
             config: PaperConfig;
@@ -131,7 +134,7 @@ function DesignerPage() {
           .eq("school_id", school.school.id)
           .order("created_at", { ascending: false });
         if (err2) throw err2;
-        const rows = (data ?? []) as {
+        const rows = (data ?? []) as unknown as {
           id: string;
           title: string;
           config: PaperConfig;
@@ -182,7 +185,10 @@ function DesignerPage() {
     if (!window.confirm(`Delete "${p.title}"? This cannot be undone.`)) return;
     if (school.school) {
       const { error } = await supabase.from("saved_papers").delete().eq("id", p.id);
-      if (error) return toast.error(`Could not delete: ${error.message}`);
+      if (error) {
+        toast.error(`Could not delete: ${error.message}`);
+        return;
+      }
     } else {
       const list = savedPapers.filter((x) => x.id !== p.id);
       localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
