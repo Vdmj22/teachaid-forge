@@ -79,6 +79,38 @@ function SlidesPage() {
   const [picker, setPicker] = useState(false);
   const [editing, setEditing] = useState(false);
   const [exportingPpt, setExportingPpt] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  function toggleSelect(id: string) {
+    setSelected((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  function deleteSlides(ids: string[]) {
+    if (!ids.length) return;
+    const set = new Set(ids);
+    setSlides((p) => p.filter((x) => !set.has(x.id)));
+    setSelected(new Set());
+    setCurrent((c) => Math.max(0, Math.min(c, slides.length - ids.length - 1)));
+    toast.success(`${ids.length} slide${ids.length === 1 ? "" : "s"} deleted`);
+  }
+
+  function deleteSelected() {
+    if (!selected.size) return;
+    if (!window.confirm(`Delete ${selected.size} selected slide${selected.size === 1 ? "" : "s"}?`)) return;
+    deleteSlides([...selected]);
+  }
+
+  function deleteAll() {
+    if (!slides.length) return;
+    if (!window.confirm(`Delete all ${slides.length} slides? This cannot be undone.`)) return;
+    deleteSlides(slides.map((s) => s.id));
+    setCurrent(0);
+  }
 
   function patchSlide(id: string, patch: Partial<Slide>) {
     setSlides((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -284,6 +316,25 @@ function SlidesPage() {
           </button>
         {slides.length > 0 && (
           <>
+            <button
+              onClick={() => setSelected(selected.size === slides.length ? new Set() : new Set(slides.map((s) => s.id)))}
+              className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+            >
+              {selected.size === slides.length ? "Clear selection" : "Select all"}
+            </button>
+            <button
+              onClick={deleteSelected}
+              disabled={!selected.size}
+              className="rounded-md border border-input px-3 py-2 text-sm text-destructive hover:bg-muted disabled:opacity-50"
+            >
+              Delete selected{selected.size ? ` (${selected.size})` : ""}
+            </button>
+            <button
+              onClick={deleteAll}
+              className="rounded-md border border-input px-3 py-2 text-sm text-destructive hover:bg-muted"
+            >
+              Delete all
+            </button>
             <button onClick={() => void exportPpt()} disabled={exportingPpt} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60">
               {exportingPpt ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} PowerPoint (.pptx)
             </button>
@@ -333,14 +384,26 @@ function SlidesPage() {
         <div className="no-print grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
           <aside className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
             {slides.map((s, i) => (
-              <button key={s.id} onClick={() => setCurrent(i)} className={`block w-full rounded-lg border p-2 text-left text-xs ${i === current ? "border-primary ring-2 ring-primary/30" : "border-border"} bg-card`}>
-                <span className="mb-1 flex justify-between font-semibold text-muted-foreground">
-                  {i + 1}
-                  {drawing === s.id && <Loader2 className="size-3 animate-spin" />}
-                  {s.diagramDataUrl && <ImageIcon className="size-3" />}
-                </span>
-                <div className="line-clamp-3"><MathText>{s.content}</MathText></div>
-              </button>
+              <div
+                key={s.id}
+                className={`flex items-start gap-1 rounded-lg border p-1.5 ${i === current ? "border-primary ring-2 ring-primary/30" : "border-border"} bg-card`}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`Select slide ${i + 1}`}
+                  checked={selected.has(s.id)}
+                  onChange={() => toggleSelect(s.id)}
+                  className="mt-1.5 size-3.5 shrink-0"
+                />
+                <button onClick={() => setCurrent(i)} className="min-w-0 flex-1 text-left text-xs">
+                  <span className="mb-1 flex justify-between font-semibold text-muted-foreground">
+                    {i + 1}
+                    {drawing === s.id && <Loader2 className="size-3 animate-spin" />}
+                    {s.diagramDataUrl && <ImageIcon className="size-3" />}
+                  </span>
+                  <div className="line-clamp-3"><MathText>{s.content}</MathText></div>
+                </button>
+              </div>
             ))}
           </aside>
           <div>
