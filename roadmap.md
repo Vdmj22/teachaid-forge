@@ -7,5 +7,10 @@
 - [ ] Upload a real CBSE exam PDF and verify ingest → review → save → Sections A–E end to end. Blocked: Lovable AI credits need a top-up.
 - [x] Diagram images via Lovable's built-in picture model (line-drawing fallback). Needs AI credits top-up to produce pictures.
 - [x] School login: create/join by code or email invite, admin & teacher roles, shared cloud bank, import device questions.
-- [x] Removed Gemini; all AI runs on Lovable AI.
+- [x] Deleted-Gemini note kept for history: all AI runs on Lovable AI.
+- [x] One-click slide deletion: per-slide, selected, and delete-all with confirmation.
+- [x] Named saved papers: save/load/delete QP or worksheet with full header, instructions, watermark, section layout and year-tag setting; kept until deleted in the app (admin or author in a school bank, on-device for guests).
+- [x] Lovable badge is hidden on printed/exported pages.
+- [x] Auto-select offers question-wise or topic-wise (chapter-grouped) paper style.
+- [x] Option to show each question's year tag on the paper preview, print, DOCX and Markdown export.
 - [x] Question Bank upgrade: class/subject-aware chapters (syllabus master + school custom chapters), smart Markdown import with review/duplicates/summary, full filters with reset + pagination, Auto-Select Questions for Paper Designer.
