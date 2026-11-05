@@ -12,3 +12,4 @@
 - Store question typography and percentage-based text-box geometry per slide using the shared slide-layout module; preview, presentation, print and PowerPoint reuse these values so layout changes survive saving and export.
 - Chapter lists come from src/lib/syllabus.ts (built-in syllabus + per-school `syllabus_chapters` overrides); questions store `chapter_key` so filters, import mapping and auto-select share one source of truth.
 - Question-bank rules (duplicate key, auto-selection, difficulty split) live as pure functions in src/lib/qbank.ts and are covered by src/lib/qbank.test.ts — keep UI code calling them rather than reimplementing.
+- Named saved papers live in the `saved_papers` table for school users and localStorage key `examforge.papers.v1` for guests; both store full `config` and `sections` JSON so formats survive load — extend both paths together when `PaperConfig` gains fields.
