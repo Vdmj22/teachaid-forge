@@ -19,6 +19,9 @@ const emptyWorksheet: WorksheetState = {
       "1. This question paper contains 5 sections A to E.\n2. All questions are compulsory. Internal choice is provided in some questions.\n3. Draw neat figures wherever required.\n4. Use of a calculator is not permitted.",
     watermark: "",
     showYearTag: false,
+    showSections: true,
+    showMarks: true,
+    showTime: true,
   },
   sections: { A: [], B: [], C: [], D: [], E: [] },
 };

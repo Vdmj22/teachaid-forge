@@ -5,6 +5,8 @@ const DocxInput = z.object({
   title: z.string(),
   school: z.string(),
   meta: z.array(z.string()),
+  showSections: z.boolean().optional().default(true),
+  showMarks: z.boolean().optional().default(true),
   instructions: z.string(),
   sections: z.array(
     z.object({
@@ -54,13 +56,14 @@ export const exportDocx = createServerFn({ method: "POST" })
       .forEach((line) => children.push(new Paragraph({ text: line })));
 
     for (const section of data.sections) {
-      children.push(
-        new Paragraph({ text: "" }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: section.heading, bold: true, size: 26 })],
-        }),
-      );
+      if (data.showSections)
+        children.push(
+          new Paragraph({ text: "" }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: section.heading, bold: true, size: 26 })],
+          }),
+        );
       for (const q of section.questions) {
         const lines = q.content.split("\n");
         children.push(
@@ -68,7 +71,7 @@ export const exportDocx = createServerFn({ method: "POST" })
             children: [
               new TextRun({ text: `${q.number}. `, bold: true }),
               new TextRun({ text: lines[0] ?? "" }),
-              new TextRun({ text: `\t[${q.marks}]`, bold: true }),
+              ...(data.showMarks ? [new TextRun({ text: `\t[${q.marks}]`, bold: true })] : []),
             ],
           }),
         );
