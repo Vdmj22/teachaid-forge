@@ -14,6 +14,24 @@ export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject" | 
   return [normaliseText(q.content), q.classLevel, q.subject, q.chapter.toLowerCase(), q.marks].join("|");
 }
 
+/** Detect raw HTML line-break markup that MathText displays as literal text. */
+export function hasRawBrMarkup(q: Pick<Question, "content" | "options">) {
+  return /<\/?br\b[^>]*>?/i.test([q.content, ...q.options].join("\n"));
+}
+
+/** Derive question-paper subject and total marks from its current question set. */
+export function worksheetSummary(
+  questions: Question[],
+  fallbackSubject: string,
+  fallbackMarks: number,
+) {
+  const subjects = [...new Set(questions.map((q) => q.subject.trim()).filter(Boolean))];
+  return {
+    subject: subjects.length === 1 ? subjects[0] : subjects.length > 1 ? "Multiple subjects" : fallbackSubject,
+    maxMarks: questions.length ? questions.reduce((total, q) => total + q.marks, 0) : fallbackMarks,
+  };
+}
+
 // ---------------- auto selection ----------------
 
 export interface AutoSelectCriteria {

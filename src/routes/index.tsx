@@ -35,6 +35,7 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
+import { hasRawBrMarkup } from "@/lib/qbank";
 import {
   addQuestions,
   isCloudBank,
@@ -91,6 +92,7 @@ interface Filters {
   difficulty: string;
   qtype: string;
   batch: string;
+  brCodeOnly: boolean;
 }
 const DEFAULT_FILTERS: Filters = {
   query: "",
@@ -104,6 +106,7 @@ const DEFAULT_FILTERS: Filters = {
   difficulty: "All",
   qtype: "All",
   batch: "",
+  brCodeOnly: false,
 };
 
 function latestBatch(qs: Question[]) {
@@ -312,12 +315,13 @@ function BankPage() {
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;
       if (qtype !== "All" && item.questionType !== qtype) return false;
       if (batch && item.importBatch !== batch) return false;
+      if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
       return true;
     });
-  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks]);
+  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly]);
 
   /** Explains which filter removes everything when nothing matches. */
   const blockers = useMemo(() => {
@@ -326,11 +330,13 @@ function BankPage() {
       ["board", "Board"], ["classLevel", "Class"], ["subject", "Subject"], ["chapter", "Chapter"],
       ["topic", "Topic"], ["marks", "Marks"], ["year", "Year"], ["difficulty", "Difficulty"],
       ["qtype", "Type"], ["query", "Search"], ["batch", "Import batch"],
+      ["brCodeOnly", "BR markup"],
     ];
     return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
   }, [filtered.length, questions.length, f]);
 
   const shown = filtered.slice(0, page * PAGE_SIZE);
+  const brMarkupCount = useMemo(() => questions.filter(hasRawBrMarkup).length, [questions]);
   const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
     (k) => f[k] !== DEFAULT_FILTERS[k],
   ).length;
@@ -495,6 +501,17 @@ function BankPage() {
             className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
           >
             <FileDown className="size-4" /> Export .md
+          </button>
+          <button
+            onClick={() => {
+              setF(brCodeOnly ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, brCodeOnly: true });
+              setPage(1);
+              setSelected([]);
+            }}
+            aria-pressed={brCodeOnly}
+            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"}`}
+          >
+            {brCodeOnly ? "All questions" : `Find BR markup · ${brMarkupCount}`}
           </button>
           <Link
             to="/ingest"
@@ -720,6 +737,7 @@ function BankPage() {
                   {item.marks} mark{item.marks === 1 ? "" : "s"}
                 </span>
                 {item.year && <span className="rounded-full bg-muted px-2 py-0.5">{item.year}</span>}
+                {hasRawBrMarkup(item) && <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>}
                 <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>
                   {item.difficulty}
                 </span>

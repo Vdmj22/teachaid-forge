@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, splitByDifficulty } from "./qbank";
+import { autoSelect, hasRawBrMarkup, splitByDifficulty, worksheetSummary } from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
 import type { Question } from "./types";
@@ -60,5 +60,28 @@ describe("auto select", () => {
   });
   it("splits 10 questions 30/50/20 into 3/5/2", () => {
     expect(splitByDifficulty(10, { Easy: 30, Medium: 50, Hard: 20 })).toEqual({ Easy: 3, Medium: 5, Hard: 2 });
+  });
+});
+
+describe("BR markup detection", () => {
+  it("finds raw break markup in question text and options", () => {
+    expect(hasRawBrMarkup({ content: "First<br/>Second", options: [] })).toBe(true);
+    expect(hasRawBrMarkup({ content: "Question", options: ["A<br />B"] })).toBe(true);
+  });
+  it("does not flag ordinary text or escaped markup", () => {
+    expect(hasRawBrMarkup({ content: "A brick wall", options: [] })).toBe(false);
+    expect(hasRawBrMarkup({ content: "&lt;br&gt;", options: [] })).toBe(false);
+  });
+});
+
+describe("question-paper summary", () => {
+  it("auto-fills subject and total marks from the selected questions", () => {
+    const questions = [q("a", "Matrices", 2), q("b", "Matrices", 5)];
+    expect(worksheetSummary(questions, "Mathematics", 80)).toEqual({ subject: "Mathematics", maxMarks: 7 });
+  });
+  it("labels a mixed-subject paper and preserves configured defaults when empty", () => {
+    expect(worksheetSummary([q("a", "Matrices", 2), { ...q("b", "Electricity", 3), subject: "Physics" }], "Mathematics", 80))
+      .toEqual({ subject: "Multiple subjects", maxMarks: 5 });
+    expect(worksheetSummary([], "Mathematics", 80)).toEqual({ subject: "Mathematics", maxMarks: 80 });
   });
 });

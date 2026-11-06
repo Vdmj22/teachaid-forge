@@ -8,6 +8,7 @@ import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
+import { worksheetSummary } from "@/lib/qbank";
 import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
@@ -117,6 +118,7 @@ function DesignerPage() {
   async function savePaper() {
     setSavingPaper(true);
     const title = worksheet.config.examTitle || "Untitled paper";
+    const summary = worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0);
     try {
       if (school.school && school.user) {
         const { error } = await supabase.from("saved_papers").insert({
@@ -124,7 +126,7 @@ function DesignerPage() {
           created_by: school.user.id,
           title,
           kind: "paper",
-          config: worksheet.config,
+          config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
           sections: worksheet.sections,
         } as never);
         if (error) throw error;
@@ -158,7 +160,7 @@ function DesignerPage() {
           id: crypto.randomUUID(),
           title,
           createdAt: new Date().toISOString(),
-          config: worksheet.config,
+          config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
           sections: worksheet.sections,
         };
         const list = [entry, ...savedPapers];
@@ -218,6 +220,11 @@ function DesignerPage() {
   );
   const totalQuestions = SECTION_KEYS.reduce((n, key) => n + sectionQuestions[key].length, 0);
   const estimatedMinutes = Math.round(totalMarks * 1.8);
+  const paperSummary = useMemo(
+    () => worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0),
+    [sectionQuestions, worksheet.config.subject, worksheet.config.maxMarks],
+  );
+  const paperConfig = { ...worksheet.config, subject: paperSummary.subject, maxMarks: String(paperSummary.maxMarks) };
 
   function buildExportPayload() {
     let number = 0;
@@ -225,11 +232,13 @@ function DesignerPage() {
       title: worksheet.config.examTitle || "Exam Paper",
       school: worksheet.config.school,
       meta: [
-        worksheet.config.subject,
-        worksheet.config.classLevel,
-        `Time: ${worksheet.config.time}`,
-        `Max Marks: ${worksheet.config.maxMarks}`,
+        paperConfig.subject,
+        paperConfig.classLevel,
+        ...(paperConfig.showTime ? [`Time: ${paperConfig.time}`] : []),
+        ...(paperConfig.showMarks ? [`Max Marks: ${paperConfig.maxMarks}`] : []),
       ],
+      showSections: paperConfig.showSections,
+      showMarks: paperConfig.showMarks,
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
         heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
@@ -265,9 +274,9 @@ function DesignerPage() {
       "",
     ];
     payload.sections.forEach((section) => {
-      lines.push(`## ${section.heading}`, "");
+      if (paperConfig.showSections) lines.push(`## ${section.heading}`, "");
       section.questions.forEach((q) => {
-        lines.push(`**${q.number}.** ${q.content}  \n_[${q.marks} mark${q.marks === 1 ? "" : "s"}]_`, "");
+        lines.push(`**${q.number}.** ${q.content}${paperConfig.showMarks ? `  \n_[${q.marks} mark${q.marks === 1 ? "" : "s"}]_` : ""}`, "");
       });
     });
     downloadTextFile(`${payload.title.replace(/[^\w-]+/g, "-")}.md`, lines.join("\n"));
@@ -411,8 +420,9 @@ function DesignerPage() {
             />
             <Field
               label="Subject"
-              value={worksheet.config.subject}
+              value={paperConfig.subject}
               onChange={(v) => setPaperConfig({ subject: v })}
+              readOnly={totalQuestions > 0}
             />
             <Field
               label="Class"
@@ -426,9 +436,11 @@ function DesignerPage() {
             />
             <Field
               label="Maximum marks"
-              value={worksheet.config.maxMarks}
+              value={paperConfig.maxMarks}
               onChange={(v) => setPaperConfig({ maxMarks: v })}
+              readOnly={totalQuestions > 0}
             />
+            {totalQuestions > 0 && <p className="-mt-2 text-xs text-muted-foreground">Subject and maximum marks are filled from the questions in this paper.</p>}
             <Field
               label="Watermark (optional)"
               value={worksheet.config.watermark}
@@ -442,6 +454,21 @@ function DesignerPage() {
               />
               Show year tag on questions
             </label>
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-xs font-semibold text-muted-foreground">Worksheet display</p>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showSections} onChange={(e) => setPaperConfig({ showSections: e.target.checked })} />
+                Show section headings
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showMarks} onChange={(e) => setPaperConfig({ showMarks: e.target.checked })} />
+                Show marks
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showTime} onChange={(e) => setPaperConfig({ showTime: e.target.checked })} />
+                Show time allowed
+              </label>
+            </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 General instructions
@@ -556,7 +583,7 @@ function DesignerPage() {
       {tab !== "build" && (
         <PaperSheet
           answerKey={tab === "key"}
-          config={worksheet.config}
+          config={paperConfig}
           sectionQuestions={sectionQuestions}
         />
       )}

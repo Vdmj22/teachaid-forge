@@ -68,6 +68,9 @@ export interface PaperConfig {
   instructions: string;
   watermark: string;
   showYearTag: boolean;
+  showSections: boolean;
+  showMarks: boolean;
+  showTime: boolean;
 }
 
 export interface WorksheetState {
