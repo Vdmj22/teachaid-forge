@@ -1060,7 +1060,7 @@ function FigureDrop({
   const [svgCode, setSvgCode] = useState("");
   const applySvg = (code: string) => {
     const url = svgCodeToDataUrl(code);
-    if (!url) return toast.error("No <svg>...</svg> code found.");
+    if (!url) { toast.error("No <svg>...</svg> code found."); return; }
     onImage(url, "image/svg+xml");
     setSvgCode("");
     setSvgOpen(false);
