@@ -1056,14 +1056,31 @@ function FigureDrop({
   onImage: (dataUrl: string, mime: string) => void;
   onRemove: () => void;
 }) {
+  const [svgOpen, setSvgOpen] = useState(false);
+  const [svgCode, setSvgCode] = useState("");
+  const applySvg = (code: string) => {
+    const url = svgCodeToDataUrl(code);
+    if (!url) return toast.error("No <svg>...</svg> code found.");
+    onImage(url, "image/svg+xml");
+    setSvgCode("");
+    setSvgOpen(false);
+    toast.success("SVG diagram attached.");
+  };
   return (
     <div
       tabIndex={0}
       onPaste={(e) => {
+        if ((e.target as HTMLElement).tagName === "TEXTAREA") return;
         const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
         if (file) {
           e.preventDefault();
           readImage(file, onImage);
+          return;
+        }
+        const text = e.clipboardData.getData("text");
+        if (/<svg\b/i.test(text)) {
+          e.preventDefault();
+          applySvg(text);
         }
       }}
       onDragOver={(e) => e.preventDefault()}
@@ -1088,10 +1105,28 @@ function FigureDrop({
           }}
         />
       </label>
+      <button onClick={() => setSvgOpen((v) => !v)} className="rounded-md border border-input px-2 py-1 font-medium text-foreground hover:bg-muted">
+        Paste SVG code
+      </button>
       {hasImage && (
         <button onClick={onRemove} className="rounded-md border border-input px-2 py-1 hover:bg-muted">
           Remove image
         </button>
+      )}
+      {svgOpen && (
+        <div className="flex w-full flex-col gap-2">
+          <textarea
+            value={svgCode}
+            onChange={(e) => setSvgCode(e.target.value)}
+            placeholder="<svg viewBox=...>...</svg>"
+            rows={6}
+            className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+          />
+          <div className="flex gap-2">
+            <button onClick={() => applySvg(svgCode)} className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground">Attach SVG</button>
+            <button onClick={() => setSvgOpen(false)} className="rounded-md border border-input px-3 py-1">Cancel</button>
+          </div>
+        </div>
       )}
     </div>
   );
