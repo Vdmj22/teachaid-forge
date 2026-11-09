@@ -2,7 +2,6 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import { AppShell } from "@/components/AppShell";
 import { useSchool } from "@/lib/school";
 
@@ -23,7 +22,7 @@ export const Route = createFileRoute("/auth")({
 function AuthPage() {
   const navigate = useNavigate();
   const { user } = useSchool();
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const [mode, setMode] = useState<"in" | "up" | "forgot">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,17 +35,29 @@ function AuthPage() {
     e.preventDefault();
     setBusy(true);
     try {
-      if (mode === "up") {
+      const mail = email.trim().toLowerCase();
+      if (mode === "forgot") {
+        const { error } = await supabase.auth.resetPasswordForEmail(mail, {
+          redirectTo: `${window.location.origin}/reset-password`,
+        });
+        if (error) throw error;
+        toast.success("Password reset link sent. Check your email.");
+        setMode("in");
+      } else if (mode === "up") {
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: mail,
           password,
           options: { emailRedirectTo: window.location.origin + "/school" },
         });
         if (error) throw error;
         if (!data.session) toast.success("Check your email to confirm your account, then sign in.");
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const { error } = await supabase.auth.signInWithPassword({ email: mail, password });
+        if (error) {
+          if (/invalid login/i.test(error.message))
+            throw new Error("Wrong email or password. Use “Forgot password?” to set a new one.");
+          throw error;
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign-in failed.");
@@ -55,37 +66,34 @@ function AuthPage() {
     }
   }
 
-  async function google() {
-    const result = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin,
-      extraParams: { prompt: "select_account" },
-    });
-    if (result.error) toast.error(result.error.message ?? "Google sign-in failed.");
-  }
-
   const input = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
+  const title = mode === "in" ? "Sign in" : mode === "up" ? "Create account" : "Reset password";
   return (
     <AppShell>
       <div className="mx-auto max-w-sm rounded-lg border border-border bg-card p-6">
-        <h1 className="font-display text-2xl font-bold">
-          {mode === "in" ? "Sign in" : "Create account"}
-        </h1>
+        <h1 className="font-display text-2xl font-bold">{title}</h1>
         <p className="mb-4 text-sm text-muted-foreground">
-          Share one question bank with everyone at your school.
+          {mode === "forgot"
+            ? "Enter your email and we'll send a link to set a new password."
+            : "Use your email (user ID) and password."}
         </p>
-        <button onClick={google} className="mb-4 w-full rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted">
-          Continue with Google
-        </button>
         <form onSubmit={submit} className="space-y-3">
-          <input className={input} type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input className={input} type="password" required minLength={6} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input className={input} type="email" required autoComplete="username" placeholder="Email / User ID" value={email} onChange={(e) => setEmail(e.target.value)} />
+          {mode !== "forgot" && (
+            <input className={input} type="password" required minLength={6} autoComplete={mode === "up" ? "new-password" : "current-password"} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          )}
           <button disabled={busy} className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
-            {busy ? "Please wait…" : mode === "in" ? "Sign in" : "Create account"}
+            {busy ? "Please wait…" : mode === "in" ? "Sign in" : mode === "up" ? "Create account" : "Send reset link"}
           </button>
         </form>
-        <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="mt-4 text-sm text-primary">
-          {mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}
-        </button>
+        <div className="mt-4 flex flex-col items-start gap-2 text-sm">
+          {mode === "in" && (
+            <button onClick={() => setMode("forgot")} className="text-primary">Forgot password?</button>
+          )}
+          <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="text-primary">
+            {mode === "in" ? "New here? Create an account" : "Back to sign in"}
+          </button>
+        </div>
       </div>
     </AppShell>
   );
