@@ -26,6 +26,7 @@ import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { addQuestions, useQuestions } from "@/lib/store";
 import { CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
+import { splitForSlides } from "@/lib/qbank";
 
 export const Route = createFileRoute("/slides")({
   head: () => ({
@@ -60,6 +61,24 @@ interface Slide {
 }
 
 const KEY = "examforge.slides.v1";
+
+/** Breaks one slide into consecutive slides; options and figure stay on the last/first parts. */
+function splitOne(s: Slide, parts: string[]): Slide[] {
+  return parts.map((content, i) => ({
+    ...s,
+    id: i === 0 ? s.id : crypto.randomUUID(),
+    content,
+    options: i === parts.length - 1 ? s.options : [],
+    inkDataUrl: i === 0 ? s.inkDataUrl : undefined,
+  }));
+}
+
+function splitSlides(list: Slide[]): Slide[] {
+  return list.flatMap((s) => {
+    const parts = splitForSlides(s.content);
+    return parts.length > 1 ? splitOne(s, parts) : [s];
+  });
+}
 const fieldClass =
   "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
@@ -118,7 +137,7 @@ function SlidesPage() {
 
   function addFromBank(ids: string[]) {
     const chosen = bank.filter((q) => ids.includes(q.id));
-    const made: Slide[] = chosen.map((q) => ({
+    const made: Slide[] = splitSlides(chosen.map((q) => ({
       id: crypto.randomUUID(),
       content: q.content,
       options: q.options ?? [],
@@ -129,7 +148,7 @@ function SlidesPage() {
       questionType: q.questionType,
       diagramDataUrl: q.diagramDataUrl,
       diagramMimeType: q.diagramMimeType,
-    }));
+    })));
     setSlides((p) => [...p, ...made]);
     setPicker(false);
     toast.success(`${made.length} slides added from the question bank`);
@@ -229,7 +248,7 @@ function SlidesPage() {
     try {
       const res = await runExtract({ data: { text: "", files, subject, classLevel, board: "CBSE", year: "2025" } });
       if (res.error) { toast.error(res.error); return; }
-      const made: Slide[] = res.questions.map((q) => ({ ...q, id: crypto.randomUUID() }));
+      const made: Slide[] = splitSlides(res.questions.map((q) => ({ ...q, id: crypto.randomUUID() })));
       if (!made.length) { toast.error("No questions found in that file."); return; }
       setSlides(made);
       setCurrent(0);
@@ -474,6 +493,18 @@ function SlidesPage() {
                   </button>
                 )}
                 <button
+                  onClick={() => {
+                    const parts = splitForSlides(slide.content, Math.max(200, Math.floor(slide.content.length / 2) + 1));
+                    if (parts.length < 2) { toast.info("This slide is already short enough."); return; }
+                    const made = splitOne(slide, parts);
+                    setSlides((p) => p.flatMap((x) => (x.id === slide.id ? made : [x])));
+                    toast.success(`Split into ${made.length} slides`);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm"
+                >
+                  <Copy className="size-4" /> Split slide
+                </button>
+                <button
                   onClick={() => { setSlides((p) => p.filter((x) => x.id !== slide.id)); setCurrent((c) => Math.max(0, c - 1)); }}
                   className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm text-destructive"
                 >
@@ -535,7 +566,7 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
         <span>{index + 1} / {total}</span>
       </div>
       <div className="flex min-h-0 flex-1 gap-6">
-        <div data-testid="slide-question" className="absolute min-w-0 overflow-auto leading-snug" style={{ left: `${layout.x}%`, top: `${layout.y}%`, width: `${layout.width}%`, maxHeight: `${96 - layout.y}%`, fontFamily: layout.font, fontSize: `${layout.fontSize * 4 / 3 / 12.8}cqw`, textAlign: layout.align }}>
+        <div data-testid="slide-question" className="absolute min-w-0 overflow-hidden leading-snug" style={{ left: `${layout.x}%`, top: `${layout.y}%`, width: `${layout.width}%`, maxHeight: `${96 - layout.y}%`, fontFamily: layout.font, fontSize: `${layout.fontSize * 4 / 3 / 12.8}cqw`, textAlign: layout.align }}>
           <div style={{ fontWeight: layout.bold ? 600 : 400 }}><MathText>{slide.content}</MathText></div>
           {slide.options.length > 0 && (
             <ol className="mt-4 space-y-2 text-[0.846em]">
