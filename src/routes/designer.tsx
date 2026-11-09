@@ -247,7 +247,9 @@ function DesignerPage() {
       showMarks: paperConfig.showMarks,
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
-        heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
+        heading: paperConfig.showMarks
+          ? `${SECTION_META[k].title} — ${SECTION_META[k].hint}`
+          : SECTION_META[k].title,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
           const withYear =
@@ -660,7 +662,9 @@ function PaperSheet({
         <section key={key} className={config.showSections ? "mt-6" : "mt-2"}>
           {config.showSections && (
             <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
-              {SECTION_META[key].title} — {SECTION_META[key].hint}
+              {config.showMarks
+                ? `${SECTION_META[key].title} — ${SECTION_META[key].hint}`
+                : SECTION_META[key].title}
             </h3>
           )}
           <ol className="space-y-4">
