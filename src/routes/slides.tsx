@@ -26,6 +26,7 @@ import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { addQuestions, useQuestions } from "@/lib/store";
 import { CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
+import { splitForSlides } from "@/lib/qbank";
 
 export const Route = createFileRoute("/slides")({
   head: () => ({

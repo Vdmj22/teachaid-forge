@@ -85,3 +85,28 @@ describe("question-paper summary", () => {
     expect(worksheetSummary([], "Mathematics", 80)).toEqual({ subject: "Mathematics", maxMarks: 80 });
   });
 });
+
+import { needsFigureImage, splitForSlides } from "./qbank";
+
+describe("needsFigureImage", () => {
+  it("flags described figures without an image", () => {
+    expect(needsFigureImage({ figureDescription: "triangle ABC" })).toBe(true);
+    expect(needsFigureImage({ figureDescription: "triangle", diagramDataUrl: "data:x" })).toBe(false);
+    expect(needsFigureImage({ figureDescription: "  " })).toBe(false);
+  });
+});
+
+describe("splitForSlides", () => {
+  it("keeps short questions on one slide", () => {
+    expect(splitForSlides("Find x if 2x = 4.")).toHaveLength(1);
+  });
+  it("splits a long case study by subparts", () => {
+    const passage = "A school garden is shaped like a rectangle. ".repeat(8);
+    const q = `${passage}\n(i) Find the area. ${"x".repeat(150)}\n(ii) Find the perimeter. ${"y".repeat(150)}\n(iii) Find the diagonal. ${"z".repeat(150)}`;
+    const parts = splitForSlides(q);
+    expect(parts.length).toBeGreaterThanOrEqual(2);
+    expect(parts[0]).toContain("(i)");
+    expect(parts[1]).toMatch(/^\(Continued\)/);
+    expect(parts.join(" ")).toContain("(iii)");
+  });
+});
