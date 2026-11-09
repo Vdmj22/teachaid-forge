@@ -534,7 +534,10 @@ function BankPage() {
           <button
             onClick={() => {
               const items = questions.filter(needsFigureImage);
-              if (!items.length) return toast.error("No questions need a figure.");
+              if (!items.length) {
+                toast.error("No questions need a figure.");
+                return;
+              }
               downloadTextFile(`examforge-figures-${Date.now()}.md`, figuresToMarkdown(items));
               toast.success(`${items.length} figure requests exported.`);
             }}
