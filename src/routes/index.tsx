@@ -36,7 +36,7 @@ import {
   suggestSimilar,
 } from "@/lib/ai.functions";
 import { hasRawBrMarkup, needsFigureImage } from "@/lib/qbank";
-import { figuresToMarkdown, parseFigureMarkdown } from "@/lib/figure-roundtrip";
+import { figuresToMarkdown, parseFigureMarkdown, svgCodeToDataUrl } from "@/lib/figure-roundtrip";
 import {
   addQuestions,
   isCloudBank,
