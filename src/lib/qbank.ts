@@ -172,3 +172,49 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
 export function needsFigureImage(q: { figureDescription?: string; diagramDataUrl?: string | undefined }): boolean {
   return Boolean(q.figureDescription?.trim()) && !q.diagramDataUrl;
 }
+
+const SUBPART = /(?:^|\n)\s*(?=\((?:i{1,3}|iv|v|vi{0,3}|ix|x|[a-h])\)\s)/;
+
+/**
+ * Splits a long or multi-part question into consecutive slide texts.
+ * The first part keeps the full passage; later parts get a short "continued" header.
+ */
+export function splitForSlides(content: string, maxChars = 600): string[] {
+  const text = content.trim();
+  const pieces = text.split(new RegExp(SUBPART.source, "g")).map((p) => p.trim()).filter(Boolean);
+  let context = "";
+  let parts: string[] = [];
+  if (pieces.length > 1 && /^\(/.test(pieces[1]!)) {
+    if (/^\(/.test(pieces[0]!)) parts = pieces;
+    else [context, ...parts] = pieces;
+  }
+  if (parts.length < 2) {
+    if (text.length <= maxChars) return [text];
+    const paras = text.split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean);
+    const chunks: string[] = [];
+    let cur = "";
+    for (const p of paras) {
+      if (cur && cur.length + p.length > maxChars) {
+        chunks.push(cur);
+        cur = p;
+      } else cur = cur ? `${cur}\n\n${p}` : p;
+    }
+    if (cur) chunks.push(cur);
+    return chunks.length > 1 ? chunks.map((c, i) => (i ? `(Continued)\n\n${c}` : c)) : [text];
+  }
+  const short = context.length > 140 ? `${context.slice(0, 140).trimEnd()}…` : context;
+  // Group subparts so each slide stays under maxChars.
+  const groups: string[] = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > maxChars / 2) {
+      groups.push(cur);
+      cur = p;
+    } else cur = cur ? `${cur}\n\n${p}` : p;
+  }
+  if (cur) groups.push(cur);
+  if (groups.length === 1 && text.length <= maxChars) return [text];
+  return groups.map((g, i) =>
+    i === 0 ? (context ? `${context}\n\n${g}` : g) : short ? `(Continued) ${short}\n\n${g}` : `(Continued)\n\n${g}`,
+  );
+}
