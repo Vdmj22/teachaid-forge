@@ -186,7 +186,7 @@ export function splitForSlides(content: string, maxChars = 600): string[] {
   let parts: string[] = [];
   if (pieces.length > 1 && /^\(/.test(pieces[1]!)) {
     if (/^\(/.test(pieces[0]!)) parts = pieces;
-    else [context, ...parts] = pieces;
+    else { context = pieces[0]!; parts = pieces.slice(1); }
   }
   if (parts.length < 2) {
     if (text.length <= maxChars) return [text];
