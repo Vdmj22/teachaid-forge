@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SchoolRouteImport } from './routes/school'
 import { Route as SlidesRouteImport } from './routes/slides'
 
@@ -36,6 +37,11 @@ const IngestRoute = IngestRouteImport.update({
   path: '/ingest',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SchoolRoute = SchoolRouteImport.update({
   id: '/school',
   path: '/school',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
 }
@@ -69,16 +77,38 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/reset-password'
+    | '/school'
+    | '/slides'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+  to:
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/reset-password'
+    | '/school'
+    | '/slides'
   id:
-    '__root__' | '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+    | '__root__'
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/reset-password'
+    | '/school'
+    | '/slides'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -86,6 +116,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   DesignerRoute: typeof DesignerRoute
   IngestRoute: typeof IngestRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   SchoolRoute: typeof SchoolRoute
   SlidesRoute: typeof SlidesRoute
 }
@@ -120,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IngestRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/school': {
       id: '/school'
       path: '/school'
@@ -142,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   DesignerRoute: DesignerRoute,
   IngestRoute: IngestRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   SchoolRoute: SchoolRoute,
   SlidesRoute: SlidesRoute,
 }
