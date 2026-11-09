@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, hasRawBrMarkup, splitByDifficulty, worksheetSummary } from "./qbank";
+import { autoSelect, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary } from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
 import type { Question } from "./types";
@@ -86,7 +86,6 @@ describe("question-paper summary", () => {
   });
 });
 
-import { needsFigureImage, splitForSlides } from "./qbank";
 
 describe("needsFigureImage", () => {
   it("flags described figures without an image", () => {
