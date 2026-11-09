@@ -35,7 +35,7 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { hasRawBrMarkup } from "@/lib/qbank";
+import { hasRawBrMarkup, needsFigureImage } from "@/lib/qbank";
 import {
   addQuestions,
   isCloudBank,
