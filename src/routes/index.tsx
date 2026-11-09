@@ -241,7 +241,7 @@ function BankPage() {
     setF((prev) => ({ ...prev, ...patch }));
     setPage(1);
   };
-  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch } = f;
+  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly } = f;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
