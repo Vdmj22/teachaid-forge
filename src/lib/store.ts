@@ -176,56 +176,18 @@ export async function setCloudSchool(schoolId: string | null) {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("questions")
-      .select(LIST_COLUMNS)
+      .select("*")
       .eq("school_id", schoolId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) return cloudError(error, "load the school bank");
     if (cloudSchoolId !== schoolId) return;
-    all.push(...((data ?? []) as unknown as Row[]));
+    all.push(...(data as Row[]));
     if (!data || data.length < PAGE) break;
   }
-  questions = all.map((r) => fromRow({ ...r, diagram_data_url: null }));
+  questions = all.map(fromRow);
   emit();
-  void loadDiagrams(schoolId);
-}
-
-// Diagrams can be multi-MB images; load them separately in small batches so
-// the question list never times out.
-const LIST_COLUMNS =
-  "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
-
-async function loadDiagrams(schoolId: string) {
-  const ids: string[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
-      .from("questions")
-      .select("id")
-      .eq("school_id", schoolId)
-      .not("diagram_data_url", "is", null)
-      .order("id", { ascending: true })
-      .range(from, from + 999);
-    if (error || cloudSchoolId !== schoolId) return;
-    ids.push(...(data ?? []).map((r) => r.id as string));
-    if (!data || data.length < 1000) break;
-  }
-  const BATCH = 4;
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const { data, error } = await supabase
-      .from("questions")
-      .select("id,diagram_data_url,diagram_mime_type")
-      .in("id", ids.slice(i, i + BATCH));
-    if (error || cloudSchoolId !== schoolId) continue;
-    const map = new Map((data ?? []).map((r) => [r.id as string, r]));
-    questions = questions.map((q) => {
-      const r = map.get(q.id);
-      return r
-        ? { ...q, diagramDataUrl: r.diagram_data_url ?? undefined, diagramMimeType: r.diagram_mime_type ?? q.diagramMimeType }
-        : q;
-    });
-    emit();
-  }
 }
 
 export function isCloudBank() {

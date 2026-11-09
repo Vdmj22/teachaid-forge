@@ -109,25 +109,3 @@ describe("splitForSlides", () => {
     expect(parts.join(" ")).toContain("(iii)");
   });
 });
-
-import { figuresToMarkdown, parseFigureMarkdown } from "./figure-roundtrip";
-describe("figure round-trip", () => {
-  it("imports svg and image diagrams back onto the right question ids", () => {
-    const md = figuresToMarkdown([
-      { id: "a1", content: "Q one", figureDescription: "triangle" } as Question,
-      { id: "b2", content: "Q two", figureDescription: "circle" } as Question,
-    ]);
-    const filled = md
-      .replace("<!-- id: a1 -->", '<!-- id: a1 -->\n```html\n<svg onload="x()"><circle r="4"/></svg>\n```')
-      .replace("<!-- id: b2 -->", "<!-- id: b2 -->\n![f](data:image/png;base64,AAAA)");
-    const res = parseFigureMarkdown(filled);
-    expect(res.map((r) => r.id)).toEqual(["a1", "b2"]);
-    expect(res[0]!.mime).toBe("image/svg+xml");
-    expect(atob(res[0]!.dataUrl.split(",")[1]!)).not.toContain("onload");
-    expect(res[1]!.dataUrl).toBe("data:image/png;base64,AAAA");
-  });
-  it("skips questions with no diagram pasted", () => {
-    const md = figuresToMarkdown([{ id: "a1", content: "Q", figureDescription: "x" } as Question]);
-    expect(parseFigureMarkdown(md)).toEqual([]);
-  });
-});

@@ -36,7 +36,6 @@ import {
   suggestSimilar,
 } from "@/lib/ai.functions";
 import { hasRawBrMarkup, needsFigureImage } from "@/lib/qbank";
-import { figuresToMarkdown, parseFigureMarkdown } from "@/lib/figure-roundtrip";
 import {
   addQuestions,
   isCloudBank,
@@ -531,39 +530,6 @@ function BankPage() {
             <ImageIcon className="size-4" />
             {needsFigure ? "All questions" : `Needs figure · ${needsFigureCount}`}
           </button>
-          <button
-            onClick={() => {
-              const items = questions.filter(needsFigureImage);
-              if (!items.length) {
-                toast.error("No questions need a figure.");
-                return;
-              }
-              downloadTextFile(`examforge-figures-${Date.now()}.md`, figuresToMarkdown(items));
-              toast.success(`${items.length} figure requests exported.`);
-            }}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
-          >
-            <FileDown className="size-4" /> Export figure list
-          </button>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted">
-            <Upload className="size-4" /> Import figures
-            <input
-              type="file"
-              accept=".md,.markdown,.html,.htm,.txt"
-              className="sr-only"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                const found = parseFigureMarkdown(await file.text());
-                const ids = new Set(questions.map((q) => q.id));
-                const hits = found.filter((x) => ids.has(x.id));
-                hits.forEach((x) => updateQuestion(x.id, { diagramDataUrl: x.dataUrl, diagramMimeType: x.mime }));
-                if (hits.length) toast.success(`${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`);
-                else toast.error("No diagrams found. Paste an <svg> or ![image](...) under each question id.");
-              }}
-            />
-          </label>
           <Link
             to="/ingest"
             className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
