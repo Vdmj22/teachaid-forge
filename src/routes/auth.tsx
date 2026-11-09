@@ -60,7 +60,12 @@ function AuthPage() {
         }
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Sign-in failed.");
+      const msg = err instanceof Error ? err.message : "Sign-in failed.";
+      toast.error(
+        /failed to fetch|network/i.test(msg)
+          ? "Can't reach the sign-in server right now. Please wait a minute and try again."
+          : msg,
+      );
     } finally {
       setBusy(false);
     }
