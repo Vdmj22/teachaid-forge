@@ -47,7 +47,7 @@ export function sanitizeSvg(svg: string): string {
     .replace(/(href\s*=\s*["'])\s*javascript:[^"']*/gi, "$1#");
 }
 
-function svgToDataUrl(svg: string) {
+export function svgToDataUrl(svg: string) {
   let clean = sanitizeSvg(svg.trim());
   if (!/xmlns=/.test(clean)) clean = clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   const b64 =
@@ -83,4 +83,10 @@ export function parseFigureMarkdown(text: string): ImportedFigure[] {
     if (d) out.push({ id: m[1]!, ...d });
   });
   return out;
+}
+
+/** Turns pasted SVG code into a safe data URL, or null when no <svg> element is found. */
+export function svgCodeToDataUrl(code: string): string | null {
+  const m = code.match(/<svg\b[\s\S]*?<\/svg>/i);
+  return m ? svgToDataUrl(m[0]) : null;
 }
