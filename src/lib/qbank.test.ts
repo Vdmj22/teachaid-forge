@@ -81,7 +81,7 @@ describe("question-paper summary", () => {
   });
   it("labels a mixed-subject paper and preserves configured defaults when empty", () => {
     expect(worksheetSummary([q("a", "Matrices", 2), { ...q("b", "Electricity", 3), subject: "Physics" }], "Mathematics", 80))
-      .toEqual({ subject: "Multiple subjects", maxMarks: 5 });
+      .toEqual({ subject: "Mathematics, Physics", maxMarks: 5 });
     expect(worksheetSummary([], "Mathematics", 80)).toEqual({ subject: "Mathematics", maxMarks: 80 });
   });
 });
