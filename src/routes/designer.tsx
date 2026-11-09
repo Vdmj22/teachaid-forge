@@ -275,8 +275,7 @@ function DesignerPage() {
       "",
       payload.meta.join(" · "),
       "",
-      "## General Instructions",
-      payload.instructions,
+      ...(payload.instructions ? ["## General Instructions", payload.instructions] : []),
       "",
     ];
     payload.sections.forEach((section) => {
