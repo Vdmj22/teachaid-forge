@@ -171,15 +171,22 @@ export async function setCloudSchool(schoolId: string | null) {
     emit();
     return;
   }
-  const { data, error } = await supabase
-    .from("questions")
-    .select("*")
-    .eq("school_id", schoolId)
-    .order("created_at", { ascending: false })
-    .limit(5000);
-  if (error) return cloudError(error, "load the school bank");
-  if (cloudSchoolId !== schoolId) return;
-  questions = (data as Row[]).map(fromRow);
+  const PAGE = 1000;
+  const all: Row[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("questions")
+      .select("*")
+      .eq("school_id", schoolId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) return cloudError(error, "load the school bank");
+    if (cloudSchoolId !== schoolId) return;
+    all.push(...(data as Row[]));
+    if (!data || data.length < PAGE) break;
+  }
+  questions = all.map(fromRow);
   emit();
 }
 
@@ -223,16 +230,19 @@ function newId(i: number) {
   return `${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function insertCloud(items: Question[]) {
+async function insertCloud(items: Question[]) {
   const schoolId = cloudSchoolId;
-  if (!schoolId || items.length === 0) return Promise.resolve(true);
-  return supabase
-    .from("questions")
-    .insert(items.map((q) => ({ ...toRow(q), school_id: schoolId })) as never)
-    .then(({ error }) => {
+  if (!schoolId || items.length === 0) return true;
+  for (let i = 0; i < items.length; i += 250) {
+    const { error } = await supabase
+      .from("questions")
+      .insert(items.slice(i, i + 250).map((q) => ({ ...toRow(q), school_id: schoolId })) as never);
+    if (error) {
       cloudError(error, "save questions");
-      return !error;
-    });
+      return false;
+    }
+  }
+  return true;
 }
 
 export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {

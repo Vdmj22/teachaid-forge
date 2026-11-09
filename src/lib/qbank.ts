@@ -167,3 +167,8 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
   }
   return { picked, warnings, pool };
 }
+
+/** True when a question describes a figure but has no image attached yet. */
+export function needsFigureImage(q: { figureDescription?: string; diagramDataUrl?: string | undefined }): boolean {
+  return Boolean(q.figureDescription?.trim()) && !q.diagramDataUrl;
+}

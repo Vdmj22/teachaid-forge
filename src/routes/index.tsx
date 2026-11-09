@@ -93,6 +93,7 @@ interface Filters {
   qtype: string;
   batch: string;
   brCodeOnly: boolean;
+  needsFigure: boolean;
 }
 const DEFAULT_FILTERS: Filters = {
   query: "",
@@ -107,6 +108,7 @@ const DEFAULT_FILTERS: Filters = {
   qtype: "All",
   batch: "",
   brCodeOnly: false,
+  needsFigure: false,
 };
 
 function latestBatch(qs: Question[]) {
@@ -241,7 +243,7 @@ function BankPage() {
     setF((prev) => ({ ...prev, ...patch }));
     setPage(1);
   };
-  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly } = f;
+  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly, needsFigure } = f;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -316,12 +318,13 @@ function BankPage() {
       if (qtype !== "All" && item.questionType !== qtype) return false;
       if (batch && item.importBatch !== batch) return false;
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
+      if (needsFigure && !needsFigureImage(item)) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
       return true;
     });
-  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly]);
+  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly, needsFigure]);
 
   /** Explains which filter removes everything when nothing matches. */
   const blockers = useMemo(() => {
@@ -331,12 +334,14 @@ function BankPage() {
       ["topic", "Topic"], ["marks", "Marks"], ["year", "Year"], ["difficulty", "Difficulty"],
       ["qtype", "Type"], ["query", "Search"], ["batch", "Import batch"],
       ["brCodeOnly", "BR markup"],
+      ["needsFigure", "Needs figure"],
     ];
     return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
   }, [filtered.length, questions.length, f]);
 
   const shown = filtered.slice(0, page * PAGE_SIZE);
   const brMarkupCount = useMemo(() => questions.filter(hasRawBrMarkup).length, [questions]);
+  const needsFigureCount = useMemo(() => questions.filter(needsFigureImage).length, [questions]);
   const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
     (k) => f[k] !== DEFAULT_FILTERS[k],
   ).length;
@@ -512,6 +517,18 @@ function BankPage() {
             className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"}`}
           >
             {brCodeOnly ? "All questions" : `Find BR markup · ${brMarkupCount}`}
+          </button>
+          <button
+            onClick={() => {
+              setF(needsFigure ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, needsFigure: true });
+              setPage(1);
+              setSelected([]);
+            }}
+            aria-pressed={needsFigure}
+            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${needsFigure ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"}`}
+          >
+            <ImageIcon className="size-4" />
+            {needsFigure ? "All questions" : `Needs figure · ${needsFigureCount}`}
           </button>
           <Link
             to="/ingest"
@@ -771,6 +788,16 @@ function BankPage() {
                   className="mt-3 max-h-64 w-full rounded-md border border-border bg-card object-contain p-2"
                 />
               )}
+              {(item.figureDescription || item.diagramDataUrl) && (
+                <FigureDrop
+                  hasImage={Boolean(item.diagramDataUrl)}
+                  onImage={(dataUrl, mime) => {
+                    updateQuestion(item.id, { diagramDataUrl: dataUrl, diagramMimeType: mime });
+                    toast.success("Figure saved with the question.");
+                  }}
+                  onRemove={() => updateQuestion(item.id, { diagramDataUrl: undefined, diagramMimeType: undefined })}
+                />
+              )}
               {item.solution && (
                 <details className="mt-3 rounded-md border border-border p-3">
                   <summary className="cursor-pointer text-sm font-semibold text-primary">
@@ -967,6 +994,71 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function readImage(file: File, done: (dataUrl: string, mime: string) => void) {
+  if (!file.type.startsWith("image/")) {
+    toast.error("Please choose an image file.");
+    return;
+  }
+  if (file.size > 4 * 1024 * 1024) {
+    toast.error("Image is larger than 4 MB.");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => done(String(reader.result), file.type);
+  reader.readAsDataURL(file);
+}
+
+function FigureDrop({
+  hasImage,
+  onImage,
+  onRemove,
+}: {
+  hasImage: boolean;
+  onImage: (dataUrl: string, mime: string) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div
+      tabIndex={0}
+      onPaste={(e) => {
+        const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+        if (file) {
+          e.preventDefault();
+          readImage(file, onImage);
+        }
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) readImage(file, onImage);
+      }}
+      className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-dashed border-input px-3 py-2 text-xs text-muted-foreground focus:border-primary focus:outline-none"
+    >
+      <span>Click here and press Ctrl+V to paste a figure, drop an image, or</span>
+      <label className="cursor-pointer rounded-md border border-input px-2 py-1 font-medium text-foreground hover:bg-muted">
+        {hasImage ? "Replace image" : "Upload image"}
+        <input
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) readImage(file, onImage);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      {hasImage && (
+        <button onClick={onRemove} className="rounded-md border border-input px-2 py-1 hover:bg-muted">
+          Remove image
+        </button>
+      )}
     </div>
   );
 }
