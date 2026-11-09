@@ -13,3 +13,4 @@
 - Chapter lists come from src/lib/syllabus.ts (built-in syllabus + per-school `syllabus_chapters` overrides); questions store `chapter_key` so filters, import mapping and auto-select share one source of truth.
 - Question-bank rules (duplicate key, auto-selection, difficulty split) live as pure functions in src/lib/qbank.ts and are covered by src/lib/qbank.test.ts — keep UI code calling them rather than reimplementing.
 - Named saved papers live in the `saved_papers` table for school users and localStorage key `examforge.papers.v1` for guests; both store full `config` and `sections` JSON so formats survive load — extend both paths together when `PaperConfig` gains fields.
+- Keep worksheet display choices in `PaperConfig` and apply them consistently in preview, print and export so saved-paper appearance remains reproducible.

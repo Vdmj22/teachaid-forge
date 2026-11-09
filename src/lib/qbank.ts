@@ -27,7 +27,7 @@ export function worksheetSummary(
 ) {
   const subjects = [...new Set(questions.map((q) => q.subject.trim()).filter(Boolean))];
   return {
-    subject: subjects.length === 1 ? subjects[0] : subjects.length > 1 ? "Multiple subjects" : fallbackSubject,
+    subject: subjects.length ? subjects.join(", ") : fallbackSubject,
     maxMarks: questions.length ? questions.reduce((total, q) => total + q.marks, 0) : fallbackMarks,
   };
 }

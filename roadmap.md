@@ -14,6 +14,6 @@
 - [x] Auto-select offers question-wise or topic-wise (chapter-grouped) paper style.
 - [x] Option to show each question's year tag on the paper preview, print, DOCX and Markdown export.
 - [x] Question Bank upgrade: class/subject-aware chapters (syllabus master + school custom chapters), smart Markdown import with review/duplicates/summary, full filters with reset + pagination, Auto-Select Questions for Paper Designer.
-- [ ] Show every question with suspicious BR markup in the Question Bank.
-- [ ] Auto-fill paper subject and maximum marks from added questions.
-- [ ] Add worksheet print controls for sections, marks and time visibility.
+- [x] Show every question with suspicious BR markup in the Question Bank.
+- [x] Auto-fill paper subject and maximum marks from the questions in the paper.
+- [x] Add worksheet print/export controls for section headings, marks and time visibility.

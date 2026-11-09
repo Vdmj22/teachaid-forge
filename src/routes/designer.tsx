@@ -176,7 +176,13 @@ function DesignerPage() {
   }
 
   function loadPaper(p: SavedPaper) {
-    setPaperConfig(p.config);
+    setPaperConfig({
+      ...p.config,
+      showYearTag: p.config.showYearTag ?? false,
+      showSections: p.config.showSections ?? true,
+      showMarks: p.config.showMarks ?? true,
+      showTime: p.config.showTime ?? true,
+    });
     setWorksheetSections(p.sections);
     setPapersOpen(false);
     setTab("build");
@@ -241,7 +247,9 @@ function DesignerPage() {
       showMarks: paperConfig.showMarks,
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
-        heading: `${SECTION_META[k].title} — ${SECTION_META[k].hint}`,
+        heading: paperConfig.showMarks
+          ? `${SECTION_META[k].title} — ${SECTION_META[k].hint}`
+          : SECTION_META[k].title,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
           const withYear =
@@ -269,8 +277,7 @@ function DesignerPage() {
       "",
       payload.meta.join(" · "),
       "",
-      "## General Instructions",
-      payload.instructions,
+      ...(payload.instructions ? ["## General Instructions", payload.instructions] : []),
       "",
     ];
     payload.sections.forEach((section) => {
@@ -636,10 +643,12 @@ function PaperSheet({
         <p className="mt-1 text-sm">
           {config.subject} · {config.classLevel}
         </p>
-        <div className="mt-2 flex justify-between text-sm font-semibold">
-          <span>Time Allowed: {config.time}</span>
-          <span>Maximum Marks: {config.maxMarks}</span>
-        </div>
+        {(config.showTime || config.showMarks) && (
+          <div className="mt-2 flex justify-between text-sm font-semibold">
+            {config.showTime && <span>Time Allowed: {config.time}</span>}
+            {config.showMarks && <span>Maximum Marks: {config.maxMarks}</span>}
+          </div>
+        )}
       </header>
 
       {!answerKey && config.instructions && (
@@ -650,10 +659,14 @@ function PaperSheet({
       )}
 
       {SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((key) => (
-        <section key={key} className="mt-6">
-          <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
-            {SECTION_META[key].title} — {SECTION_META[key].hint}
-          </h3>
+        <section key={key} className={config.showSections ? "mt-6" : "mt-2"}>
+          {config.showSections && (
+            <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
+              {config.showMarks
+                ? `${SECTION_META[key].title} — ${SECTION_META[key].hint}`
+                : SECTION_META[key].title}
+            </h3>
+          )}
           <ol className="space-y-4">
             {sectionQuestions[key].map((q) => {
               number += 1;
@@ -689,7 +702,7 @@ function PaperSheet({
                       </div>
                     )}
                   </div>
-                  <span className="shrink-0 font-semibold">[{q.marks}]</span>
+                  {config.showMarks && <span className="shrink-0 font-semibold">[{q.marks}]</span>}
                 </li>
               );
             })}
@@ -780,15 +793,17 @@ function Field({
   label,
   value,
   onChange,
+  readOnly = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
+  readOnly?: boolean;
 }) {
   return (
     <div>
       <label className="mb-1 block text-xs font-medium text-muted-foreground">{label}</label>
-      <input value={value} onChange={(e) => onChange(e.target.value)} className={fieldClass} />
+      <input value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} className={`${fieldClass} ${readOnly ? "cursor-default bg-muted" : ""}`} />
     </div>
   );
 }
