@@ -1,3 +1,4 @@
+import { compressDiagram, needsCompression } from "./image-compress";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -225,6 +226,7 @@ async function loadDiagrams(schoolId: string) {
         : q;
     });
     emit();
+    for (const r of data ?? []) shrinkLater(r.id as string, r.diagram_data_url ?? undefined);
   }
 }
 
@@ -283,6 +285,15 @@ async function insertCloud(items: Question[]) {
   return true;
 }
 
+function shrinkLater(id: string, url: string | undefined) {
+  if (!needsCompression(url)) return;
+  void compressDiagram(url!)
+    .then((r) => {
+      if (r.dataUrl !== url) updateQuestion(id, { diagramDataUrl: r.dataUrl, diagramMimeType: r.mime });
+    })
+    .catch(() => undefined);
+}
+
 export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   const created = items.map((item, i) => ({
     ...item,
@@ -292,6 +303,7 @@ export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   questions = [...created, ...questions];
   persistQuestions();
   void insertCloud(created);
+  created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
   return created;
 }
 
@@ -308,6 +320,15 @@ export async function importLocalToSchool() {
 }
 
 export function updateQuestion(id: string, patch: Partial<Question>) {
+  if (needsCompression(patch.diagramDataUrl)) {
+    // Show it immediately on screen, but only save the compressed copy.
+    questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
+    emit();
+    const { diagramDataUrl, diagramMimeType: _m, ...rest } = patch;
+    if (Object.keys(rest).length) updateQuestion(id, rest);
+    shrinkLater(id, diagramDataUrl);
+    return;
+  }
   questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
   persistQuestions();
   if (cloudSchoolId)
