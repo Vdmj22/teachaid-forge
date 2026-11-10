@@ -252,8 +252,12 @@ function DesignerPage() {
           : SECTION_META[k].title,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
+          const longest = Math.max(0, ...q.options.map((o) => o.length));
+          const per = longest <= 22 ? 4 : longest <= 50 ? 2 : 1;
+          const optLines: string[] = [];
+          for (let i = 0; i < q.options.length; i += per) optLines.push(q.options.slice(i, i + per).join("\t\t"));
           const withYear =
-            worksheet.config.showYearTag && q.year ? [q.content, ...q.options, `[${q.year}]`] : [q.content, ...q.options];
+            worksheet.config.showYearTag && q.year ? [q.content, ...optLines, `[${q.year}]`] : [q.content, ...optLines];
           return {
             number,
             content: withYear.join("\n"),
@@ -667,7 +671,7 @@ function PaperSheet({
                 : SECTION_META[key].title}
             </h3>
           )}
-          <ol className="space-y-4">
+          <ol className="space-y-2">
             {sectionQuestions[key].map((q) => {
               number += 1;
               return (
@@ -678,9 +682,21 @@ function PaperSheet({
                     {config.showYearTag && q.year ? (
                       <span className="ml-1 align-middle text-xs text-muted-foreground">[{q.year}]</span>
                     ) : null}
-                    {q.options.map((o, i) => (
-                      <MathText key={i}>{o}</MathText>
-                    ))}
+                    {q.options.length > 0 && (
+                      <div
+                        className={`mt-1 grid gap-x-4 gap-y-0.5 ${
+                          Math.max(...q.options.map((o) => o.length)) <= 22
+                            ? "grid-cols-4"
+                            : Math.max(...q.options.map((o) => o.length)) <= 50
+                              ? "grid-cols-2"
+                              : "grid-cols-1"
+                        }`}
+                      >
+                        {q.options.map((o, i) => (
+                          <MathText key={i}>{o}</MathText>
+                        ))}
+                      </div>
+                    )}
                     {q.diagramDataUrl ? (
                       <img
                         src={q.diagramDataUrl}
