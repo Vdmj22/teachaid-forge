@@ -248,6 +248,12 @@ function DesignerPage() {
       showMarks: paperConfig.showMarks,
       fontFamily: paperConfig.fontFamily ?? "cambria",
       fontSize: paperConfig.fontSize ?? "standard",
+      template: paperConfig.template ?? "cbse",
+      academicYear: paperConfig.academicYear ?? "",
+      qpCode: paperConfig.qpCode ?? "",
+      showRollNo: paperConfig.showRollNo ?? true,
+      showPageNumbers: paperConfig.showPageNumbers ?? true,
+      footerText: paperConfig.footerText ?? "",
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
         heading: paperConfig.showMarks
@@ -498,6 +504,24 @@ function DesignerPage() {
                   <option value="large">Large</option>
                 </select>
               </label>
+              <label className="block text-xs font-medium text-muted-foreground">
+                Paper template
+                <select className={fieldClass + " mt-1"} value={worksheet.config.template ?? "cbse"} onChange={(e) => setPaperConfig({ template: e.target.value as "cbse" })}>
+                  <option value="cbse">CBSE board style</option>
+                  <option value="clean">Clean worksheet</option>
+                </select>
+              </label>
+              <Field label="Academic year / session" value={worksheet.config.academicYear ?? ""} onChange={(v) => setPaperConfig({ academicYear: v })} />
+              <Field label="Q.P. code / set" value={worksheet.config.qpCode ?? ""} onChange={(v) => setPaperConfig({ qpCode: v })} />
+              <Field label="Footer text" value={worksheet.config.footerText ?? ""} onChange={(v) => setPaperConfig({ footerText: v })} />
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showRollNo ?? true} onChange={(e) => setPaperConfig({ showRollNo: e.target.checked })} />
+                Show Roll No. boxes
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showPageNumbers ?? true} onChange={(e) => setPaperConfig({ showPageNumbers: e.target.checked })} />
+                Show page numbers
+              </label>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
@@ -606,6 +630,16 @@ function DesignerPage() {
                 </ul>
               </section>
             ))}
+            {totalQuestions > 0 && (
+              <div className="sticky bottom-2 z-10 flex flex-wrap gap-x-4 rounded-lg border border-primary/40 bg-card px-4 py-2 text-sm shadow-paper">
+                <strong>Total: {totalQuestions} questions · {totalMarks} marks</strong>
+                {SECTION_KEYS.map((k) => (
+                  <span key={k} className="text-muted-foreground">
+                    {k}: {sectionQuestions[k].reduce((s, q) => s + q.marks, 0)}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -657,7 +691,20 @@ function PaperSheet({
           </span>
         </div>
       )}
-      <header className="border-b border-foreground/20 pb-4 text-center">
+      {(config.template ?? "cbse") === "cbse" && (
+        <div className="mb-2 flex items-start justify-between text-xs">
+          <span>{config.qpCode ? `Q.P. Code: ${config.qpCode}` : ""}</span>
+          {(config.showRollNo ?? true) && (
+            <span className="flex items-center gap-1">
+              Roll No.
+              {Array.from({ length: 8 }).map((_, i) => (
+                <span key={i} className="inline-block size-5 border border-foreground/60" />
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      <header className={`pb-4 text-center ${(config.template ?? "cbse") === "cbse" ? "border-b-2 border-double border-foreground/60" : "border-b border-foreground/20"}`}>
         {config.school && (
           <h1 className="font-display text-xl font-bold uppercase">{config.school}</h1>
         )}
@@ -667,6 +714,7 @@ function PaperSheet({
         </h2>
         <p className="mt-1 text-sm">
           {config.subject} · {config.classLevel}
+          {config.academicYear ? ` · Session ${config.academicYear}` : ""}
         </p>
         {(config.showTime || config.showMarks) && (
           <div className="mt-2 flex justify-between text-sm font-semibold">
@@ -749,8 +797,11 @@ function PaperSheet({
 
       <footer className="mt-8 border-t border-foreground/20 pt-3 text-center text-xs text-muted-foreground">
         <Download className="mx-auto mb-1 hidden size-3" />
-        End of {answerKey ? "marking scheme" : "question paper"}
+        {config.footerText || `End of ${answerKey ? "marking scheme" : "question paper"}`}
       </footer>
+      {(config.showPageNumbers ?? true) && (
+        <style>{`@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }`}</style>
+      )}
     </div>
   );
 }
