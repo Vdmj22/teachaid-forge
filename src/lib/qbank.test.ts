@@ -131,3 +131,16 @@ describe("figure round-trip", () => {
     expect(parseFigureMarkdown(md)).toEqual([]);
   });
 });
+
+import { orderSectionA } from "./qbank";
+describe("orderSectionA", () => {
+  it("puts Assertion-Reasoning questions last in Section A", () => {
+    const out = orderSectionA([
+      { content: "Assertion (A): x", questionType: "MCQ" },
+      { content: "MCQ one", questionType: "MCQ" },
+      { content: "AR", questionType: "Assertion-Reasoning" },
+      { content: "MCQ two", questionType: "MCQ" },
+    ]);
+    expect(out.map((q) => q.content)).toEqual(["MCQ one", "MCQ two", "Assertion (A): x", "AR"]);
+  });
+});

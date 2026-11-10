@@ -71,6 +71,8 @@ export interface PaperConfig {
   showSections: boolean;
   showMarks: boolean;
   showTime: boolean;
+  fontFamily?: "cambria" | "times" | "sans";
+  fontSize?: "compact" | "standard" | "large";
 }
 
 export interface WorksheetState {

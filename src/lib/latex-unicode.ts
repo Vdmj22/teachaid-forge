@@ -104,7 +104,20 @@ export function latexToUnicode(src: string): string {
         const [b, k] = readArg(src, j);
         i = k;
         out += `C(${latexToUnicode(a)}, ${latexToUnicode(b)})`;
-      } else if (name === "begin" || name === "end") {
+      } else if (name === "begin") {
+        const [env, j] = readArg(src, i);
+        const endTag = `\\end{${env}}`;
+        const e = src.indexOf(endTag, j);
+        if (e === -1) { i = j; continue; }
+        const body = src.slice(j, e);
+        i = e + endTag.length;
+        const rows = body.split(/\\\\/).map((r) => r.split("&").map((c) => latexToUnicode(c).trim()).filter((c, k, a) => c || k < a.length - 1)).filter((r) => r.some(Boolean));
+        if (env === "cases") out += "{ " + rows.map((r) => r.join(" ")).join("; ") + " }";
+        else {
+          const [l, r] = env === "pmatrix" ? ["(", ")"] : env === "vmatrix" ? ["|", "|"] : ["[", "]"];
+          out += l + rows.map((row) => row.join("  ")).join("; ") + r;
+        }
+      } else if (name === "end") {
         const [, j] = readArg(src, i);
         i = j;
       } else if (name === "\\") {

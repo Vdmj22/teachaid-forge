@@ -8,7 +8,7 @@ import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
-import { worksheetSummary } from "@/lib/qbank";
+import { orderSectionA, worksheetSummary } from "@/lib/qbank";
 import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
@@ -217,6 +217,7 @@ function DesignerPage() {
         .map((id) => byId.get(id))
         .filter((q): q is Question => Boolean(q));
     });
+    out.A = orderSectionA(out.A);
     return out;
   }, [worksheet.sections, byId]);
 
@@ -245,6 +246,8 @@ function DesignerPage() {
       ],
       showSections: paperConfig.showSections,
       showMarks: paperConfig.showMarks,
+      fontFamily: paperConfig.fontFamily ?? "cambria",
+      fontSize: paperConfig.fontSize ?? "standard",
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
         heading: paperConfig.showMarks
@@ -479,6 +482,22 @@ function DesignerPage() {
                 <input type="checkbox" checked={worksheet.config.showTime} onChange={(e) => setPaperConfig({ showTime: e.target.checked })} />
                 Show time allowed
               </label>
+              <label className="block text-xs font-medium text-muted-foreground">
+                Font
+                <select className={fieldClass + " mt-1"} value={worksheet.config.fontFamily ?? "cambria"} onChange={(e) => setPaperConfig({ fontFamily: e.target.value as "cambria" })}>
+                  <option value="cambria">Cambria (board exam style)</option>
+                  <option value="times">Times New Roman</option>
+                  <option value="sans">Clean sans-serif</option>
+                </select>
+              </label>
+              <label className="block text-xs font-medium text-muted-foreground">
+                Text size
+                <select className={fieldClass + " mt-1"} value={worksheet.config.fontSize ?? "standard"} onChange={(e) => setPaperConfig({ fontSize: e.target.value as "standard" })}>
+                  <option value="compact">Compact (saves paper)</option>
+                  <option value="standard">Standard</option>
+                  <option value="large">Large</option>
+                </select>
+              </label>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
@@ -627,8 +646,10 @@ function PaperSheet({
   answerKey: boolean;
 }) {
   let number = 0;
+  const fontFamily = { cambria: "Cambria, 'Cambria Math', Georgia, serif", times: "'Times New Roman', Times, serif", sans: "Arial, Helvetica, sans-serif" }[config.fontFamily ?? "cambria"];
+  const fontPx = { compact: 12, standard: 14, large: 16 }[config.fontSize ?? "standard"];
   return (
-    <div className="print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper">
+    <div style={{ fontFamily, fontSize: fontPx, lineHeight: 1.35 }} className="print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper">
       {config.watermark && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="rotate-[-30deg] font-display text-6xl font-bold text-foreground/5">
@@ -671,11 +692,11 @@ function PaperSheet({
                 : SECTION_META[key].title}
             </h3>
           )}
-          <ol className="space-y-2">
+          <ol className="space-y-1.5">
             {sectionQuestions[key].map((q) => {
               number += 1;
               return (
-                <li key={q.id} className="print-question flex gap-3 text-[14px]">
+                <li key={q.id} className="print-question flex gap-2">
                   <span className="font-semibold">{number}.</span>
                   <div className="min-w-0 flex-1">
                     <MathText>{q.content}</MathText>
@@ -684,7 +705,7 @@ function PaperSheet({
                     ) : null}
                     {q.options.length > 0 && (
                       <div
-                        className={`mt-1 grid gap-x-4 gap-y-0.5 ${
+                        className={`mt-0.5 grid gap-x-6 gap-y-0 ${
                           Math.max(...q.options.map((o) => o.length)) <= 22
                             ? "grid-cols-4"
                             : Math.max(...q.options.map((o) => o.length)) <= 50
@@ -693,7 +714,7 @@ function PaperSheet({
                         }`}
                       >
                         {q.options.map((o, i) => (
-                          <MathText key={i}>{o}</MathText>
+                          <div key={i} className="min-w-0"><MathText>{o}</MathText></div>
                         ))}
                       </div>
                     )}
@@ -701,7 +722,7 @@ function PaperSheet({
                       <img
                         src={q.diagramDataUrl}
                         alt={q.figureDescription || "Question diagram"}
-                        className="mx-auto mt-2 max-h-64 max-w-full object-contain"
+                        className="mx-auto mt-1 max-h-48 max-w-full object-contain"
                       />
                     ) : q.figureDescription ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>

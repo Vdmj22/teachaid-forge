@@ -23,6 +23,8 @@ const emptyWorksheet: WorksheetState = {
     showSections: true,
     showMarks: true,
     showTime: true,
+    fontFamily: "cambria",
+    fontSize: "standard",
   },
   sections: { A: [], B: [], C: [], D: [], E: [] },
 };
