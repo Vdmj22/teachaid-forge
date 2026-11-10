@@ -218,3 +218,13 @@ export function splitForSlides(content: string, maxChars = 600): string[] {
     i === 0 ? (context ? `${context}\n\n${g}` : g) : short ? `(Continued) ${short}\n\n${g}` : `(Continued)\n\n${g}`,
   );
 }
+
+/** True when a question is Assertion-Reasoning (by type or by "Assertion (A)" text). */
+export function isAssertionReason(q: { questionType?: string; content: string }): boolean {
+  return q.questionType === "Assertion-Reasoning" || /assertion\s*\(a\)/i.test(q.content);
+}
+
+/** Section A ordering: regular questions first, Assertion-Reasoning last (stable). */
+export function orderSectionA<T extends { questionType?: string; content: string }>(items: T[]): T[] {
+  return [...items.filter((q) => !isAssertionReason(q)), ...items.filter((q) => isAssertionReason(q))];
+}
