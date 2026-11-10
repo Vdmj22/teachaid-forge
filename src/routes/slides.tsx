@@ -589,10 +589,17 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
 function BankPicker({ bank, onClose, onAdd }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void }) {
   const [q, setQ] = useState("");
   const [chapter, setChapter] = useState("");
+  const [topic, setTopic] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const chapters = Array.from(new Set(bank.map((b) => b.chapter).filter(Boolean))).sort();
+  const topics = Array.from(
+    new Set(bank.filter((b) => !chapter || b.chapter === chapter).map((b) => b.topic ?? "").filter(Boolean)),
+  ).sort();
   const shown = bank.filter(
-    (b) => (!chapter || b.chapter === chapter) && (!q || b.content.toLowerCase().includes(q.toLowerCase())),
+    (b) =>
+      (!chapter || b.chapter === chapter) &&
+      (!topic || b.topic === topic) &&
+      (!q || b.content.toLowerCase().includes(q.toLowerCase())),
   );
   const toggle = (id: string) =>
     setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -605,10 +612,15 @@ function BankPicker({ bank, onClose, onAdd }: { bank: ReturnType<typeof useQuest
         </div>
         <div className="flex flex-wrap gap-2 border-b border-border p-3">
           <input className={fieldClass + " flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className={fieldClass + " w-48"} value={chapter} onChange={(e) => setChapter(e.target.value)}>
+          <select className={fieldClass + " w-48"} value={chapter} onChange={(e) => { setChapter(e.target.value); setTopic(""); }} aria-label="Chapter filter">
             <option value="">All chapters</option>
             {chapters.map((c) => <option key={c}>{c}</option>)}
           </select>
+          <select className={fieldClass + " w-48"} value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic filter">
+            <option value="">All topics</option>
+            {topics.map((t) => <option key={t}>{t}</option>)}
+          </select>
+          <span className="self-center text-xs text-muted-foreground">{shown.length} shown</span>
           <button onClick={() => setPicked(new Set(shown.map((s) => s.id)))} className="rounded-md border border-input px-3 py-2 text-sm">Select all shown</button>
         </div>
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
