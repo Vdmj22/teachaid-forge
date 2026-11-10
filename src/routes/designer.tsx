@@ -248,6 +248,12 @@ function DesignerPage() {
       showMarks: paperConfig.showMarks,
       fontFamily: paperConfig.fontFamily ?? "cambria",
       fontSize: paperConfig.fontSize ?? "standard",
+      template: paperConfig.template ?? "cbse",
+      academicYear: paperConfig.academicYear ?? "",
+      qpCode: paperConfig.qpCode ?? "",
+      showRollNo: paperConfig.showRollNo ?? true,
+      showPageNumbers: paperConfig.showPageNumbers ?? true,
+      footerText: paperConfig.footerText ?? "",
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
         heading: paperConfig.showMarks
@@ -552,6 +558,9 @@ function DesignerPage() {
                 </p>
               </div>
             )}
+            {totalQuestions > 0 && (
+              <div className="sticky bottom-2 z-10 order-last rounded-lg border border-primary/40 bg-card px-4 py-2 text-sm font-semibold shadow-paper" />
+            )}
             {SECTION_KEYS.map((key) => (
               <section key={key} className="rounded-xl border border-border bg-card shadow-paper">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -675,7 +684,20 @@ function PaperSheet({
           </span>
         </div>
       )}
-      <header className="border-b border-foreground/20 pb-4 text-center">
+      {(config.template ?? "cbse") === "cbse" && (
+        <div className="mb-2 flex items-start justify-between text-xs">
+          <span>{config.qpCode ? `Q.P. Code: ${config.qpCode}` : ""}</span>
+          {(config.showRollNo ?? true) && (
+            <span className="flex items-center gap-1">
+              Roll No.
+              {Array.from({ length: 8 }).map((_, i) => (
+                <span key={i} className="inline-block size-5 border border-foreground/60" />
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      <header className={`pb-4 text-center ${(config.template ?? "cbse") === "cbse" ? "border-b-2 border-double border-foreground/60" : "border-b border-foreground/20"}`}>
         {config.school && (
           <h1 className="font-display text-xl font-bold uppercase">{config.school}</h1>
         )}
@@ -685,6 +707,7 @@ function PaperSheet({
         </h2>
         <p className="mt-1 text-sm">
           {config.subject} · {config.classLevel}
+          {config.academicYear ? ` · Session ${config.academicYear}` : ""}
         </p>
         {(config.showTime || config.showMarks) && (
           <div className="mt-2 flex justify-between text-sm font-semibold">
@@ -767,8 +790,11 @@ function PaperSheet({
 
       <footer className="mt-8 border-t border-foreground/20 pt-3 text-center text-xs text-muted-foreground">
         <Download className="mx-auto mb-1 hidden size-3" />
-        End of {answerKey ? "marking scheme" : "question paper"}
+        {config.footerText || `End of ${answerKey ? "marking scheme" : "question paper"}`}
       </footer>
+      {(config.showPageNumbers ?? true) && (
+        <div className="print-page-number hidden text-center text-xs">Page</div>
+      )}
     </div>
   );
 }
