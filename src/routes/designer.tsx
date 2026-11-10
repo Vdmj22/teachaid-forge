@@ -558,9 +558,6 @@ function DesignerPage() {
                 </p>
               </div>
             )}
-            {totalQuestions > 0 && (
-              <div className="sticky bottom-2 z-10 order-last rounded-lg border border-primary/40 bg-card px-4 py-2 text-sm font-semibold shadow-paper" />
-            )}
             {SECTION_KEYS.map((key) => (
               <section key={key} className="rounded-xl border border-border bg-card shadow-paper">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -793,7 +790,7 @@ function PaperSheet({
         {config.footerText || `End of ${answerKey ? "marking scheme" : "question paper"}`}
       </footer>
       {(config.showPageNumbers ?? true) && (
-        <div className="print-page-number hidden text-center text-xs">Page</div>
+        <style>{`@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }`}</style>
       )}
     </div>
   );
