@@ -498,6 +498,24 @@ function DesignerPage() {
                   <option value="large">Large</option>
                 </select>
               </label>
+              <label className="block text-xs font-medium text-muted-foreground">
+                Paper template
+                <select className={fieldClass + " mt-1"} value={worksheet.config.template ?? "cbse"} onChange={(e) => setPaperConfig({ template: e.target.value as "cbse" })}>
+                  <option value="cbse">CBSE board style</option>
+                  <option value="clean">Clean worksheet</option>
+                </select>
+              </label>
+              <Field label="Academic year / session" value={worksheet.config.academicYear ?? ""} onChange={(v) => setPaperConfig({ academicYear: v })} />
+              <Field label="Q.P. code / set" value={worksheet.config.qpCode ?? ""} onChange={(v) => setPaperConfig({ qpCode: v })} />
+              <Field label="Footer text" value={worksheet.config.footerText ?? ""} onChange={(v) => setPaperConfig({ footerText: v })} />
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showRollNo ?? true} onChange={(e) => setPaperConfig({ showRollNo: e.target.checked })} />
+                Show Roll No. boxes
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={worksheet.config.showPageNumbers ?? true} onChange={(e) => setPaperConfig({ showPageNumbers: e.target.checked })} />
+                Show page numbers
+              </label>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">

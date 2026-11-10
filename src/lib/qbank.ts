@@ -149,15 +149,21 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
     const cands = pool.filter((q) => q.marks === marks);
     if (c.difficulty) {
       const plan = splitByDifficulty(want, c.difficulty);
+      let count = 0;
       for (const d of ["Easy", "Medium", "Hard"] as Difficulty[]) {
         if (!plan[d]) continue;
         const got = take(cands.filter((q) => q.difficulty === d), plan[d]);
         picked.push(...got);
-        if (got.length < plan[d])
-          warnings.push(
-            `${marks}-mark ${d}: wanted ${plan[d]}, only ${got.length} available in the selected chapters.`,
-          );
+        count += got.length;
       }
+      // Backfill from other difficulties of the same marks so the target total is still met.
+      if (count < want) {
+        const extra = take(cands, want - count);
+        picked.push(...extra);
+        count += extra.length;
+      }
+      if (count < want)
+        warnings.push(`${marks}-mark: wanted ${want}, only ${count} available in the selected chapters.`);
     } else {
       const got = take(cands, want);
       picked.push(...got);

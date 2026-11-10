@@ -25,6 +25,12 @@ const emptyWorksheet: WorksheetState = {
     showTime: true,
     fontFamily: "cambria",
     fontSize: "standard",
+    template: "cbse",
+    academicYear: "",
+    qpCode: "",
+    showRollNo: true,
+    showPageNumbers: true,
+    footerText: "",
   },
   sections: { A: [], B: [], C: [], D: [], E: [] },
 };

@@ -73,6 +73,12 @@ export interface PaperConfig {
   showTime: boolean;
   fontFamily?: "cambria" | "times" | "sans";
   fontSize?: "compact" | "standard" | "large";
+  template?: "cbse" | "clean";
+  academicYear?: string;
+  qpCode?: string;
+  showRollNo?: boolean;
+  showPageNumbers?: boolean;
+  footerText?: string;
 }
 
 export interface WorksheetState {
