@@ -93,7 +93,7 @@ export const exportDocx = createServerFn({ method: "POST" })
           children.push(
             new Paragraph({
               spacing: { after: 0 },
-              indent: isOpt ? undefined : { left: 480 },
+              indent: { left: isOpt ? 0 : 480 },
               tabStops: isOpt ? positions : [],
               children: [new TextRun({ text: isOpt ? "\t" + cells.join("\t") : line })],
             }),
