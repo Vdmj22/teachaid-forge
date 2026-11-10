@@ -10,6 +10,12 @@ const DocxInput = z.object({
   showMarks: z.boolean().optional().default(true),
   fontFamily: z.enum(["cambria", "times", "sans"]).optional().default("cambria"),
   fontSize: z.enum(["compact", "standard", "large"]).optional().default("standard"),
+  template: z.enum(["cbse", "clean"]).optional().default("cbse"),
+  academicYear: z.string().optional().default(""),
+  qpCode: z.string().optional().default(""),
+  showRollNo: z.boolean().optional().default(true),
+  showPageNumbers: z.boolean().optional().default(true),
+  footerText: z.string().optional().default(""),
   instructions: z.string(),
   sections: z.array(
     z.object({
@@ -29,7 +35,7 @@ const DocxInput = z.object({
 export const exportDocx = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => DocxInput.parse(input))
   .handler(async ({ data }) => {
-    const { Document, Packer, Paragraph, TextRun, AlignmentType, ImageRun, TabStopType } = await import("docx");
+    const { Document, Packer, Paragraph, TextRun, AlignmentType, ImageRun, TabStopType, Footer, Header, PageNumber } = await import("docx");
     const font = { cambria: "Cambria", times: "Times New Roman", sans: "Arial" }[data.fontFamily];
     const size = { compact: 18, standard: 21, large: 24 }[data.fontSize]; // half-points
     const RIGHT = 9600; // twips, right margin tab for marks
@@ -51,7 +57,12 @@ export const exportDocx = createServerFn({ method: "POST" })
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: data.meta.join("   |   "), size: 22 })],
+        children: [
+          new TextRun({
+            text: [...data.meta, ...(data.academicYear ? [`Session ${data.academicYear}`] : [])].join("   |   "),
+            size: 22,
+          }),
+        ],
       }),
       new Paragraph({ text: "" }),
       new Paragraph({ children: [new TextRun({ text: "General Instructions", bold: true })] }),
@@ -120,9 +131,56 @@ export const exportDocx = createServerFn({ method: "POST" })
       }
     }
 
+    children.push(
+      new Paragraph({ text: "" }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new TextRun({ text: data.footerText || "End of question paper", italics: true, size: 18 })],
+      }),
+    );
+
+    const cbse = data.template === "cbse";
+    const headerLine = [
+      data.qpCode ? `Q.P. Code: ${data.qpCode}` : "",
+      data.showRollNo ? "Roll No. ☐☐☐☐☐☐☐☐" : "",
+    ];
+    const headers = cbse && (headerLine[0] || headerLine[1])
+      ? {
+          default: new Header({
+            children: [
+              new Paragraph({
+                tabStops: [{ type: TabStopType.RIGHT, position: RIGHT }],
+                children: [new TextRun({ text: `${headerLine[0]}\t${headerLine[1]}`, size: 18 })],
+              }),
+            ],
+          }),
+        }
+      : undefined;
+    const footers = data.showPageNumbers
+      ? {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], size: 18 }),
+                ],
+              }),
+            ],
+          }),
+        }
+      : undefined;
+
     const doc = new Document({
       styles: { default: { document: { run: { font, size } } } },
-      sections: [{ properties: { page: { margin: { top: 720, bottom: 720, left: 900, right: 900 } } }, children }],
+      sections: [
+        {
+          properties: { page: { margin: { top: 720, bottom: 720, left: 900, right: 900 } } },
+          ...(headers ? { headers } : {}),
+          ...(footers ? { footers } : {}),
+          children,
+        },
+      ],
     });
     const buffer = await Packer.toBase64String(doc);
     return { fileName: `${data.title.replace(/[^\w\s-]/g, "").trim() || "exam-paper"}.docx`, base64: buffer };
