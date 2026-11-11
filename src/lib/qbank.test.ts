@@ -144,3 +144,15 @@ describe("orderSectionA", () => {
     expect(out.map((q) => q.content)).toEqual(["MCQ one", "MCQ two", "Assertion (A): x", "AR"]);
   });
 });
+
+describe("auto-select difficulty backfill", () => {
+  it("fills the requested count from other difficulties when one runs short", () => {
+    const bank = [q("h1", "Matrices", 2, "Hard"), q("m1", "Matrices", 2, "Medium"), q("m2", "Matrices", 2, "Medium"), q("e1", "Matrices", 2, "Easy")];
+    const res = autoSelect(bank, {
+      board: "All", classLevel: bank[0]!.classLevel, subject: bank[0]!.subject, chapters: ["Matrices"], topics: [], types: [],
+      yearFrom: "", yearTo: "", distribution: { 2: 4 }, difficulty: { Easy: 0, Medium: 0, Hard: 100 }, excludeIds: [], seed: 1,
+    });
+    expect(res.picked.length).toBe(4);
+    expect(res.warnings).toEqual([]);
+  });
+});
