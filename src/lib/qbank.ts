@@ -250,3 +250,8 @@ export function isAssertionReason(q: { questionType?: string; content: string })
 export function orderSectionA<T extends { questionType?: string; content: string }>(items: T[]): T[] {
   return [...items.filter((q) => !isAssertionReason(q)), ...items.filter((q) => isAssertionReason(q))];
 }
+
+/** True when a question has no answer key saved yet. */
+export function missingAnswer(q: { answer?: string | undefined }): boolean {
+  return !q.answer?.trim();
+}
