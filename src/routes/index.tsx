@@ -36,7 +36,7 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { hasRawBrMarkup, needsFigureImage } from "@/lib/qbank";
+import { hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
 import { figuresToMarkdown, parseFigureMarkdown, svgCodeToDataUrl } from "@/lib/figure-roundtrip";
 import {
   addQuestions,
@@ -96,6 +96,7 @@ interface Filters {
   batch: string;
   brCodeOnly: boolean;
   needsFigure: boolean;
+  noAnswer: boolean;
 }
 const DEFAULT_FILTERS: Filters = {
   query: "",
@@ -111,6 +112,7 @@ const DEFAULT_FILTERS: Filters = {
   batch: "",
   brCodeOnly: false,
   needsFigure: false,
+  noAnswer: false,
 };
 
 function latestBatch(qs: Question[]) {
@@ -245,7 +247,7 @@ function BankPage() {
     setF((prev) => ({ ...prev, ...patch }));
     setPage(1);
   };
-  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly, needsFigure } = f;
+  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly, needsFigure, noAnswer } = f;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -321,12 +323,13 @@ function BankPage() {
       if (batch && item.importBatch !== batch) return false;
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (needsFigure && !needsFigureImage(item)) return false;
+      if (noAnswer && !missingAnswer(item)) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
       return true;
     });
-  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly, needsFigure]);
+  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly, needsFigure, noAnswer]);
 
   /** Explains which filter removes everything when nothing matches. */
   const blockers = useMemo(() => {
@@ -337,6 +340,7 @@ function BankPage() {
       ["qtype", "Type"], ["query", "Search"], ["batch", "Import batch"],
       ["brCodeOnly", "BR markup"],
       ["needsFigure", "Needs figure"],
+      ["noAnswer", "Missing answer"],
     ];
     return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
   }, [filtered.length, questions.length, f]);
@@ -344,6 +348,7 @@ function BankPage() {
   const shown = filtered.slice(0, page * PAGE_SIZE);
   const brMarkupCount = useMemo(() => questions.filter(hasRawBrMarkup).length, [questions]);
   const needsFigureCount = useMemo(() => questions.filter(needsFigureImage).length, [questions]);
+  const noAnswerCount = useMemo(() => questions.filter(missingAnswer).length, [questions]);
   const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
     (k) => f[k] !== DEFAULT_FILTERS[k],
   ).length;
@@ -519,6 +524,17 @@ function BankPage() {
             className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"}`}
           >
             {brCodeOnly ? "All questions" : `Find BR markup · ${brMarkupCount}`}
+          </button>
+          <button
+            onClick={() => {
+              setF(noAnswer ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, noAnswer: true });
+              setPage(1);
+              setSelected([]);
+            }}
+            aria-pressed={noAnswer}
+            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${noAnswer ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"}`}
+          >
+            {noAnswer ? "All questions" : `Missing answer · ${noAnswerCount}`}
           </button>
           <button
             onClick={() => {
@@ -789,6 +805,11 @@ function BankPage() {
                   {item.marks} mark{item.marks === 1 ? "" : "s"}
                 </span>
                 {item.year && <span className="rounded-full bg-muted px-2 py-0.5">{item.year}</span>}
+                {missingAnswer(item) ? (
+                  <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">No answer</span>
+                ) : (
+                  <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">Ans: {item.answer!.length > 30 ? item.answer!.slice(0, 30) + "…" : item.answer}</span>
+                )}
                 {hasRawBrMarkup(item) && <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>}
                 <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>
                   {item.difficulty}
@@ -809,6 +830,28 @@ function BankPage() {
                       {o}
                     </MathText>
                   ))}
+                </div>
+              )}
+              {item.options.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-muted-foreground">Answer:</span>
+                  {item.options.map((_, i) => {
+                    const key = `(${String.fromCharCode(97 + i)})`;
+                    const on = item.answer?.trim().toLowerCase() === key;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => {
+                          updateQuestion(item.id, { answer: on ? undefined : key });
+                          if (!on) toast.success(`Answer set to ${key}.`);
+                        }}
+                        aria-pressed={on}
+                        className={`rounded-full border px-2.5 py-0.5 font-medium ${on ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-muted"}`}
+                      >
+                        {key}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
               {item.figureDescription && (
@@ -1009,6 +1052,15 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
             ))}
           </select>
         </div>
+        <label className="mt-3 block text-xs font-semibold text-muted-foreground">
+          Answer key
+          <input
+            value={draft.answer ?? ""}
+            onChange={(e) => setDraft({ ...draft, answer: e.target.value || undefined })}
+            placeholder="e.g. (b) or x = 4"
+            className={`${fieldClass} mt-1 w-full font-normal text-foreground`}
+          />
+        </label>
         <div className="mt-4 rounded-md border border-border bg-background p-3">
           <p className="mb-1 text-xs font-semibold text-muted-foreground">Live preview</p>
           <MathText>{draft.content}</MathText>
