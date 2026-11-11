@@ -73,6 +73,7 @@ export interface PaperConfig {
   showTime: boolean;
   fontFamily?: "cambria" | "times" | "sans";
   fontSize?: "compact" | "standard" | "large";
+  pageMargin?: "compact" | "standard" | "wide";
   template?: "cbse" | "clean";
   academicYear?: string;
   qpCode?: string;

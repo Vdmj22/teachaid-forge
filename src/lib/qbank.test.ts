@@ -156,3 +156,13 @@ describe("auto-select difficulty backfill", () => {
     expect(res.warnings).toEqual([]);
   });
 });
+
+import { yearList as _yl, matchesYear as _my } from "./qbank";
+describe("multi-year questions", () => {
+  it("splits comma years", () => expect(_yl("2018, 2020,2023")).toEqual(["2018", "2020", "2023"]));
+  it("matches any listed year", () => expect(_my("2018, 2020", "2020")).toBe(true));
+  it("No Year matches blank only", () => {
+    expect(_my("", "No Year")).toBe(true);
+    expect(_my("2019", "No Year")).toBe(false);
+  });
+});

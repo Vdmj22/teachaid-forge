@@ -10,6 +10,7 @@ const DocxInput = z.object({
   showMarks: z.boolean().optional().default(true),
   fontFamily: z.enum(["cambria", "times", "sans"]).optional().default("cambria"),
   fontSize: z.enum(["compact", "standard", "large"]).optional().default("standard"),
+  pageMargin: z.enum(["compact", "standard", "wide"]).optional().default("standard"),
   template: z.enum(["cbse", "clean"]).optional().default("cbse"),
   academicYear: z.string().optional().default(""),
   qpCode: z.string().optional().default(""),
@@ -175,7 +176,7 @@ export const exportDocx = createServerFn({ method: "POST" })
       styles: { default: { document: { run: { font, size } } } },
       sections: [
         {
-          properties: { page: { margin: { top: 720, bottom: 720, left: 900, right: 900 } } },
+          properties: { page: { size: { width: 11906, height: 16838 }, margin: (() => { const t = Math.round({ compact: 10, standard: 16, wide: 22 }[data.pageMargin] * 56.7); return { top: t, bottom: t, left: t, right: t }; })() } },
           ...(headers ? { headers } : {}),
           ...(footers ? { footers } : {}),
           children,

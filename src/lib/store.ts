@@ -25,6 +25,7 @@ const emptyWorksheet: WorksheetState = {
     showTime: true,
     fontFamily: "cambria",
     fontSize: "standard",
+    pageMargin: "standard",
     template: "cbse",
     academicYear: "",
     qpCode: "",
