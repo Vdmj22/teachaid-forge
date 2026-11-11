@@ -1,3 +1,4 @@
+import { yearList, matchesYear, NO_YEAR } from "@/lib/qbank";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
@@ -256,7 +257,7 @@ function BankPage() {
   const loading = !filtersLoaded;
 
   const years = useMemo(
-    () => Array.from(new Set(questions.map((q) => q.year).filter(Boolean))).sort(),
+    () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
     [questions],
   );
   /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
@@ -312,7 +313,7 @@ function BankPage() {
           .includes(q)
       )
         return false;
-      if (year !== "All" && item.year !== year) return false;
+      if (!matchesYear(item.year, year)) return false;
       if (chapter !== "All" && item.chapter !== chapter) return false;
       if (topic !== "All" && item.topic !== topic) return false;
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;

@@ -90,11 +90,27 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
     if (!chapters.has(q.chapter)) return false;
     if (topics.size && !topics.has(q.topic ?? "")) return false;
     if (types.size && !types.has(q.questionType)) return false;
-    if (c.yearFrom && (!q.year || q.year < c.yearFrom)) return false;
-    if (c.yearTo && (!q.year || q.year > c.yearTo)) return false;
+    if (c.yearFrom || c.yearTo) {
+      const ys = yearList(q.year);
+      if (!ys.some((y) => (!c.yearFrom || y >= c.yearFrom) && (!c.yearTo || y <= c.yearTo))) return false;
+    }
     return true;
   });
 }
+
+/** Splits a year field like "2018, 2020 / 2023" into clean individual years. */
+export function yearList(year: string | undefined | null): string[] {
+  return Array.from(new Set(String(year ?? "").split(/[,;/|]+/).map((y) => y.trim()).filter(Boolean)));
+}
+
+/** Year-filter match: "All", "No Year" (blank), or any one of the question's years. */
+export function matchesYear(year: string | undefined | null, filter: string): boolean {
+  if (filter === "All") return true;
+  const ys = yearList(year);
+  if (filter === NO_YEAR) return ys.length === 0;
+  return ys.includes(filter.trim());
+}
+export const NO_YEAR = "No Year";
 
 /** Splits n into Easy/Medium/Hard counts by largest remainder. */
 export function splitByDifficulty(n: number, pct: Record<Difficulty, number>) {

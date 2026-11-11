@@ -63,7 +63,8 @@ function DesignerPage() {
   const questions = useQuestions();
   const worksheet = useWorksheet();
   const runDocx = useServerFn(exportDocx);
-  const [tab, setTab] = useState<"build" | "preview" | "key">("build");
+  const [zoom, setZoom] = useState(1);
+  const [tab, setTab] = useState<"build" | "preview" | "sheet" | "key">("build");
   const [exporting, setExporting] = useState(false);
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
@@ -361,7 +362,7 @@ function DesignerPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {(["build", "preview", "key"] as const).map((t) => (
+          {(["build", "preview", "sheet", "key"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -371,7 +372,7 @@ function DesignerPage() {
                   : "border border-input hover:bg-muted"
               }`}
             >
-              {t === "build" ? "Build" : t === "preview" ? "Print preview" : "Answer key"}
+              {t === "build" ? "Build" : t === "preview" ? "Print preview" : t === "sheet" ? "A4 sheet" : "Answer key"}
             </button>
           ))}
           <button
@@ -644,8 +645,13 @@ function DesignerPage() {
         </div>
       )}
 
+      {tab === "sheet" && (
+        <SheetToolbar config={paperConfig} set={setPaperConfig} zoom={zoom} setZoom={setZoom} />
+      )}
       {tab !== "build" && (
         <PaperSheet
+          a4={tab === "sheet"}
+          zoom={zoom}
           answerKey={tab === "key"}
           config={paperConfig}
           sectionQuestions={sectionQuestions}
@@ -674,16 +680,30 @@ function PaperSheet({
   config,
   sectionQuestions,
   answerKey,
+  a4 = false,
+  zoom = 1,
 }: {
   config: ReturnType<typeof useWorksheet>["config"];
   sectionQuestions: Record<SectionKey, Question[]>;
   answerKey: boolean;
+  a4?: boolean;
+  zoom?: number;
 }) {
+  const marginMm = MARGIN_MM[config.pageMargin ?? "standard"];
   let number = 0;
   const fontFamily = { cambria: "Cambria, 'Cambria Math', Georgia, serif", times: "'Times New Roman', Times, serif", sans: "Arial, Helvetica, sans-serif" }[config.fontFamily ?? "cambria"];
   const fontPx = { compact: 12, standard: 14, large: 16 }[config.fontSize ?? "standard"];
   return (
-    <div style={{ fontFamily, fontSize: fontPx, lineHeight: 1.35 }} className="print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper">
+    <div className={a4 ? "sheet-desk overflow-auto rounded-xl bg-muted p-6" : ""}>
+    <div
+      style={
+        a4
+          ? { fontFamily, fontSize: fontPx, lineHeight: 1.35, width: "210mm", minHeight: "297mm", padding: `${marginMm}mm`, zoom, backgroundImage: "repeating-linear-gradient(to bottom, transparent 0, transparent calc(297mm - 1px), hsl(0 70% 50% / 0.35) calc(297mm - 1px), hsl(0 70% 50% / 0.35) 297mm)" }
+          : { fontFamily, fontSize: fontPx, lineHeight: 1.35 }
+      }
+      className={a4 ? "print-sheet relative mx-auto bg-card text-card-foreground shadow-paper" : "print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper"}
+    >
+      <style>{`@media print { @page { size: A4; margin: ${marginMm}mm; } }`}</style>
       {config.watermark && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="rotate-[-30deg] font-display text-6xl font-bold text-foreground/5">
