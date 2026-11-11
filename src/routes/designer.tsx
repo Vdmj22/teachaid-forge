@@ -249,6 +249,7 @@ function DesignerPage() {
       showMarks: paperConfig.showMarks,
       fontFamily: paperConfig.fontFamily ?? "cambria",
       fontSize: paperConfig.fontSize ?? "standard",
+      pageMargin: paperConfig.pageMargin ?? "standard",
       template: paperConfig.template ?? "cbse",
       academicYear: paperConfig.academicYear ?? "",
       qpCode: paperConfig.qpCode ?? "",
@@ -822,6 +823,49 @@ function PaperSheet({
       {(config.showPageNumbers ?? true) && (
         <style>{`@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }`}</style>
       )}
+    </div>
+    </div>
+  );
+}
+
+const MARGIN_MM = { compact: 10, standard: 16, wide: 22 } as const;
+
+function SheetToolbar({
+  config,
+  set,
+  zoom,
+  setZoom,
+}: {
+  config: ReturnType<typeof useWorksheet>["config"];
+  set: (patch: Partial<ReturnType<typeof useWorksheet>["config"]>) => void;
+  zoom: number;
+  setZoom: (z: number) => void;
+}) {
+  const sel = "rounded-md border border-input bg-background px-2 py-1.5 text-sm";
+  return (
+    <div className="no-print mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3 text-sm">
+      <span className="font-semibold">A4 sheet (210 × 297 mm)</span>
+      <label className="flex items-center gap-1">Font
+        <select className={sel} value={config.fontFamily ?? "cambria"} onChange={(e) => set({ fontFamily: e.target.value as "cambria" })}>
+          <option value="cambria">Cambria</option><option value="times">Times New Roman</option><option value="sans">Sans-serif</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-1">Size
+        <select className={sel} value={config.fontSize ?? "standard"} onChange={(e) => set({ fontSize: e.target.value as "standard" })}>
+          <option value="compact">Compact</option><option value="standard">Standard</option><option value="large">Large</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-1">Margins
+        <select className={sel} value={config.pageMargin ?? "standard"} onChange={(e) => set({ pageMargin: e.target.value as "standard" })}>
+          <option value="compact">Narrow (10 mm)</option><option value="standard">Standard (16 mm)</option><option value="wide">Wide (22 mm)</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-1">Zoom
+        <select className={sel} value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+          <option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
+        </select>
+      </label>
+      <span className="text-xs text-muted-foreground">Red lines mark where each A4 page ends.</span>
     </div>
   );
 }
