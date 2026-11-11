@@ -166,3 +166,12 @@ describe("multi-year questions", () => {
     expect(_my("2019", "No Year")).toBe(false);
   });
 });
+
+import { missingAnswer } from "./qbank";
+describe("missingAnswer", () => {
+  it("flags empty or blank answers only", () => {
+    expect(missingAnswer({})).toBe(true);
+    expect(missingAnswer({ answer: "  " })).toBe(true);
+    expect(missingAnswer({ answer: "(b)" })).toBe(false);
+  });
+});
