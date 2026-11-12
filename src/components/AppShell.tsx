@@ -15,6 +15,13 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggle } = useTheme();
+  const { perms } = useSchool();
+  const nav = NAV.filter(
+    (n) =>
+      (n.to !== "/" || perms.canDirectBank) &&
+      (n.to !== "/ingest" || perms.canIngest) &&
+      (n.to !== "/slides" || perms.canSlides),
+  );
   return (
     <div className="min-h-screen bg-background">
       <header className="no-print sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
@@ -28,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <nav className="flex flex-1 flex-wrap items-center gap-1">
-            {NAV.map(({ to, label, icon: Icon }) => (
+            {nav.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
