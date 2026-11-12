@@ -22,6 +22,7 @@ export interface Perms {
   /** Direct Question Bank page access (admins and guests only). */
   canDirectBank: boolean;
 }
+const GUEST: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: false };
 const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
 
 let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };
@@ -37,7 +38,7 @@ export async function refreshSchool() {
   const { data } = await supabase.auth.getUser();
   const user = data.user ?? null;
   if (!user) {
-    set({ ready: true, user: null, school: null, role: null, perms: FULL });
+    set({ ready: true, user: null, school: null, role: null, perms: GUEST });
     setCloudSchool(null);
     void setChapterSchool(null);
     return;
@@ -52,8 +53,10 @@ export async function refreshSchool() {
   const school = s ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
   const role = school ? (member!.role as SchoolRole) : null;
   const perms: Perms =
-    !school || role === "admin"
+    role === "admin"
       ? FULL
+      : !school
+      ? GUEST
       : {
           subjects: member!.subjects ?? [],
           canIngest: member!.can_ingest,
@@ -83,7 +86,7 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
-const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };
+const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST };
 
 export function useSchool(): SchoolSession {
   return useSyncExternalStore(subscribe, () => session, () => serverSnapshot);

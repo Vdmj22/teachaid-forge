@@ -15,18 +15,19 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggle } = useTheme();
-  const { perms } = useSchool();
+  const { perms, user, school, role } = useSchool();
   const nav = NAV.filter(
     (n) =>
       (n.to !== "/" || perms.canDirectBank) &&
       (n.to !== "/ingest" || perms.canIngest) &&
-      (n.to !== "/slides" || perms.canSlides),
+      (n.to !== "/slides" || perms.canSlides) &&
+      (n.to !== "/school" || role === "admin" || (!!user && !school)),
   );
   return (
     <div className="min-h-screen bg-background">
       <header className="no-print sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-4 px-5 py-3">
-          <Link to="/" className="flex items-center gap-2">
+          <Link to={perms.canDirectBank ? "/" : "/designer"} className="flex items-center gap-2">
             <span className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
               <BookOpenCheck className="size-5" />
             </span>
@@ -82,14 +83,18 @@ function AccountArea() {
     );
   return (
     <div className="flex items-center gap-2">
-      <Link to="/school" className="rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary">
-        {school ? `${school.name} · ${role}` : "Set up your school"}
-      </Link>
+      {role === "teacher" ? (
+        <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs">{school?.name} · teacher</span>
+      ) : (
+        <Link to="/school" className="rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary">
+          {school ? `${school.name} · ${role}` : "Set up your school"}
+        </Link>
+      )}
       <button
         type="button"
         onClick={async () => {
           await supabase.auth.signOut();
-          void navigate({ to: "/", replace: true });
+          void navigate({ to: "/auth", replace: true });
         }}
         className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
       >
@@ -102,6 +107,7 @@ function AccountArea() {
 /** Hides a page from teachers the school admin has not given access to. */
 export function Guard({ need, children }: { need: "canDirectBank" | "canIngest" | "canSlides"; children: ReactNode }) {
   const { ready, perms } = useSchool();
+  if (!ready && need === "canDirectBank") return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
   if (!ready || perms[need]) return <>{children}</>;
   return (
     <AppShell>
