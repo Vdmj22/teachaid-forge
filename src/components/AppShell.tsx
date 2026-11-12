@@ -107,6 +107,7 @@ function AccountArea() {
 /** Hides a page from teachers the school admin has not given access to. */
 export function Guard({ need, children }: { need: "canDirectBank" | "canIngest" | "canSlides"; children: ReactNode }) {
   const { ready, perms } = useSchool();
+  if (!ready && need === "canDirectBank") return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
   if (!ready || perms[need]) return <>{children}</>;
   return (
     <AppShell>
