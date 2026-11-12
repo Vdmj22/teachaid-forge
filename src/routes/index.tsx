@@ -28,7 +28,7 @@ import {
   useCustomChapters,
 } from "@/lib/syllabus";
 import { useSchool } from "@/lib/school";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
   generateQuestionDiagram,
@@ -74,7 +74,7 @@ export const Route = createFileRoute("/")({
       },
     ],
   }),
-  component: BankPage,
+  component: () => <Guard need="canDirectBank"><BankPage /></Guard>,
 });
 
 const fieldClass =

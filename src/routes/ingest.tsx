@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, Loader2, Sparkles, Trash2, Upload, Check } from "lucide-react";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
 import { addQuestions, getQuestions } from "@/lib/store";
@@ -33,7 +33,7 @@ export const Route = createFileRoute("/ingest")({
       },
     ],
   }),
-  component: IngestPage,
+  component: () => <Guard need="canIngest"><IngestPage /></Guard>,
 });
 
 const statusStyles: Record<string, string> = {
