@@ -37,6 +37,16 @@ function SchoolPage() {
         </div>
       </AppShell>
     );
+  if (school && role !== "admin")
+    return (
+      <AppShell>
+        <div className="mx-auto max-w-md rounded-lg border border-border bg-card p-6 text-center">
+          <h1 className="font-display text-xl font-bold">Admins only</h1>
+          <p className="my-3 text-sm text-muted-foreground">Only your school admin can manage the school.</p>
+          <Link to="/designer" className={btn}>Open Paper Designer</Link>
+        </div>
+      </AppShell>
+    );
   return <AppShell>{school ? <SchoolAdmin school={school} isAdmin={role === "admin"} /> : <Onboard />}</AppShell>;
 }
 
