@@ -60,6 +60,7 @@ const fieldClass =
   "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
 function DesignerPage() {
+  const { perms } = useSchool();
   const questions = useQuestions();
   const worksheet = useWorksheet();
   const runDocx = useServerFn(exportDocx);
@@ -376,12 +377,12 @@ function DesignerPage() {
               {t === "build" ? "Build" : t === "preview" ? "Print preview" : t === "sheet" ? "A4 sheet" : "Answer key"}
             </button>
           ))}
-          <button
+          {perms.canBank && <button
             onClick={() => setAutoOpen(true)}
             className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
           >
             <Wand2 className="size-4" /> Auto-Select Questions
-          </button>
+          </button>}
           <button
             onClick={() => void savePaper()}
             disabled={savingPaper}

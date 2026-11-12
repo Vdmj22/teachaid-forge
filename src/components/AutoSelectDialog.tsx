@@ -4,8 +4,9 @@ import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Trash2, X } from
 import { MathText } from "@/components/MathText";
 import { addToWorksheet, useQuestions, useWorksheet } from "@/lib/store";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { autoSelect, eligiblePool, normaliseText, type AutoSelectCriteria } from "@/lib/qbank";
+import { autoSelect, eligiblePool, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
+import { useSchool } from "@/lib/school";
 import { BOARDS, CLASS_LEVELS, SECTION_KEYS, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -22,9 +23,14 @@ export function AutoSelectDialog({
   const bank = useQuestions();
   const worksheet = useWorksheet();
   const custom = useCustomChapters();
+  const { perms } = useSchool();
+  const subjectOptions = perms.subjects.length ? perms.subjects : SUBJECTS;
   const [board, setBoard] = useState(defaults.board || "All");
   const [classLevel, setClassLevel] = useState(defaults.classLevel || "Class 10");
-  const [subject, setSubject] = useState(defaults.subject || "Mathematics");
+  const [subject, setSubject] = useState(() => {
+    const want = defaults.subject || "Mathematics";
+    return perms.subjects.length && !perms.subjects.includes(want) ? perms.subjects[0]! : want;
+  });
   const [chapters, setChapters] = useState<string[]>([]);
   const [types, setTypes] = useState<QuestionType[]>([]);
   const [yearFrom, setYearFrom] = useState("");
@@ -48,6 +54,16 @@ export function AutoSelectDialog({
       .filter(Boolean);
     return [...new Set([...syl, ...inBank])];
   }, [board, classLevel, subject, custom, bank]);
+
+  const yearOptions = useMemo(() => {
+    const ys = new Set<string>();
+    bank
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
+    return [...ys].sort();
+  }, [bank, board, classLevel, subject]);
+  const fromIdx = yearFrom ? Math.max(0, yearOptions.indexOf(yearFrom)) : 0;
+  const toIdx = yearTo && yearOptions.includes(yearTo) ? yearOptions.indexOf(yearTo) : yearOptions.length - 1;
 
   const inPaper = useMemo(() => SECTION_KEYS.flatMap((s) => worksheet.sections[s]), [worksheet.sections]);
 
@@ -167,7 +183,7 @@ export function AutoSelectDialog({
                 {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
               </select>
               <select aria-label="Subject" className={field} value={subject} onChange={(e) => { setSubject(e.target.value); setChapters([]); }}>
-                {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
+                {subjectOptions.map((b) => <option key={b}>{b}</option>)}
               </select>
             </div>
             <div className="rounded-md border border-border p-2">
@@ -226,10 +242,31 @@ export function AutoSelectDialog({
                   <button key={t} onClick={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])} className={`rounded-full border px-2 py-0.5 text-xs ${types.includes(t) ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
                 ))}
               </div>
-              <div className="mt-2 flex items-center gap-2 text-xs">
-                Years
-                <input className={`${field} w-20`} placeholder="from" value={yearFrom} onChange={(e) => setYearFrom(e.target.value)} />
-                <input className={`${field} w-20`} placeholder="to" value={yearTo} onChange={(e) => setYearTo(e.target.value)} />
+              <div className="mt-2 space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Year range</span>
+                  <span>
+                    {yearFrom || yearTo ? `${yearOptions[fromIdx] ?? "?"} – ${yearOptions[toIdx] ?? "?"}` : "Any year"}
+                    {(yearFrom || yearTo) && (
+                      <button className="ml-2 text-primary" onClick={() => { setYearFrom(""); setYearTo(""); }}>Clear</button>
+                    )}
+                  </span>
+                </div>
+                {yearOptions.length < 2 ? (
+                  <p className="text-muted-foreground">{yearOptions.length ? `Only ${yearOptions[0]} found.` : "No years tagged for this class and subject."}</p>
+                ) : (
+                  <>
+                    <label className="flex items-center gap-2">From
+                      <input type="range" aria-label="Year from" className="flex-1 accent-primary" min={0} max={yearOptions.length - 1} value={fromIdx}
+                        onChange={(e) => { const i = Number(e.target.value); setYearFrom(yearOptions[i]!); if (i > toIdx) setYearTo(yearOptions[i]!); else if (!yearTo) setYearTo(yearOptions[toIdx]!); }} />
+                    </label>
+                    <label className="flex items-center gap-2">To&nbsp;&nbsp;&nbsp;
+                      <input type="range" aria-label="Year to" className="flex-1 accent-primary" min={0} max={yearOptions.length - 1} value={toIdx}
+                        onChange={(e) => { const i = Number(e.target.value); setYearTo(yearOptions[i]!); if (i < fromIdx) setYearFrom(yearOptions[i]!); else if (!yearFrom) setYearFrom(yearOptions[fromIdx]!); }} />
+                    </label>
+                    <p className="text-muted-foreground">Includes a question if any of its years is in the range.</p>
+                  </>
+                )}
               </div>
               <label className="mt-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={allowRepeats} onChange={(e) => setAllowRepeats(e.target.checked)} /> Allow questions already in the paper

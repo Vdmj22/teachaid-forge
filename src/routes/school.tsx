@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
+import { SUBJECTS } from "@/lib/types";
 
 export const Route = createFileRoute("/school")({
   head: () => ({
@@ -72,7 +73,7 @@ function Onboard() {
   );
 }
 
-type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher" };
+type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
 type Invite = { id: string; email: string; role: "admin" | "teacher" };
 
 function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string }; isAdmin: boolean }) {
@@ -85,7 +86,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
-    const m = await supabase.from("school_members").select("id, user_id, email, role").eq("school_id", school.id).order("created_at");
+    const m = await supabase.from("school_members").select("id, user_id, email, role, subjects, can_ingest, can_bank, can_slides").eq("school_id", school.id).order("created_at");
     setMembers((m.data ?? []) as Member[]);
     if (isAdmin) {
       const i = await supabase.from("school_invites").select("id, email, role").eq("school_id", school.id);
@@ -104,6 +105,11 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   async function setRole(m: Member, r: "admin" | "teacher") {
     const { error } = await supabase.from("school_members").update({ role: r }).eq("id", m.id);
     if (error) toast.error(error.message); else void load();
+  }
+  async function setPerm(m: Member, patch: Partial<Pick<Member, "subjects" | "can_ingest" | "can_bank" | "can_slides">>) {
+    setMembers((ms) => ms.map((x) => (x.id === m.id ? { ...x, ...patch } : x)));
+    const { error } = await supabase.from("school_members").update(patch).eq("id", m.id);
+    if (error) { toast.error(error.message); void load(); }
   }
   async function remove(m: Member) {
     if (!window.confirm(`Remove ${m.email ?? "this member"} from the school?`)) return;
@@ -154,6 +160,27 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                 </>
               ) : (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
+              )}
+              {isAdmin && m.role === "teacher" && (
+                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
+                  <div className="flex flex-wrap gap-3">
+                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_bank} onChange={(e) => setPerm(m, { can_bank: e.target.checked })} /> Question bank in Paper Designer</label>
+                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_ingest} onChange={(e) => setPerm(m, { can_ingest: e.target.checked })} /> Import via Ingestion Terminal</label>
+                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_slides} onChange={(e) => setPerm(m, { can_slides: e.target.checked })} /> Slides</label>
+                  </div>
+                  <div>
+                    <p className="mb-1 font-semibold">Subjects {m.subjects.length ? `(${m.subjects.length})` : "(none picked = all subjects)"}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {SUBJECTS.map((s) => {
+                        const on = m.subjects.includes(s);
+                        return (
+                          <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
+                            className={`rounded-full border px-2 py-0.5 ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               )}
             </li>
           ))}

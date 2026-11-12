@@ -15,6 +15,13 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggle } = useTheme();
+  const { perms } = useSchool();
+  const nav = NAV.filter(
+    (n) =>
+      (n.to !== "/" || perms.canDirectBank) &&
+      (n.to !== "/ingest" || perms.canIngest) &&
+      (n.to !== "/slides" || perms.canSlides),
+  );
   return (
     <div className="min-h-screen bg-background">
       <header className="no-print sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
@@ -28,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <nav className="flex flex-1 flex-wrap items-center gap-1">
-            {NAV.map(({ to, label, icon: Icon }) => (
+            {nav.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
@@ -89,5 +96,20 @@ function AccountArea() {
         <LogOut className="size-4" /> Sign out
       </button>
     </div>
+  );
+}
+
+/** Hides a page from teachers the school admin has not given access to. */
+export function Guard({ need, children }: { need: "canDirectBank" | "canIngest" | "canSlides"; children: ReactNode }) {
+  const { ready, perms } = useSchool();
+  if (!ready || perms[need]) return <>{children}</>;
+  return (
+    <AppShell>
+      <div className="mx-auto max-w-md rounded-lg border border-border bg-card p-6 text-center">
+        <h1 className="font-display text-xl font-bold">No access</h1>
+        <p className="my-3 text-sm text-muted-foreground">Your school admin has not given you access to this page. Use the Paper Designer instead.</p>
+        <Link to="/designer" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Open Paper Designer</Link>
+      </div>
+    </AppShell>
   );
 }

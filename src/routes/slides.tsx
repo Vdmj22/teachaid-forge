@@ -18,7 +18,7 @@ import {
   Copy,
   FileDown,
 } from "lucide-react";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
 import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/slides")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: SlidesPage,
+  component: () => <Guard need="canSlides"><SlidesPage /></Guard>,
 });
 
 interface Slide {

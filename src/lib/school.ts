@@ -11,9 +11,20 @@ export interface SchoolSession {
   user: User | null;
   school: { id: string; name: string; joinCode: string } | null;
   role: SchoolRole | null;
+  perms: Perms;
 }
 
-let session: SchoolSession = { ready: false, user: null, school: null, role: null };
+export interface Perms {
+  subjects: string[];
+  canIngest: boolean;
+  canBank: boolean;
+  canSlides: boolean;
+  /** Direct Question Bank page access (admins and guests only). */
+  canDirectBank: boolean;
+}
+const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
+
+let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };
 const listeners = new Set<() => void>();
 let started = false;
 
@@ -26,7 +37,7 @@ export async function refreshSchool() {
   const { data } = await supabase.auth.getUser();
   const user = data.user ?? null;
   if (!user) {
-    set({ ready: true, user: null, school: null, role: null });
+    set({ ready: true, user: null, school: null, role: null, perms: FULL });
     setCloudSchool(null);
     void setChapterSchool(null);
     return;
@@ -34,12 +45,23 @@ export async function refreshSchool() {
   await supabase.rpc("accept_invite");
   const { data: member } = await supabase
     .from("school_members")
-    .select("role, school_id, schools(id, name, join_code)")
+    .select("role, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
     .eq("user_id", user.id)
     .maybeSingle();
   const s = member?.schools as { id: string; name: string; join_code: string } | null | undefined;
   const school = s ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
-  set({ ready: true, user, school, role: school ? (member!.role as SchoolRole) : null });
+  const role = school ? (member!.role as SchoolRole) : null;
+  const perms: Perms =
+    !school || role === "admin"
+      ? FULL
+      : {
+          subjects: member!.subjects ?? [],
+          canIngest: member!.can_ingest,
+          canBank: member!.can_bank,
+          canSlides: member!.can_slides,
+          canDirectBank: false,
+        };
+  set({ ready: true, user, school, role, perms });
   setCloudSchool(school?.id ?? null);
   void setChapterSchool(school?.id ?? null);
 }
@@ -61,7 +83,7 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
-const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null };
+const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };
 
 export function useSchool(): SchoolSession {
   return useSyncExternalStore(subscribe, () => session, () => serverSnapshot);
