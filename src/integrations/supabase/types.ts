@@ -187,27 +187,39 @@ export type Database = {
       }
       school_members: {
         Row: {
+          can_bank: boolean
+          can_ingest: boolean
+          can_slides: boolean
           created_at: string
           email: string | null
           id: string
           role: Database["public"]["Enums"]["school_role"]
           school_id: string
+          subjects: string[]
           user_id: string
         }
         Insert: {
+          can_bank?: boolean
+          can_ingest?: boolean
+          can_slides?: boolean
           created_at?: string
           email?: string | null
           id?: string
           role?: Database["public"]["Enums"]["school_role"]
           school_id: string
+          subjects?: string[]
           user_id: string
         }
         Update: {
+          can_bank?: boolean
+          can_ingest?: boolean
+          can_slides?: boolean
           created_at?: string
           email?: string | null
           id?: string
           role?: Database["public"]["Enums"]["school_role"]
           school_id?: string
+          subjects?: string[]
           user_id?: string
         }
         Relationships: [
@@ -297,6 +309,10 @@ export type Database = {
     }
     Functions: {
       accept_invite: { Args: never; Returns: string }
+      can_read_subject: {
+        Args: { _school: string; _subject: string }
+        Returns: boolean
+      }
       create_school: { Args: { _name: string }; Returns: string }
       is_school_admin: { Args: { _school: string }; Returns: boolean }
       is_school_member: { Args: { _school: string }; Returns: boolean }
