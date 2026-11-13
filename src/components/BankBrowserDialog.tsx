@@ -10,7 +10,7 @@ const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5]
 const sel = "rounded-md border border-input bg-card px-2 py-1.5 text-sm";
 
 /** Lets teachers browse the question bank from inside the Paper Designer. */
-export function BankBrowserDialog({ section, onClose }: { section?: SectionKey; onClose: () => void }) {
+export function BankBrowserDialog({ section, onClose }: { section?: SectionKey | undefined; onClose: () => void }) {
   const all = useQuestions();
   const worksheet = useWorksheet();
   const { perms } = useSchool();

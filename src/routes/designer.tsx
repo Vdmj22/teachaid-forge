@@ -71,7 +71,7 @@ function DesignerPage() {
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
-  const [browse, setBrowse] = useState<{ section?: SectionKey } | null>(null);
+  const [browse, setBrowse] = useState<{ section?: SectionKey | undefined } | null>(null);
   const school = useSchool();
   const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
   const [papersOpen, setPapersOpen] = useState(false);
