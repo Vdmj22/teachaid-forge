@@ -2,9 +2,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
+import { BankBrowserDialog } from "@/components/BankBrowserDialog";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
@@ -70,6 +71,7 @@ function DesignerPage() {
   const runDiagram = useServerFn(generateQuestionDiagram);
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [browse, setBrowse] = useState<{ section?: SectionKey | undefined } | null>(null);
   const school = useSchool();
   const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
   const [papersOpen, setPapersOpen] = useState(false);
@@ -378,6 +380,12 @@ function DesignerPage() {
             </button>
           ))}
           {perms.canBank && <button
+            onClick={() => setBrowse({})}
+            className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground"
+          >
+            <Library className="size-4" /> Add from Question Bank
+          </button>}
+          {perms.canBank && <button
             onClick={() => setAutoOpen(true)}
             className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
           >
@@ -568,10 +576,17 @@ function DesignerPage() {
                     <h2 className="font-display text-base font-bold">{SECTION_META[key].title}</h2>
                     <p className="text-xs text-muted-foreground">{SECTION_META[key].hint}</p>
                   </div>
-                  <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                    {sectionQuestions[key].length} Q ·{" "}
-                    {sectionQuestions[key].reduce((s, q) => s + q.marks, 0)} marks
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {perms.canBank && (
+                      <button onClick={() => setBrowse({ section: key })} className="inline-flex items-center gap-1 rounded-md border border-input px-2 py-1 text-xs hover:bg-muted">
+                        <Plus className="size-3" /> Add to this section
+                      </button>
+                    )}
+                    <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                      {sectionQuestions[key].length} Q ·{" "}
+                      {sectionQuestions[key].reduce((s, q) => s + q.marks, 0)} marks
+                    </span>
+                  </div>
                 </header>
                 <ul className="divide-y divide-border">
                   {sectionQuestions[key].map((q, index) => (
@@ -665,6 +680,7 @@ function DesignerPage() {
           onClose={() => setAutoOpen(false)}
         />
       )}
+      {browse && <BankBrowserDialog section={browse.section} onClose={() => setBrowse(null)} />}
       {papersOpen && (
         <SavedPapersDialog
           papers={savedPapers}
