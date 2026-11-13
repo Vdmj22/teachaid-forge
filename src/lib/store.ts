@@ -411,6 +411,10 @@ export function sectionForMarks(marks: number): SectionKey {
   return "D";
 }
 
+export function getWorksheetSections(): Record<SectionKey, string[]> {
+  return worksheet.sections;
+}
+
 export function addToWorksheet(question: Question) {
   const key = sectionForMarks(question.marks);
   if (SECTION_KEYS.some((s) => worksheet.sections[s].includes(question.id))) return key;
