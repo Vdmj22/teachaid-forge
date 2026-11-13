@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { setCloudSchool } from "./store";
 import { setChapterSchool } from "./syllabus";
 
-export type SchoolRole = "admin" | "teacher";
+export type SchoolRole = "admin" | "teacher" | "parent";
 
 export interface SchoolSession {
   ready: boolean;
@@ -57,6 +57,8 @@ export async function refreshSchool() {
       ? FULL
       : !school
       ? GUEST
+      : role === "parent"
+      ? { subjects: [], canIngest: false, canBank: false, canSlides: false, canDirectBank: false }
       : {
           subjects: member!.subjects ?? [],
           canIngest: member!.can_ingest,
