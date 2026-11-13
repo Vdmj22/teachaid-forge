@@ -83,15 +83,16 @@ function Onboard() {
   );
 }
 
-type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
-type Invite = { id: string; email: string; role: "admin" | "teacher" };
+type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher" | "parent"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
+type Invite = { id: string; email: string; role: "admin" | "teacher" | "parent" };
+type Role = "admin" | "teacher" | "parent";
 
 function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string }; isAdmin: boolean }) {
   const { user } = useSchool();
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [email, setEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"teacher" | "admin">("teacher");
+  const [inviteRole, setInviteRole] = useState<Role>("teacher");
   const [importing, setImporting] = useState(false);
   const localCount = getLocalQuestions().length;
 
@@ -108,11 +109,13 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   async function invite() {
     const { error } = await supabase.from("school_invites").insert({ school_id: school.id, email: email.trim().toLowerCase(), role: inviteRole });
     if (error) { toast.error(error.message); return; }
-    toast.success(`Invite saved. ${email} joins automatically when they sign in.`);
+    const link = `${window.location.origin}/auth?code=${school.joinCode}&role=${inviteRole === "admin" ? "teacher" : inviteRole}`;
+    void navigator.clipboard?.writeText(`You're invited to ${school.name} on ExamForge. Sign in with ${email.trim()} here: ${link}`).catch(() => {});
+    toast.success(`Invite saved and message copied — paste it into WhatsApp or email. ${email} joins automatically when they sign in.`);
     setEmail("");
     void load();
   }
-  async function setRole(m: Member, r: "admin" | "teacher") {
+  async function setRole(m: Member, r: Role) {
     const { error } = await supabase.from("school_members").update({ role: r }).eq("id", m.id);
     if (error) toast.error(error.message); else void load();
   }
@@ -143,7 +146,14 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         <h1 className="font-display text-2xl font-bold">{school.name}</h1>
         <p className="text-sm text-muted-foreground">You are signed in as {isAdmin ? "an admin" : "a teacher"}.</p>
         {isAdmin && (
-          <p className="mt-3 text-sm">Teacher join code: <span className="rounded bg-muted px-2 py-1 font-mono font-bold tracking-widest">{school.joinCode}</span></p>
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {(["teacher", "parent"] as const).map((r) => (
+              <button key={r} onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=${r}`); toast.success(`${r === "teacher" ? "Teacher" : "Parent"} sign-up link copied`); }} className="rounded-md border border-input px-2 py-1 hover:bg-muted">Copy {r} sign-up link</button>
+            ))}
+          </div>
+        )}
+        {isAdmin && (
+          <p className="mt-3 text-sm">Join code: <span className="rounded bg-muted px-2 py-1 font-mono font-bold tracking-widest">{school.joinCode}</span></p>
         )}
       </div>
 
@@ -162,8 +172,9 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
               <span className="flex-1">{m.email ?? "Member"}{m.user_id === user?.id ? " (you)" : ""}</span>
               {isAdmin && m.user_id !== user?.id ? (
                 <>
-                  <select value={m.role} onChange={(e) => setRole(m, e.target.value as "admin" | "teacher")} className="rounded-md border border-input bg-background px-2 py-1">
+                  <select value={m.role} onChange={(e) => setRole(m, e.target.value as Role)} className="rounded-md border border-input bg-background px-2 py-1">
                     <option value="teacher">Teacher</option>
+                    <option value="parent">Parent</option>
                     <option value="admin">Admin</option>
                   </select>
                   <button onClick={() => remove(m)} className="text-destructive">Remove</button>
@@ -202,9 +213,10 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           <h2 className="mb-3 font-display text-lg font-bold">Invite by email</h2>
           <div className="flex flex-wrap gap-2">
             <input className={`${input} flex-1`} type="email" placeholder="teacher@school.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "teacher" | "admin")} className="rounded-md border border-input bg-background px-2">
+            <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)} className="rounded-md border border-input bg-background px-2">
               <option value="teacher">Teacher</option>
-              <option value="admin">Admin</option>
+              <option value="parent">Parent</option>
+                    <option value="admin">Admin</option>
             </select>
             <button disabled={!email.includes("@")} onClick={invite} className={btn}>Invite</button>
           </div>
@@ -213,6 +225,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
               {invites.map((i) => (
                 <li key={i.id} className="flex justify-between">
                   <span>{i.email} · {i.role} · pending</span>
+                  <button onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=${i.role === "parent" ? "parent" : "teacher"}`); toast.success("Invite link copied"); }} className="ml-auto mr-3 text-primary">Copy link</button>
                   <button onClick={() => cancelInvite(i.id)} className="text-destructive">Cancel</button>
                 </li>
               ))}

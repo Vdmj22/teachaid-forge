@@ -317,9 +317,13 @@ export type Database = {
       is_school_admin: { Args: { _school: string }; Returns: boolean }
       is_school_member: { Args: { _school: string }; Returns: boolean }
       join_school: { Args: { _code: string }; Returns: string }
+      join_school_as: {
+        Args: { _code: string; _role: string }
+        Returns: string
+      }
     }
     Enums: {
-      school_role: "admin" | "teacher"
+      school_role: "admin" | "teacher" | "parent"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -447,7 +451,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      school_role: ["admin", "teacher"],
+      school_role: ["admin", "teacher", "parent"],
     },
   },
 } as const
