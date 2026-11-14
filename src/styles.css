@@ -148,6 +148,22 @@
     max-width: none !important;
   }
 
+  html, body, .print-desk, .print-sheet {
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+  .print-desk {
+    padding: 0 !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+  .print-sheet {
+    border-radius: 0 !important;
+    width: auto !important;
+    min-height: 0 !important;
+    zoom: 1 !important;
+  }
+
   .print-question {
     break-inside: avoid;
   }

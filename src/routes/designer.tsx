@@ -750,7 +750,7 @@ function PaperSheet({
   const fontFamily = { cambria: "Cambria, 'Cambria Math', Georgia, serif", times: "'Times New Roman', Times, serif", sans: "Arial, Helvetica, sans-serif" }[config.fontFamily ?? "cambria"];
   const fontPx = { compact: 12, standard: 14, large: 16 }[config.fontSize ?? "standard"];
   return (
-    <div className={a4 ? "sheet-desk overflow-auto rounded-xl bg-muted p-6" : ""}>
+    <div className={a4 ? "sheet-desk print-desk overflow-auto rounded-xl bg-muted p-6" : ""}>
     <div
       style={
         a4
