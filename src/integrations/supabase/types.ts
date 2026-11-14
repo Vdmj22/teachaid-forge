@@ -122,6 +122,7 @@ export type Database = {
           school_id: string
           sections: Json
           title: string
+          updated_at: string
         }
         Insert: {
           config: Json
@@ -132,6 +133,7 @@ export type Database = {
           school_id: string
           sections: Json
           title: string
+          updated_at?: string
         }
         Update: {
           config?: Json
@@ -142,6 +144,7 @@ export type Database = {
           school_id?: string
           sections?: Json
           title?: string
+          updated_at?: string
         }
         Relationships: [
           {
