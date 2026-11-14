@@ -208,6 +208,8 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         </ul>
       </div>
 
+      {isAdmin && <TeacherActivity schoolId={school.id} members={members} />}
+
       {isAdmin && (
         <div className="rounded-lg border border-border bg-card p-5">
           <h2 className="mb-3 font-display text-lg font-bold">Invite by email</h2>
@@ -233,6 +235,56 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function TeacherActivity({ schoolId, members }: { schoolId: string; members: Member[] }) {
+  const [papers, setPapers] = useState<{ id: string; title: string; created_by: string; created_at: string }[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    void supabase
+      .from("saved_papers")
+      .select("id, title, created_by, created_at")
+      .eq("school_id", schoolId)
+      .order("created_at", { ascending: false })
+      .then(({ data }) => setPapers((data ?? []) as never));
+  }, [schoolId]);
+  async function del(id: string, title: string) {
+    if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
+    const { error } = await supabase.from("saved_papers").delete().eq("id", id);
+    if (error) return void toast.error(error.message);
+    setPapers((l) => l.filter((p) => p.id !== id));
+  }
+  const staff = members.filter((m) => m.role !== "parent");
+  return (
+    <div className="rounded-lg border border-border bg-card p-5">
+      <h2 className="font-display text-lg font-bold">Teacher activity</h2>
+      <p className="text-sm text-muted-foreground">{papers.length} papers / worksheets in total.</p>
+      <ul className="mt-3 divide-y divide-border">
+        {staff.map((m) => {
+          const mine = papers.filter((p) => p.created_by === m.user_id);
+          return (
+            <li key={m.id} className="py-2">
+              <button className="flex w-full justify-between text-left text-sm" onClick={() => setOpen(open === m.id ? null : m.id)}>
+                <span>{m.email} <span className="text-xs text-muted-foreground">({m.role})</span></span>
+                <span className="font-semibold">{mine.length}</span>
+              </button>
+              {open === m.id && (
+                <ul className="mt-2 space-y-1 pl-3 text-xs">
+                  {mine.length === 0 && <li className="text-muted-foreground">No papers yet.</li>}
+                  {mine.map((p) => (
+                    <li key={p.id} className="flex justify-between gap-2">
+                      <span>{p.title} · {new Date(p.created_at).toLocaleDateString()}</span>
+                      <button className="text-destructive hover:underline" onClick={() => void del(p.id, p.title)}>Delete</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
