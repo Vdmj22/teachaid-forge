@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState , useRef} from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
