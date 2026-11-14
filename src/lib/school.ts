@@ -22,7 +22,7 @@ export interface Perms {
   /** Direct Question Bank page access (admins and guests only). */
   canDirectBank: boolean;
 }
-const GUEST: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: false };
+const GUEST: Perms = { subjects: [], canIngest: true, canBank: false, canSlides: false, canDirectBank: false };
 const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
 
 let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };

@@ -96,7 +96,10 @@ export function AutoSelectDialog({
   const totalWanted = MARK_VALUES.reduce((s, m) => s + m * (dist[m] ?? 0), 0);
   const diffSum = diff.Easy + diff.Medium + diff.Hard;
 
-  function generate(nextSeed = seed) {
+  function generate(fixedSeed?: number) {
+    // Fresh random seed every time so no two papers start the same way.
+    const nextSeed = fixedSeed ?? Math.floor(Math.random() * 1_000_000_000);
+    setSeed(nextSeed);
     if (!chapters.length) {
       toast.error("Choose at least one chapter.");
       return;

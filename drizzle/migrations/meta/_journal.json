@@ -36,6 +36,13 @@
       "when": 1794550430117,
       "tag": "0004_parent_role",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794622002528,
+      "tag": "0005_teacher_paper_isolation",
+      "breakpoints": true
     }
   ]
 }

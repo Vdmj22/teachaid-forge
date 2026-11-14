@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -119,65 +119,74 @@ function DesignerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [school.school?.id, school.ready]);
 
-  async function savePaper() {
-    setSavingPaper(true);
+  const [activePaperId, setActivePaperId] = useState<string | null>(null);
+  const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const isTeacher = school.role === "teacher";
+  const lockedPaper = isTeacher && Boolean(activePaperId);
+
+  function mapRows(data: unknown): SavedPaper[] {
+    return ((data ?? []) as { id: string; title: string; config: PaperConfig; sections: Record<SectionKey, string[]>; created_by: string; created_at: string }[]).map((r) => ({
+      id: r.id, title: r.title, createdAt: r.created_at, config: r.config, sections: r.sections, createdBy: r.created_by,
+    }));
+  }
+
+  async function writePaper(silent: boolean): Promise<void> {
+    if (!school.school || !school.user) return;
     const title = worksheet.config.examTitle || "Untitled paper";
     const summary = worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0);
+    const payload = {
+      title,
+      kind: "paper",
+      config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
+      sections: worksheet.sections,
+    };
+    if (activePaperId) {
+      const { error } = await supabase.from("saved_papers").update(payload as never).eq("id", activePaperId);
+      if (error) throw error;
+    } else {
+      const { data, error } = await supabase
+        .from("saved_papers")
+        .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
+        .select("id")
+        .single();
+      if (error) throw error;
+      setActivePaperId((data as { id: string }).id);
+    }
+    const { data } = await supabase
+      .from("saved_papers")
+      .select("id, title, config, sections, created_by, created_at")
+      .eq("school_id", school.school.id)
+      .order("created_at", { ascending: false });
+    setSavedPapers(mapRows(data));
+    if (!silent) toast.success(`"${title}" saved to your account.`);
+  }
+
+  async function savePaper() {
+    setSavingPaper(true);
     try {
-      if (school.school && school.user) {
-        const { error } = await supabase.from("saved_papers").insert({
-          school_id: school.school.id,
-          created_by: school.user.id,
-          title,
-          kind: "paper",
-          config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
-          sections: worksheet.sections,
-        } as never);
-        if (error) throw error;
-        const { data, error: err2 } = await supabase
-          .from("saved_papers")
-          .select("id, title, config, sections, created_by, created_at")
-          .eq("school_id", school.school.id)
-          .order("created_at", { ascending: false });
-        if (err2) throw err2;
-        const rows = (data ?? []) as unknown as {
-          id: string;
-          title: string;
-          config: PaperConfig;
-          sections: Record<SectionKey, string[]>;
-          created_by: string;
-          created_at: string;
-        }[];
-        setSavedPapers(
-          rows.map((r) => ({
-            id: r.id,
-            title: r.title,
-            createdAt: r.created_at,
-            config: r.config,
-            sections: r.sections,
-            createdBy: r.created_by,
-          })),
-        );
-        toast.success(`"${title}" saved to the school library.`);
-      } else {
-        const entry: SavedPaper = {
-          id: crypto.randomUUID(),
-          title,
-          createdAt: new Date().toISOString(),
-          config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
-          sections: worksheet.sections,
-        };
-        const list = [entry, ...savedPapers];
-        localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
-        setSavedPapers(list);
-        toast.success(`"${title}" saved on this device.`);
-      }
+      await writePaper(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save the paper.");
     } finally {
       setSavingPaper(false);
     }
   }
+
+  // Auto-save for signed-in school users, 1.5s after the last change.
+  const autoKey = JSON.stringify([worksheet.config, worksheet.sections]);
+  const firstAuto = useRef(true);
+  useEffect(() => {
+    if (firstAuto.current) { firstAuto.current = false; return; }
+    if (!school.school || !school.user) return;
+    const hasQs = SECTION_KEYS.some((k) => worksheet.sections[k].length > 0);
+    if (!hasQs && !activePaperId) return;
+    const t = setTimeout(() => {
+      setAutoState("saving");
+      writePaper(true).then(() => setAutoState("saved"), () => setAutoState("error"));
+    }, 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoKey, school.school?.id]);
 
   function loadPaper(p: SavedPaper) {
     setPaperConfig({
@@ -188,6 +197,7 @@ function DesignerPage() {
       showTime: p.config.showTime ?? true,
     });
     setWorksheetSections(p.sections);
+    if (school.school) setActivePaperId(p.id);
     setPapersOpen(false);
     setTab("build");
     toast.success(`Loaded "${p.title}".`);
@@ -210,7 +220,8 @@ function DesignerPage() {
   }
 
   const canDeletePaper = (p: SavedPaper) =>
-    !school.school || school.role === "admin" || p.createdBy === school.user?.id;
+    !school.school || school.role === "admin";
+  const myPaperCount = savedPapers.filter((p) => p.createdBy === school.user?.id).length;
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -393,12 +404,20 @@ function DesignerPage() {
           </button>}
           <button
             onClick={() => void savePaper()}
+            hidden={!school.user}
             disabled={savingPaper}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
           >
             {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save paper
           </button>
+          {school.user && (
+            <span className="self-center text-xs text-muted-foreground">
+              {autoState === "saving" ? "Auto-saving…" : autoState === "saved" ? "All changes saved" : autoState === "error" ? "Auto-save failed" : ""}
+              {school.school && school.role !== "admin" ? ` · My papers: ${myPaperCount}` : ""}
+            </span>
+          )}
           <button
+            hidden={!school.user}
             onClick={() => setPapersOpen(true)}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
           >
@@ -562,8 +581,10 @@ function DesignerPage() {
               />
             </div>
             <button
+              hidden={lockedPaper}
               onClick={() => {
                 clearWorksheet();
+                setActivePaperId(null);
                 toast.success("Paper cleared.");
               }}
               className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
@@ -647,6 +668,7 @@ function DesignerPage() {
                           ))}
                         </select>
                         <button
+                          hidden={lockedPaper}
                           onClick={() => removeFromWorksheet(q.id)}
                           className="text-muted-foreground hover:text-destructive"
                           aria-label="Remove question"
