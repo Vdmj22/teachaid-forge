@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Trash2, X } from
 import { MathText } from "@/components/MathText";
 import { addToWorksheet, useQuestions, useWorksheet } from "@/lib/store";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { autoSelect, eligiblePool, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
+import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
 import { BOARDS, CLASS_LEVELS, SECTION_KEYS, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
@@ -209,7 +209,15 @@ export function AutoSelectDialog({
               </div>
             </div>
             <div className="rounded-md border border-border p-2">
-              <p className="mb-1 text-xs font-semibold">Questions per marks · target {totalWanted} marks</p>
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold">Total marks</span>
+                <input type="number" min={1} aria-label="Total marks" className={`${field} w-20`} value={totalWanted}
+                  onChange={(e) => setDist(scaleDistribution(Math.max(1, Number(e.target.value) || 0)))} />
+                {[20, 25, 30, 40, 50, 80].map((t) => (
+                  <button key={t} onClick={() => setDist(scaleDistribution(t))} className={`rounded-full border px-2 py-0.5 ${totalWanted === t ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
+                ))}
+              </div>
+              <p className="mb-1 text-xs font-semibold">Questions per marks · target {totalWanted} marks <span className="font-normal text-muted-foreground">(edit any box)</span></p>
               <div className="grid grid-cols-3 gap-2">
                 {MARK_VALUES.map((m) => (
                   <label key={m} className="text-xs">

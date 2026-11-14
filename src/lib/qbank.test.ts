@@ -175,3 +175,17 @@ describe("missingAnswer", () => {
     expect(missingAnswer({ answer: "(b)" })).toBe(false);
   });
 });
+
+import { scaleDistribution as _scale, distributionTotal as _tot, buildInstructions as _instr } from "./qbank";
+describe("marks planning", () => {
+  it("80 keeps CBSE blueprint", () => expect(_scale(80)).toEqual({ 1: 20, 2: 5, 3: 6, 4: 3, 5: 4 }));
+  it("scales to exact totals", () => {
+    for (const t of [10, 20, 25, 30, 40, 50, 70, 100]) expect(_tot(_scale(t))).toBe(t);
+  });
+  it("instructions reflect sections and marks", () => {
+    const s = _instr([{ key: "A", count: 2, marks: [1, 1] }, { key: "B", count: 0, marks: [] }], 2, 2);
+    expect(s).toContain("2 questions carrying 2 marks");
+    expect(s).toContain("Section A has 2 questions of 1 mark each");
+    expect(s).not.toContain("Section B");
+  });
+});

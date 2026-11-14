@@ -9,7 +9,7 @@ import { BankBrowserDialog } from "@/components/BankBrowserDialog";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
-import { orderSectionA, worksheetSummary } from "@/lib/qbank";
+import { buildInstructions, orderSectionA, worksheetSummary } from "@/lib/qbank";
 import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
@@ -535,9 +535,25 @@ function DesignerPage() {
               </label>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                General instructions
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-medium text-muted-foreground">General instructions (editable)</label>
+                <button
+                  type="button"
+                  className="text-xs text-primary underline"
+                  onClick={() => {
+                    setPaperConfig({
+                      instructions: buildInstructions(
+                        SECTION_KEYS.map((k) => ({ key: k, count: sectionQuestions[k].length, marks: sectionQuestions[k].map((q) => q.marks) })),
+                        totalMarks,
+                        totalQuestions,
+                      ),
+                    });
+                    toast.success("Instructions updated to match sections and marks.");
+                  }}
+                >
+                  Auto-write from paper
+                </button>
+              </div>
               <textarea
                 rows={7}
                 value={worksheet.config.instructions}

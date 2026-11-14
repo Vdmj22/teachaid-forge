@@ -255,3 +255,53 @@ export function orderSectionA<T extends { questionType?: string; content: string
 export function missingAnswer(q: { answer?: string | undefined }): boolean {
   return !q.answer?.trim();
 }
+
+// ---------------- marks-based paper planning ----------------
+
+/** CBSE 80-mark blueprint: marks value → number of questions. */
+export const CBSE_80_BLUEPRINT: Record<number, number> = { 1: 20, 2: 5, 3: 6, 4: 3, 5: 4 };
+
+export function distributionTotal(dist: Record<number, number>) {
+  return Object.entries(dist).reduce((s, [m, n]) => s + Number(m) * (n || 0), 0);
+}
+
+/** Scale a blueprint to any total marks; 1-mark count absorbs the rounding so the total is exact. */
+export function scaleDistribution(target: number, base: Record<number, number> = CBSE_80_BLUEPRINT) {
+  const t = Math.max(0, Math.round(target));
+  const baseTotal = distributionTotal(base) || 1;
+  const out: Record<number, number> = {};
+  for (const [m, n] of Object.entries(base)) {
+    const mk = Number(m);
+    out[mk] = mk === 1 ? 0 : Math.floor((n * t) / baseTotal);
+  }
+  // shrink bigger questions until they fit, then fill the rest with 1-markers
+  let rest = t - distributionTotal(out);
+  for (const mk of Object.keys(out).map(Number).sort((a, b) => b - a)) {
+    while (rest < 0 && (out[mk] ?? 0) > 0) { out[mk]!--; rest += mk; }
+  }
+  out[1] = rest;
+  return out;
+}
+
+/** Default General Instructions describing the actual sections and marks. */
+export function buildInstructions(
+  sections: { key: string; count: number; marks: number[] }[],
+  totalMarks: number,
+  totalQuestions: number,
+) {
+  const used = sections.filter((s) => s.count > 0);
+  const lines = [
+    `This question paper contains ${totalQuestions} questions carrying ${totalMarks} marks in total.`,
+  ];
+  if (used.length) {
+    lines.push(`It is divided into ${used.length} section${used.length > 1 ? "s" : ""}: ${used.map((s) => s.key).join(", ")}.`);
+    for (const s of used) {
+      const uniq = [...new Set(s.marks)].sort((a, b) => a - b);
+      const each = uniq.length === 1 ? `${uniq[0]} mark${uniq[0] === 1 ? "" : "s"} each` : `${uniq.join("/")} marks`;
+      lines.push(`Section ${s.key} has ${s.count} question${s.count > 1 ? "s" : ""} of ${each}.`);
+    }
+  }
+  lines.push("All questions are compulsory. Internal choice is provided in some questions.");
+  lines.push("Draw neat figures wherever required.");
+  return lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
+}
