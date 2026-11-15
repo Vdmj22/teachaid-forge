@@ -43,6 +43,13 @@
       "when": 1794622002528,
       "tag": "0005_teacher_paper_isolation",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794715949720,
+      "tag": "0006_member_approval_and_reports",
+      "breakpoints": true
     }
   ]
 }
