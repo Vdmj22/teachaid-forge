@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Wand2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { BankBrowserDialog } from "@/components/BankBrowserDialog";
@@ -242,6 +242,10 @@ function DesignerPage() {
   );
   const totalQuestions = SECTION_KEYS.reduce((n, key) => n + sectionQuestions[key].length, 0);
   const estimatedMinutes = Math.round(totalMarks * 1.8);
+  const missingFigures = SECTION_KEYS.reduce(
+    (n, key) => n + sectionQuestions[key].filter((q) => q.figureDescription && !q.diagramDataUrl).length,
+    0,
+  );
   const paperSummary = useMemo(
     () => worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0),
     [sectionQuestions, worksheet.config.subject, worksheet.config.maxMarks],
@@ -423,14 +427,16 @@ function DesignerPage() {
           >
             <FolderOpen className="size-4" /> Saved papers{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
           </button>
-          <button
-            onClick={() => void drawAllDiagrams()}
-            disabled={drawing}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
-          >
-            {drawing ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4 rotate-180" />}
-            Draw all diagrams
-          </button>
+          {missingFigures > 0 && (
+            <button
+              onClick={() => void drawAllDiagrams()}
+              disabled={drawing}
+              className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+            >
+              {drawing ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+              AI-draw {missingFigures} missing figure{missingFigures === 1 ? "" : "s"}
+            </button>
+          )}
           <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
@@ -445,12 +451,12 @@ function DesignerPage() {
             {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
             Word (.docx)
           </button>
-          <button
+          {(!school.school || school.role === "admin") && <button
             onClick={handleMarkdown}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
           >
             <Download className="size-4" /> Markdown (.md)
-          </button>
+          </button>}
         </div>
       </div>
 

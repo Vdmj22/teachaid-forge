@@ -194,10 +194,12 @@ export type Database = {
           can_ingest: boolean
           can_slides: boolean
           created_at: string
+          display_name: string
           email: string | null
           id: string
           role: Database["public"]["Enums"]["school_role"]
           school_id: string
+          status: string
           subjects: string[]
           user_id: string
         }
@@ -206,10 +208,12 @@ export type Database = {
           can_ingest?: boolean
           can_slides?: boolean
           created_at?: string
+          display_name?: string
           email?: string | null
           id?: string
           role?: Database["public"]["Enums"]["school_role"]
           school_id: string
+          status?: string
           subjects?: string[]
           user_id: string
         }
@@ -218,16 +222,59 @@ export type Database = {
           can_ingest?: boolean
           can_slides?: boolean
           created_at?: string
+          display_name?: string
           email?: string | null
           id?: string
           role?: Database["public"]["Enums"]["school_role"]
           school_id?: string
+          status?: string
           subjects?: string[]
           user_id?: string
         }
         Relationships: [
           {
             foreignKeyName: "school_members_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      school_reports: {
+        Row: {
+          category: string
+          created_at: string
+          email: string
+          id: string
+          message: string
+          school_id: string
+          status: string
+          user_id: string
+        }
+        Insert: {
+          category?: string
+          created_at?: string
+          email?: string
+          id?: string
+          message: string
+          school_id: string
+          status?: string
+          user_id?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          email?: string
+          id?: string
+          message?: string
+          school_id?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "school_reports_school_id_fkey"
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
@@ -324,6 +371,16 @@ export type Database = {
         Args: { _code: string; _role: string }
         Returns: string
       }
+      join_school_request: {
+        Args: {
+          _code: string
+          _name: string
+          _role: string
+          _subjects: string[]
+        }
+        Returns: string
+      }
+      my_school_id: { Args: never; Returns: string }
     }
     Enums: {
       school_role: "admin" | "teacher" | "parent"

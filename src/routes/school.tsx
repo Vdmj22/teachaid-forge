@@ -61,7 +61,7 @@ function Onboard() {
       : await supabase.rpc("join_school", { _code: code });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
-    toast.success(fn === "create_school" ? "School created — you're the admin." : "You've joined the school.");
+    toast.success(fn === "create_school" ? "School created — you're the admin." : "Request sent — waiting for admin approval.");
     await refreshSchool();
   }
   return (
@@ -83,9 +83,10 @@ function Onboard() {
   );
 }
 
-type Member = { id: string; user_id: string; email: string | null; role: "admin" | "teacher" | "parent"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
+type Member = { id: string; user_id: string; email: string | null; status: string; display_name: string; role: "admin" | "teacher" | "parent"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
 type Invite = { id: string; email: string; role: "admin" | "teacher" | "parent" };
 type Role = "admin" | "teacher" | "parent";
+type Report = { id: string; email: string; category: string; message: string; status: string; created_at: string };
 
 function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string }; isAdmin: boolean }) {
   const { user } = useSchool();
@@ -94,11 +95,16 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("teacher");
   const [importing, setImporting] = useState(false);
+  const [reports, setReports] = useState<Report[]>([]);
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
-    const m = await supabase.from("school_members").select("id, user_id, email, role, subjects, can_ingest, can_bank, can_slides").eq("school_id", school.id).order("created_at");
+    const m = await supabase.from("school_members").select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides").eq("school_id", school.id).order("created_at");
     setMembers((m.data ?? []) as Member[]);
+    if (isAdmin) {
+      const r = await supabase.from("school_reports").select("id, email, category, message, status, created_at").eq("school_id", school.id).order("created_at", { ascending: false });
+      setReports((r.data ?? []) as Report[]);
+    }
     if (isAdmin) {
       const i = await supabase.from("school_invites").select("id, email, role").eq("school_id", school.id);
       setInvites((i.data ?? []) as Invite[]);
@@ -129,6 +135,20 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
     const { error } = await supabase.from("school_members").delete().eq("id", m.id);
     if (error) toast.error(error.message); else void load();
   }
+  async function decide(m: Member, status: "active" | "rejected") {
+    const { error } = await supabase.from("school_members").update({ status }).eq("id", m.id);
+    if (error) return void toast.error(error.message);
+    toast.success(status === "active" ? `${m.display_name || m.email} approved` : "Request declined");
+    void load();
+  }
+  async function resolveReport(r: Report) {
+    const status = r.status === "open" ? "resolved" : "open";
+    setReports((l) => l.map((x) => (x.id === r.id ? { ...x, status } : x)));
+    const { error } = await supabase.from("school_reports").update({ status }).eq("id", r.id);
+    if (error) { toast.error(error.message); void load(); }
+  }
+  const pending = members.filter((m) => m.status === "pending");
+  const activeMembers = members.filter((m) => m.status === "active");
   async function cancelInvite(id: string) {
     await supabase.from("school_invites").delete().eq("id", id);
     void load();
@@ -164,12 +184,43 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         </div>
       )}
 
+      {isAdmin && pending.length > 0 && (
+        <div className="rounded-lg border-2 border-accent bg-card p-5">
+          <h2 className="mb-3 font-display text-lg font-bold">Waiting for approval ({pending.length})</h2>
+          <ul className="divide-y divide-border">
+            {pending.map((m) => (
+              <li key={m.id} className="space-y-2 py-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex-1"><strong>{m.display_name || "—"}</strong> · {m.email}</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
+                </div>
+                {m.role === "teacher" && (
+                  <div className="flex flex-wrap gap-1">
+                    {SUBJECTS.map((s) => {
+                      const on = m.subjects.includes(s);
+                      return (
+                        <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
+                          className={`rounded-full border px-2 py-0.5 text-xs ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <button onClick={() => void decide(m, "active")} className={btn}>Approve</button>
+                  <button onClick={() => void decide(m, "rejected")} className="rounded-md border border-input px-3 py-2 text-sm text-destructive hover:bg-muted">Decline</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="rounded-lg border border-border bg-card p-5">
         <h2 className="mb-3 font-display text-lg font-bold">Staff</h2>
         <ul className="divide-y divide-border">
-          {members.map((m) => (
+          {activeMembers.map((m) => (
             <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-              <span className="flex-1">{m.email ?? "Member"}{m.user_id === user?.id ? " (you)" : ""}</span>
+              <span className="flex-1">{m.display_name ? `${m.display_name} · ` : ""}{m.email ?? "Member"}{m.user_id === user?.id ? " (you)" : ""}</span>
               {isAdmin && m.user_id !== user?.id ? (
                 <>
                   <select value={m.role} onChange={(e) => setRole(m, e.target.value as Role)} className="rounded-md border border-input bg-background px-2 py-1">
@@ -208,7 +259,29 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         </ul>
       </div>
 
-      {isAdmin && <TeacherActivity schoolId={school.id} members={members} />}
+      {isAdmin && <TeacherActivity schoolId={school.id} members={activeMembers} />}
+
+      {isAdmin && (
+        <div className="rounded-lg border border-border bg-card p-5">
+          <h2 className="mb-3 font-display text-lg font-bold">Reports from teachers & parents ({reports.filter((r) => r.status === "open").length} open)</h2>
+          {reports.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No reports yet.</p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {reports.map((r) => (
+                <li key={r.id} className={`py-3 text-sm ${r.status === "resolved" ? "opacity-60" : ""}`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{r.category}</span>
+                    <span className="flex-1 text-xs text-muted-foreground">{r.email} · {new Date(r.created_at).toLocaleString()}</span>
+                    <button onClick={() => void resolveReport(r)} className="text-xs text-primary">{r.status === "open" ? "Mark resolved" : "Reopen"}</button>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap">{r.message}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {isAdmin && (
         <div className="rounded-lg border border-border bg-card p-5">
