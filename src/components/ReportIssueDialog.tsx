@@ -9,7 +9,7 @@ const CATEGORIES = ["Wrong question / answer", "Missing chapter or topic", "Prin
 export function ReportIssueButton() {
   const { school, user } = useSchool();
   const [open, setOpen] = useState(false);
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState<string>(CATEGORIES[0]!);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   if (!school || !user) return null;
