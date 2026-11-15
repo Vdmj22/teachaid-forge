@@ -30,7 +30,7 @@ const PORTALS: { id: Portal; label: string; blurb: string }[] = [
 
 function AuthPage() {
   const navigate = useNavigate();
-  const { user, school } = useSchool();
+  const { user } = useSchool();
   const [portal, setPortal] = useState<Portal>("teacher");
   const [mode, setMode] = useState<"in" | "up">("in");
   const [email, setEmail] = useState("");
@@ -49,19 +49,13 @@ function AuthPage() {
   useEffect(() => {
     if (!user) return;
     void (async () => {
-      const raw = localStorage.getItem(PENDING);
-      if (raw && !school) {
-        localStorage.removeItem(PENDING);
-        const p = JSON.parse(raw) as { code: string; role: string };
-        const { error } = await supabase.rpc("join_school_as", { _code: p.code, _role: p.role });
-        if (error) toast.error(error.message); else { toast.success("You've joined your school."); await refreshSchool(); }
-      }
+      await refreshSchool();
       void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
     })();
-  }, [user, school, navigate, portal]);
+  }, [user, navigate, portal]);
 
   function rememberCode() {
-    if (portal !== "admin" && code.trim()) localStorage.setItem(PENDING, JSON.stringify({ code: code.trim(), role: portal }));
+    if (portal !== "admin") localStorage.setItem(PENDING, JSON.stringify({ code: code.trim(), role: portal }));
   }
 
   async function submit(e: React.FormEvent) {
@@ -118,7 +112,7 @@ function AuthPage() {
             {portal !== "admin" && (
               <div>
                 <input className={`${input} font-mono uppercase tracking-widest`} placeholder="School join code (first time only)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-                <p className="mt-1 text-xs text-muted-foreground">Get this from your school admin, or sign in with the email they invited.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Get this from your school admin. After sign-in you choose your subjects and wait for admin approval.</p>
               </div>
             )}
             <button disabled={busy} className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">

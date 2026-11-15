@@ -12,6 +12,8 @@ export interface SchoolSession {
   school: { id: string; name: string; joinCode: string } | null;
   role: SchoolRole | null;
   perms: Perms;
+  /** Join request that is not yet approved (pending / rejected). */
+  request: { status: "pending" | "rejected"; schoolName: string; role: SchoolRole; subjects: string[] } | null;
 }
 
 export interface Perms {
@@ -25,7 +27,7 @@ export interface Perms {
 const GUEST: Perms = { subjects: [], canIngest: true, canBank: false, canSlides: false, canDirectBank: false };
 const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
 
-let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL };
+let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL, request: null };
 const listeners = new Set<() => void>();
 let started = false;
 
@@ -38,7 +40,7 @@ export async function refreshSchool() {
   const { data } = await supabase.auth.getUser();
   const user = data.user ?? null;
   if (!user) {
-    set({ ready: true, user: null, school: null, role: null, perms: GUEST });
+    set({ ready: true, user: null, school: null, role: null, perms: GUEST, request: null });
     setCloudSchool(null);
     void setChapterSchool(null);
     return;
@@ -46,11 +48,15 @@ export async function refreshSchool() {
   await supabase.rpc("accept_invite");
   const { data: member } = await supabase
     .from("school_members")
-    .select("role, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
+    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
     .eq("user_id", user.id)
     .maybeSingle();
   const s = member?.schools as { id: string; name: string; join_code: string } | null | undefined;
-  const school = s ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
+  const active = !!member && member.status === "active";
+  const request = member && !active
+    ? { status: (member.status === "rejected" ? "rejected" : "pending") as "pending" | "rejected", schoolName: s?.name ?? "your school", role: member.role as SchoolRole, subjects: member.subjects ?? [] }
+    : null;
+  const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
   const role = school ? (member!.role as SchoolRole) : null;
   const perms: Perms =
     role === "admin"
@@ -66,7 +72,7 @@ export async function refreshSchool() {
           canSlides: member!.can_slides,
           canDirectBank: false,
         };
-  set({ ready: true, user, school, role, perms });
+  set({ ready: true, user, school, role, perms, request });
   setCloudSchool(school?.id ?? null);
   void setChapterSchool(school?.id ?? null);
 }
@@ -88,7 +94,7 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
-const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST };
+const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST, request: null };
 
 export function useSchool(): SchoolSession {
   return useSyncExternalStore(subscribe, () => session, () => serverSnapshot);
