@@ -1,4 +1,6 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useLocation } from "@tanstack/react-router";
+import { JoinSchoolGate } from "@/components/JoinSchoolGate";
+import { ReportIssueButton } from "@/components/ReportIssueDialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useSchool } from "@/lib/school";
 import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, Moon, Sun, LogOut, School, Presentation } from "lucide-react";
@@ -15,7 +17,9 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggle } = useTheme();
-  const { perms, user, school, role } = useSchool();
+  const { perms, user, school, role, ready } = useSchool();
+  const path = useLocation({ select: (l) => l.pathname });
+  const gated = ready && !!user && !school && path !== "/auth" && path !== "/school";
   const nav = NAV.filter(
     (n) =>
       (n.to !== "/" || perms.canDirectBank) &&
@@ -61,7 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <AccountArea />
         </div>
       </header>
-      <main className="mx-auto max-w-[1400px] px-5 py-6">{children}</main>
+      <main className="mx-auto max-w-[1400px] px-5 py-6">{gated ? <JoinSchoolGate /> : children}</main>
     </div>
   );
 }
@@ -83,13 +87,14 @@ function AccountArea() {
     );
   return (
     <div className="flex items-center gap-2">
-      {role === "teacher" ? (
-        <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs">{school?.name} · teacher</span>
+      {role === "teacher" || role === "parent" ? (
+        <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs">{school?.name} · {role}</span>
       ) : (
         <Link to="/school" className="rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary">
           {school ? `${school.name} · ${role}` : "Set up your school"}
         </Link>
       )}
+      {role !== "admin" && <ReportIssueButton />}
       <button
         type="button"
         onClick={async () => {
