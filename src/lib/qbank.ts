@@ -305,3 +305,22 @@ export function buildInstructions(
   lines.push("Draw neat figures wherever required.");
   return lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
 }
+
+
+/** Suggested time allowed for a paper of the given total marks. */
+export function timeForMarks(marks: number): string {
+  if (marks <= 20) return "45 minutes";
+  if (marks <= 30) return "1 hour";
+  if (marks <= 40) return "1½ hours";
+  if (marks <= 50) return "2 hours";
+  if (marks <= 60) return "2½ hours";
+  return "3 hours";
+}
+
+/** Paper title built from chosen chapters, e.g. "Class Test — Triangles & Circles". */
+export function titleFromChapters(chapters: string[], marks: number): string {
+  const kind = marks >= 80 ? "Examination" : marks >= 40 ? "Unit Test" : "Class Test";
+  if (!chapters.length) return kind;
+  const names = chapters.length > 3 ? [...chapters.slice(0, 3), `+${chapters.length - 3} more`] : chapters;
+  return `${kind} — ${names.join(", ")}`;
+}

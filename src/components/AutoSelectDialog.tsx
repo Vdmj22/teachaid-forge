@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Trash2, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { addToWorksheet, useQuestions, useWorksheet } from "@/lib/store";
+import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
+import { timeForMarks, titleFromChapters } from "@/lib/qbank";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
 import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
@@ -151,8 +152,13 @@ export function AutoSelectDialog({
 
   function transfer() {
     if (!picked?.length) return;
+    const marks = picked.reduce((s, q) => s + q.marks, 0);
+    // Every auto-selection starts a fresh paper with title/class/time taken from the choices.
+    window.dispatchEvent(new Event("examforge:new-paper"));
+    clearWorksheet();
+    setPaperConfig({ classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
     picked.forEach((q) => addToWorksheet(q));
-    toast.success(`${picked.length} questions added to the Paper Designer.`);
+    toast.success(`New paper created with ${picked.length} questions (${marks} marks).`);
     onClose();
   }
 
