@@ -23,3 +23,11 @@ describe("Telegram full-paper extraction", () => {
     expect(TELEGRAM_GENERATION_CONFIG.maxOutputTokens).toBe(32768);
   });
 });
+import { parseTelegramExtraction as _pte } from "./telegram-extraction";
+describe("telegram year tag", () => {
+  it("keeps the year Gemini reads from the paper", () => {
+    const raw = JSON.stringify({ subject: "Maths", classLevel: "Class 10", board: "CBSE", sourceQuestionCount: null,
+      questions: [{ content: "Q", options: [], questionType: "Short Answer", marks: 2, difficulty: "Easy", chapter: "X", year: 2023 }] });
+    expect(_pte(raw).questions[0]!.year).toBe("2023");
+  });
+});
