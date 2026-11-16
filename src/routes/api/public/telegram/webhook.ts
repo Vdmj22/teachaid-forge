@@ -1,0 +1,163 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { createHash, timingSafeEqual } from "crypto";
+
+const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
+const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
+
+function secretFor(key: string) {
+  return createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
+}
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+function headers() {
+  return {
+    Authorization: `Bearer ${process.env["LOVABLE_API_KEY"]}`,
+    "X-Connection-Api-Key": process.env["TELEGRAM_API_KEY"]!,
+    "Content-Type": "application/json",
+  };
+}
+async function reply(chatId: number, text: string) {
+  await fetch(`${GATEWAY}/sendMessage`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000) }),
+  }).catch(() => undefined);
+}
+async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: string }> {
+  const r = await fetch(`${GATEWAY}/getFile`, { method: "POST", headers: headers(), body: JSON.stringify({ file_id: fileId }) });
+  const j = (await r.json()) as { result?: { file_path?: string } };
+  const path = j.result?.file_path;
+  if (!path) throw new Error("Could not fetch the photo from Telegram.");
+  const f = await fetch(`${GATEWAY}/file/${path}`, { headers: headers() });
+  const buf = Buffer.from(await f.arrayBuffer());
+  const mime = path.endsWith(".png") ? "image/png" : path.endsWith(".pdf") ? "application/pdf" : "image/jpeg";
+  return { mime, b64: buf.toString("base64") };
+}
+
+type GenQ = {
+  content: string; options: string[]; questionType: string; marks: number; difficulty: string;
+  chapter: string; topic: string; answer: string; solution: string; figureDescription: string; svg: string;
+};
+type GenOut = { subject: string; classLevel: string; board: string; questions: GenQ[] };
+
+const PROMPT = `You are a CBSE/ICSE question-bank editor. From the teacher's content (text and/or photo), produce exam questions.
+Rules: Use LaTeX in $...$ for all math. Strip original question numbers. MCQ: exactly 4 options without "(a)" prefixes.
+Marks: MCQ/Assertion-Reasoning/Fill/True-False=1, Short Answer=2 or 3, Case Study=4, Long Answer=5.
+questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium or Hard.
+If a question needs a figure (geometry, graphs, circuits, diagrams), set figureDescription and put a complete, clean, black-on-white printable <svg> (viewBox set, labelled points, no external refs) in "svg"; else empty strings.
+If the teacher only gives notes/topic, generate fresh, varied questions from them. If the teacher's message says a number of questions, follow it.
+Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board (CBSE or ICSE; default CBSE).
+Return JSON only: {"subject":"","classLevel":"","board":"","questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
+
+async function gemini(text: string, img?: { mime: string; b64: string }): Promise<GenOut> {
+  const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
+  if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
+  const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
+  if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } }),
+  });
+  if (!r.ok) throw new Error(`Gemini error ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  const raw = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  const parsed = JSON.parse(raw.replace(/^```json\s*|```$/g, "")) as GenOut;
+  if (!Array.isArray(parsed.questions)) throw new Error("Gemini returned no questions.");
+  return parsed;
+}
+
+const HELP = `ExamForge bot 📚
+1) Link once: send  /link YOURCODE  (code is in ExamForge → School → Telegram bot).
+2) Then send notes, a question list, or a photo of a paper (add a caption like "Class 10 Maths, 10 questions").
+I'll create CBSE-style questions with diagrams and save them to your Question Bank.`;
+
+export const Route = createFileRoute("/api/public/telegram/webhook")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        const tg = process.env["TELEGRAM_API_KEY"];
+        if (!tg) return new Response("Not configured", { status: 500 });
+        if (!safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "", secretFor(tg))) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+        const update = (await request.json()) as {
+          message?: { chat?: { id: number }; from?: { username?: string }; text?: string; caption?: string; photo?: { file_id: string }[]; document?: { file_id: string; mime_type?: string } };
+        };
+        const msg = update.message;
+        const chatId = msg?.chat?.id;
+        if (!msg || !chatId) return Response.json({ ok: true });
+
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const text = (msg.text ?? msg.caption ?? "").trim();
+
+        if (/^\/(start|help)\b/.test(text) && !/^\/start\s+\S/.test(text)) {
+          await reply(chatId, HELP);
+          return Response.json({ ok: true });
+        }
+        const link = text.match(/^\/(?:link|start)\s+([A-Za-z0-9]{4,12})/);
+        if (link) {
+          const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", link[1]!.toUpperCase()).maybeSingle();
+          if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
+          await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
+          await reply(chatId, `✅ Linked to ${school.name}. Now send notes or a photo.`);
+          return Response.json({ ok: true });
+        }
+
+        const { data: linkRow } = await supabaseAdmin.from("telegram_links").select("school_id").eq("chat_id", chatId).maybeSingle();
+        if (!linkRow) { await reply(chatId, HELP); return Response.json({ ok: true }); }
+        const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", linkRow.school_id).single();
+        if (!school) return Response.json({ ok: true });
+
+        await reply(chatId, "⏳ Working on it…");
+        try {
+          const fileId = msg.photo?.length ? msg.photo[msg.photo.length - 1]!.file_id : msg.document && /image|pdf/.test(msg.document.mime_type ?? "") ? msg.document.file_id : undefined;
+          const img = fileId ? await downloadPhoto(fileId) : undefined;
+          if (!img && !text) { await reply(chatId, "Send text or a photo."); return Response.json({ ok: true }); }
+          const out = await gemini(text, img);
+          const now = new Date();
+          const batch = `telegram-${now.toISOString()}`;
+          const rows = out.questions.filter((q) => q.content?.trim()).map((q) => {
+            const svg = (q.svg ?? "").trim();
+            const okSvg = svg.startsWith("<svg") && svg.length < 60000;
+            return {
+              school_id: school.id,
+              created_by: school.created_by,
+              content: q.content,
+              options: Array.isArray(q.options) ? q.options : [],
+              question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
+              marks: Math.min(5, Math.max(1, Math.round(Number(q.marks) || 1))),
+              difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
+              subject: out.subject || "Mathematics",
+              class_level: out.classLevel || "Class 10",
+              board: out.board === "ICSE" ? "ICSE" : "CBSE",
+              chapter: q.chapter ?? "",
+              topic: q.topic ?? "",
+              answer: q.answer || null,
+              solution: q.solution || null,
+              figure_description: q.figureDescription ?? "",
+              diagram_data_url: okSvg ? `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` : null,
+              diagram_mime_type: okSvg ? "image/svg+xml" : null,
+              source: "Telegram",
+              import_batch: batch,
+              tags: ["telegram"],
+            };
+          });
+          if (!rows.length) throw new Error("No questions could be created from this message.");
+          const { error } = await supabaseAdmin.from("questions").insert(rows as never);
+          if (error) throw new Error(error.message);
+          const diagrams = rows.filter((r) => r.diagram_data_url).length;
+          const missing = rows.filter((r) => r.figure_description && !r.diagram_data_url).length;
+          const lines = rows.slice(0, 15).map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
+          await reply(chatId,
+            `✅ Saved ${rows.length} questions\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).`);
+        } catch (e) {
+          await reply(chatId, `❌ Error: ${e instanceof Error ? e.message : "unknown"}`);
+        }
+        return Response.json({ ok: true });
+      },
+    },
+  },
+});

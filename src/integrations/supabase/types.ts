@@ -289,6 +289,7 @@ export type Database = {
           id: string
           join_code: string
           name: string
+          telegram_code: string
         }
         Insert: {
           created_at?: string
@@ -296,6 +297,7 @@ export type Database = {
           id?: string
           join_code?: string
           name: string
+          telegram_code?: string
         }
         Update: {
           created_at?: string
@@ -303,6 +305,7 @@ export type Database = {
           id?: string
           join_code?: string
           name?: string
+          telegram_code?: string
         }
         Relationships: []
       }
@@ -352,6 +355,27 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      telegram_links: {
+        Row: {
+          chat_id: number
+          created_at: string
+          school_id: string
+          telegram_username: string
+        }
+        Insert: {
+          chat_id: number
+          created_at?: string
+          school_id: string
+          telegram_username?: string
+        }
+        Update: {
+          chat_id?: number
+          created_at?: string
+          school_id?: string
+          telegram_username?: string
+        }
+        Relationships: []
       }
     }
     Views: {
