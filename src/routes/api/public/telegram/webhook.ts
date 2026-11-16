@@ -56,12 +56,20 @@ async function gemini(text: string, img?: { mime: string; b64: string }): Promis
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
   const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } }),
-  });
-  if (!r.ok) throw new Error(`Gemini error ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } });
+  let r: Response | undefined;
+  let lastErr = "";
+  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    if (r.ok) break;
+    lastErr = `Gemini error ${r.status} (${model}): ${(await r.text()).slice(0, 300)}`;
+    if (![404, 429, 500, 503].includes(r.status)) break;
+  }
+  if (!r || !r.ok) throw new Error(lastErr || "Gemini request failed.");
   const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
   const raw = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   const parsed = JSON.parse(raw.replace(/^```json\s*|```$/g, "")) as GenOut;
