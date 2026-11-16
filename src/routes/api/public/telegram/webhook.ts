@@ -1,7 +1,6 @@
-import { normaliseText } from "@/lib/qbank";
 import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
-import { normaliseMcqAnswer } from "@/lib/qbank";
+import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
