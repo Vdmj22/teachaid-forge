@@ -1,0 +1,37 @@
+import { z } from "zod";
+
+// Leave room for all 33 questions, their solutions and SVG figures, not a ten-question sample.
+export const TELEGRAM_GENERATION_CONFIG = {
+  responseMimeType: "application/json",
+  temperature: 0.4,
+  maxOutputTokens: 32768,
+};
+
+export const TELEGRAM_EXTRACTION_RULES = `For a PDF, image or pasted question paper, EXTRACT EVERY question from first to last, in source order. Never return a sample or stop at 10. A paper containing 33 main questions must return all 33. Keep subparts and internal choices inside their parent question. Preserve the original content and options; do not generate replacements. Count all main questions in the source first and return that count as sourceQuestionCount. A caption asking for fewer questions does not limit extraction of an attached paper. Only generate fresh questions when the teacher supplies notes or a topic rather than existing questions; set sourceQuestionCount to null in that case. MCQ answer must be exactly (a), (b), (c) or (d), not the option text. If an answer cannot be determined, use an empty string. Return complete JSON; do not truncate solutions or questions.`;
+
+const outputSchema = z.object({
+  subject: z.string(), classLevel: z.string(), board: z.string(),
+  sourceQuestionCount: z.number().int().positive().nullable(),
+  questions: z.array(z.object({
+    content: z.string().trim().min(1), options: z.array(z.string()),
+    questionType: z.string(), marks: z.number(), difficulty: z.string(),
+    chapter: z.string(), topic: z.string().default(""), answer: z.string().default(""),
+    solution: z.string().default(""), figureDescription: z.string().default(""), svg: z.string().default(""),
+  })).min(1),
+});
+
+export function parseTelegramExtraction(raw: string, finishReason?: string) {
+  if (finishReason && finishReason !== "STOP") {
+    throw new Error("Gemini could not finish the full paper. No questions saved. Please resend the PDF in smaller parts.");
+  }
+  let json: unknown;
+  try { json = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "")); }
+  catch { throw new Error("Gemini returned an incomplete paper. No questions saved. Please resend the PDF in smaller parts."); }
+  const result = outputSchema.safeParse(json);
+  if (!result.success) throw new Error("Gemini returned invalid question data. No questions saved. Please try again.");
+  const out = result.data;
+  if (out.sourceQuestionCount !== null && out.questions.length !== out.sourceQuestionCount) {
+    throw new Error(`Only ${out.questions.length} of ${out.sourceQuestionCount} questions were extracted. No questions saved. Please resend the PDF in smaller parts.`);
+  }
+  return out;
+}

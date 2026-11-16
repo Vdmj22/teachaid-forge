@@ -256,6 +256,27 @@ export function missingAnswer(q: { answer?: string | undefined }): boolean {
   return !q.answer?.trim();
 }
 
+/** Resolve a saved MCQ key without guessing from partial text or numeric option indexes. */
+export function mcqAnswerIndex(answer: string | undefined | null, options: string[]): number {
+  const raw = answer?.trim() ?? "";
+  if (!raw) return -1;
+  const letter = raw.match(/^(?:\(([a-d])\)|([a-d])[.)]?)$/i);
+  if (letter) {
+    const index = (letter[1] ?? letter[2] ?? "").toLowerCase().charCodeAt(0) - 97;
+    return index < options.length ? index : -1;
+  }
+  const normalise = (value: string) => value.trim().replace(/^\s*(?:\([a-d]\)|[a-d][.)])\s*/i, "")
+    .replace(/\$+/g, "").replace(/\s+/g, " ").toLowerCase();
+  const matches = options.map((option, index) => normalise(option) === normalise(raw) ? index : -1)
+    .filter((index) => index >= 0);
+  return matches.length === 1 ? matches[0] ?? -1 : -1;
+}
+
+export function normaliseMcqAnswer(answer: string | undefined | null, options: string[]): string {
+  const index = mcqAnswerIndex(answer, options);
+  return index >= 0 ? `(${String.fromCharCode(97 + index)})` : answer?.trim() ?? "";
+}
+
 // ---------------- marks-based paper planning ----------------
 
 /** CBSE 80-mark blueprint: marks value → number of questions. */
