@@ -10,9 +10,9 @@ import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import { buildInstructions, orderSectionA, worksheetSummary } from "@/lib/qbank";
-import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
+  updateQuestion,
   clearWorksheet,
   moveInSection,
   moveToSection,
