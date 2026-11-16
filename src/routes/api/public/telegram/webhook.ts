@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
+import { svgToDataUrl } from "@/lib/figure-roundtrip";
 import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
@@ -73,8 +74,7 @@ async function gemini(text: string, img?: { mime: string; b64: string }) {
       return parseTelegramExtraction(raw, candidate?.finishReason);
     } catch (e) {
       lastErr = (e as Error).message;
-      if (candidate?.finishReason === "RECITATION" || !raw) continue; // try next model
-      throw e;
+      continue; // any blocked, cut-off or malformed reply: try the next model
     }
   }
   throw new Error(lastErr);
@@ -142,7 +142,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           });
           if (!fresh.length && skipped) { await reply(chatId, `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.`); return Response.json({ ok: true }); }
           const rows = fresh.map((q) => {
-            const svg = (q.svg ?? "").trim();
+            const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
             const okSvg = svg.startsWith("<svg") && svg.length < 60000;
             return {
               school_id: school.id,
@@ -161,7 +161,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               answer: normaliseMcqAnswer(q.answer, q.options) || null,
               solution: q.solution || null,
               figure_description: q.figureDescription ?? "",
-              diagram_data_url: okSvg ? `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` : null,
+              diagram_data_url: okSvg ? svgToDataUrl(svg) : null,
               diagram_mime_type: okSvg ? "image/svg+xml" : null,
               source: "Telegram",
               import_batch: batch,
