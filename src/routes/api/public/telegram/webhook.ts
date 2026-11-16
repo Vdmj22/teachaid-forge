@@ -52,7 +52,7 @@ Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board (CBSE or I
 Return JSON only: {"subject":"","classLevel":"","board":"","questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
 
 async function gemini(text: string, img?: { mime: string; b64: string }): Promise<GenOut> {
-  const key = process.env.GEMINI_API_KEY;
+  const key = process.env.GEMINI_API_KEY_NEW || process.env.GEMINI_API_KEY;
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
   const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
