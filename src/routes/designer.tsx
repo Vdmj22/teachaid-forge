@@ -9,7 +9,8 @@ import { BankBrowserDialog } from "@/components/BankBrowserDialog";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
-import { buildInstructions, orderSectionA, worksheetSummary } from "@/lib/qbank";
+import { buildInstructions, dominantClass, orderSectionA, worksheetSummary } from "@/lib/qbank";
+import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile } from "@/lib/markdown";
 import {
   updateQuestion,
@@ -22,7 +23,7 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -71,6 +72,8 @@ function DesignerPage() {
   const [tab, setTab] = useState<"build" | "preview" | "sheet" | "key">("build");
   const [exporting, setExporting] = useState(false);
   const runDiagram = useServerFn(generateQuestionDiagram);
+  const runSolve = useServerFn(solveQuestionFree);
+  const [solving, setSolving] = useState<Set<string>>(new Set());
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [browse, setBrowse] = useState<{ section?: SectionKey | undefined } | null>(null);
@@ -266,13 +269,56 @@ function DesignerPage() {
     () => worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0),
     [sectionQuestions, worksheet.config.subject, worksheet.config.maxMarks],
   );
+  // Auto-fill the paper's class from its questions whenever the question set changes; teachers can still edit it afterwards.
+  const questionSetKey = SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id)).join(",");
+  useEffect(() => {
+    const cls = dominantClass(SECTION_KEYS.flatMap((k) => sectionQuestions[k]));
+    if (cls && cls !== worksheet.config.classLevel) setPaperConfig({ classLevel: cls });
+  }, [questionSetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const missingSolutions = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter((q) => !q.solution?.trim());
+  async function solveOne(q: Question) {
+    setSolving((s) => new Set(s).add(q.id));
+    try {
+      const solution = await runSolve({ data: { content: q.content, options: q.options, subject: q.subject || worksheet.config.subject, classLevel: q.classLevel || worksheet.config.classLevel, marks: q.marks } });
+      updateQuestion(q.id, { solution });
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not solve this question.");
+      return false;
+    } finally {
+      setSolving((s) => { const n = new Set(s); n.delete(q.id); return n; });
+    }
+  }
+  async function solveAllMissing() {
+    let done = 0;
+    for (const q of missingSolutions) {
+      if (!(await solveOne(q))) break;
+      done++;
+    }
+    if (done) toast.success(`${done} solution${done === 1 ? "" : "s"} added.`);
+  }
+
+  function printAs(key: boolean) {
+    if (totalQuestions === 0) { toast.error("Add some questions to the paper first."); return; }
+    const target = key ? "key" : tab === "sheet" ? "sheet" : "preview";
+    setTab(target);
+    setTimeout(() => window.print(), 400);
+  }
+
   const paperConfig = { ...worksheet.config, subject: paperSummary.subject, maxMarks: String(paperSummary.maxMarks) };
 
-  function buildExportPayload() {
+  function buildExportPayload(answerKey = false) {
     let number = 0;
     return {
       title: worksheet.config.examTitle || "Exam Paper",
       school: worksheet.config.school,
+      subject: paperConfig.subject,
+      classLevel: paperConfig.classLevel,
+      time: paperConfig.time,
+      maxMarks: paperConfig.maxMarks,
+      showTime: paperConfig.showTime,
+      answerKey,
       meta: [
         paperConfig.subject,
         paperConfig.classLevel,
@@ -292,9 +338,7 @@ function DesignerPage() {
       footerText: paperConfig.footerText ?? "",
       instructions: worksheet.config.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
-        heading: paperConfig.showMarks
-          ? `${SECTION_META[k].title} — ${SECTION_META[k].hint}`
-          : SECTION_META[k].title,
+        heading: `${SECTION_META[k].title.toUpperCase()}${paperConfig.showMarks ? ` (${SECTION_BANNER[k]})` : ""}`,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
           const longest = Math.max(0, ...q.options.map((o) => o.length));
@@ -308,6 +352,8 @@ function DesignerPage() {
             content: withYear.join("\n"),
             marks: q.marks,
             diagramDataUrl: q.diagramDataUrl,
+            answer: q.answer ?? "",
+            solution: q.solution ?? "",
           };
         }),
       })),
@@ -360,7 +406,7 @@ function DesignerPage() {
     if (done) toast.success(`${done} diagram${done === 1 ? "" : "s"} drawn`);
   }
 
-  async function handleDocx() {
+  async function handleDocx(answerKey = false) {
     if (totalQuestions === 0) {
       toast.error("Add some questions to the paper first.");
       return;
@@ -368,7 +414,8 @@ function DesignerPage() {
     setExporting(true);
     try {
       const { toPngDataUrl } = await import("@/lib/diagram");
-      const payload = buildExportPayload();
+      if (answerKey && missingSolutions.length) toast.warning(`${missingSolutions.length} question(s) have no solution yet — use "Solve all missing" first.`);
+      const payload = buildExportPayload(answerKey);
       for (const section of payload.sections) {
         for (const q of section.questions) {
           if (q.diagramDataUrl) q.diagramDataUrl = await toPngDataUrl(q.diagramDataUrl);
@@ -379,7 +426,7 @@ function DesignerPage() {
       link.href = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64}`;
       link.download = fileName;
       link.click();
-      toast.success("Word file downloaded.");
+      toast.success(answerKey ? "Answer key downloaded." : "Question paper downloaded.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Export failed.");
     } finally {
@@ -459,20 +506,30 @@ function DesignerPage() {
               AI-draw {missingFigures} missing figure{missingFigures === 1 ? "" : "s"}
             </button>
           )}
-          <button
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
-          >
-            <Printer className="size-4" /> Print / PDF
-          </button>
-          <button
-            onClick={() => void handleDocx()}
-            disabled={exporting}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-60"
-          >
-            {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
-            Word (.docx)
-          </button>
+          {missingSolutions.length > 0 && totalQuestions > 0 && (
+            <button
+              onClick={() => void solveAllMissing()}
+              disabled={solving.size > 0}
+              className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+            >
+              {solving.size > 0 ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+              Solve {missingSolutions.length} missing
+            </button>
+          )}
+          <div className="flex items-center gap-1 rounded-md border border-input p-1">
+            <span className="px-1 text-xs font-semibold text-muted-foreground">Question paper</span>
+            <button onClick={() => printAs(false)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-muted"><Printer className="size-4" /> PDF</button>
+            <button onClick={() => void handleDocx(false)} disabled={exporting} className="inline-flex items-center gap-1 rounded bg-accent px-2 py-1 text-sm font-semibold text-accent-foreground disabled:opacity-60">
+              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} Word
+            </button>
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-input p-1">
+            <span className="px-1 text-xs font-semibold text-muted-foreground">Answer key</span>
+            <button onClick={() => printAs(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-muted"><Printer className="size-4" /> PDF</button>
+            <button onClick={() => void handleDocx(true)} disabled={exporting} className="inline-flex items-center gap-1 rounded bg-accent px-2 py-1 text-sm font-semibold text-accent-foreground disabled:opacity-60">
+              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} Word
+            </button>
+          </div>
           {(!school.school || school.role === "admin") && <button
             onClick={handleMarkdown}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
@@ -736,6 +793,8 @@ function DesignerPage() {
           a4={tab === "sheet"}
           zoom={zoom}
           answerKey={tab === "key"}
+          onSolve={(q) => void solveOne(q)}
+          solving={solving}
           config={paperConfig}
           sectionQuestions={sectionQuestions}
         />
@@ -766,7 +825,11 @@ function PaperSheet({
   answerKey,
   a4 = false,
   zoom = 1,
+  onSolve,
+  solving,
 }: {
+  onSolve?: (q: Question) => void;
+  solving?: Set<string>;
   config: ReturnType<typeof useWorksheet>["config"];
   sectionQuestions: Record<SectionKey, Question[]>;
   answerKey: boolean;
@@ -840,7 +903,7 @@ function PaperSheet({
           {config.showSections && (
             <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
               {config.showMarks
-                ? `${SECTION_META[key].title} — ${SECTION_META[key].hint}`
+                ? `${SECTION_META[key].title} (${SECTION_BANNER[key]})`
                 : SECTION_META[key].title}
             </h3>
           )}
@@ -884,8 +947,17 @@ function PaperSheet({
                         {q.solution ? (
                           <MathText>{q.solution}</MathText>
                         ) : (
-                          <span className="italic text-muted-foreground">
-                            No solution yet — generate one from the question bank.
+                          <span className="flex items-center gap-2 italic text-muted-foreground">
+                            No solution yet.
+                            {onSolve && (
+                              <button
+                                onClick={() => onSolve(q)}
+                                disabled={solving?.has(q.id)}
+                                className="no-print inline-flex items-center gap-1 rounded border border-input bg-card px-2 py-0.5 text-xs not-italic text-foreground hover:bg-muted disabled:opacity-60"
+                              >
+                                {solving?.has(q.id) ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />} AI Solve
+                              </button>
+                            )}
                           </span>
                         )}
                       </div>

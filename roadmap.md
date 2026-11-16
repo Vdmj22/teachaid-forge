@@ -21,3 +21,5 @@
 - [x] Show every question with suspicious BR markup in the Question Bank.
 - [x] Auto-fill paper subject and maximum marks from the questions in the paper.
 - [x] Add worksheet print/export controls for section headings, marks and time visibility.
+- [x] Separate Question paper / Answer key downloads (PDF + Word), auto class, board-style Word layout, AI solve in Designer, Telegram auto-solve
+- [ ] Backfill remaining ~22 Telegram questions without solutions — blocked: Gemini free daily limit (use "Solve missing" tomorrow)
