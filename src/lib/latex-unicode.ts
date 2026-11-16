@@ -83,6 +83,11 @@ export function latexToUnicode(src: string): string {
         i = j;
         const root = n === "3" ? "∛" : n === "4" ? "∜" : n ? `${script(n, SUP, "^")}√` : "√";
         out += root + wrap(latexToUnicode(a));
+      } else if (name === "mathbb") {
+        const [a, j] = readArg(src, i);
+        i = j;
+        const BB: Record<string, string> = { R: "ℝ", Z: "ℤ", N: "ℕ", Q: "ℚ", C: "ℂ", I: "𝕀", W: "𝕎" };
+        out += [...a].map((c) => BB[c] ?? c).join("");
       } else if (["text", "mathrm", "textbf", "mathbf", "mathit", "textit", "operatorname", "mbox", "boldsymbol"].includes(name)) {
         const [a, j] = readArg(src, i);
         i = j;

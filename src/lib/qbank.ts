@@ -345,3 +345,13 @@ export function titleFromChapters(chapters: string[], marks: number): string {
   const names = chapters.length > 3 ? [...chapters.slice(0, 3), `+${chapters.length - 3} more`] : chapters;
   return `${kind} — ${names.join(", ")}`;
 }
+
+/** Most common class among the paper's questions ("" when empty) — used to auto-fill the paper's class. */
+export function dominantClass(qs: Pick<Question, "classLevel">[]): string {
+  const counts = new Map<string, number>();
+  qs.forEach((q) => q.classLevel && counts.set(q.classLevel, (counts.get(q.classLevel) ?? 0) + 1));
+  let best = "";
+  let n = 0;
+  counts.forEach((c, k) => { if (c > n) { best = k; n = c; } });
+  return best;
+}

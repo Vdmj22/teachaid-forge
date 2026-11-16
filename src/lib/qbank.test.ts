@@ -217,3 +217,11 @@ describe("timeForMarks", () => {
 describe("titleFromChapters", () => {
   it("uses chapter names", () => expect(titleFromChapters(["Triangles"], 30)).toBe("Class Test — Triangles"));
 });
+
+describe("dominantClass", () => {
+  it("picks the class most questions belong to", async () => {
+    const { dominantClass } = await import("./qbank");
+    expect(dominantClass([{ classLevel: "Class 12" }, { classLevel: "Class 12" }, { classLevel: "Class 10" }])).toBe("Class 12");
+    expect(dominantClass([])).toBe("");
+  });
+});
