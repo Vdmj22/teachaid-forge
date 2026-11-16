@@ -10,7 +10,7 @@ import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import { buildInstructions, orderSectionA, worksheetSummary } from "@/lib/qbank";
-import { updateQuestion, clearWorksheet } from "@/lib/store";
+import { updateQuestion } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
   clearWorksheet,

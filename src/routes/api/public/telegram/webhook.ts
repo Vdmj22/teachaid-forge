@@ -13,8 +13,8 @@ function safeEqual(a: string, b: string) {
 }
 function headers() {
   return {
-    Authorization: `Bearer ${process.env.LOVABLE_API_KEY}`,
-    "X-Connection-Api-Key": process.env.TELEGRAM_API_KEY!,
+    Authorization: `Bearer ${process.env["LOVABLE_API_KEY"]}`,
+    "X-Connection-Api-Key": process.env["TELEGRAM_API_KEY"]!,
     "Content-Type": "application/json",
   };
 }
@@ -52,7 +52,7 @@ Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board (CBSE or I
 Return JSON only: {"subject":"","classLevel":"","board":"","questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
 
 async function gemini(text: string, img?: { mime: string; b64: string }): Promise<GenOut> {
-  const key = process.env.GEMINI_API_KEY_NEW || process.env.GEMINI_API_KEY;
+  const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
   const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
@@ -78,7 +78,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const tg = process.env.TELEGRAM_API_KEY;
+        const tg = process.env["TELEGRAM_API_KEY"];
         if (!tg) return new Response("Not configured", { status: 500 });
         if (!safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "", secretFor(tg))) {
           return new Response("Unauthorized", { status: 401 });
