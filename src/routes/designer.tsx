@@ -52,6 +52,8 @@ export const Route = createFileRoute("/designer")({
         property: "og:description",
         content: "Build Section A–E exam papers and export print-ready PDF or Word files.",
       },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: DesignerPage,

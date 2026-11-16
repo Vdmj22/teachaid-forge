@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
+import { normaliseMcqAnswer } from "@/lib/qbank";
+import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
@@ -36,27 +38,22 @@ async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: strin
   return { mime, b64: buf.toString("base64") };
 }
 
-type GenQ = {
-  content: string; options: string[]; questionType: string; marks: number; difficulty: string;
-  chapter: string; topic: string; answer: string; solution: string; figureDescription: string; svg: string;
-};
-type GenOut = { subject: string; classLevel: string; board: string; questions: GenQ[] };
-
 const PROMPT = `You are a CBSE/ICSE question-bank editor. From the teacher's content (text and/or photo), produce exam questions.
+${TELEGRAM_EXTRACTION_RULES}
 Rules: Use LaTeX in $...$ for all math. Strip original question numbers. MCQ: exactly 4 options without "(a)" prefixes.
 Marks: MCQ/Assertion-Reasoning/Fill/True-False=1, Short Answer=2 or 3, Case Study=4, Long Answer=5.
 questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium or Hard.
 If a question needs a figure (geometry, graphs, circuits, diagrams), set figureDescription and put a complete, clean, black-on-white printable <svg> (viewBox set, labelled points, no external refs) in "svg"; else empty strings.
 If the teacher only gives notes/topic, generate fresh, varied questions from them. If the teacher's message says a number of questions, follow it.
 Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board (CBSE or ICSE; default CBSE).
-Return JSON only: {"subject":"","classLevel":"","board":"","questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
+Return JSON only: {"subject":"","classLevel":"","board":"","sourceQuestionCount":null,"questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
 
-async function gemini(text: string, img?: { mime: string; b64: string }): Promise<GenOut> {
+async function gemini(text: string, img?: { mime: string; b64: string }) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
   const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
-  const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.4 } });
+  const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let r: Response | undefined;
   let lastErr = "";
   for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
@@ -66,15 +63,14 @@ async function gemini(text: string, img?: { mime: string; b64: string }): Promis
       body,
     });
     if (r.ok) break;
-    lastErr = `Gemini error ${r.status} (${model}): ${(await r.text()).slice(0, 300)}`;
+    lastErr = `Gemini request failed (${r.status}). Please try again later.`;
     if (![404, 429, 500, 503].includes(r.status)) break;
   }
   if (!r || !r.ok) throw new Error(lastErr || "Gemini request failed.");
-  const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const raw = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  const parsed = JSON.parse(raw.replace(/^```json\s*|```$/g, "")) as GenOut;
-  if (!Array.isArray(parsed.questions)) throw new Error("Gemini returned no questions.");
-  return parsed;
+  const j = (await r.json()) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+  const candidate = j.candidates?.[0];
+  const raw = candidate?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+  return parseTelegramExtraction(raw, candidate?.finishReason);
 }
 
 const HELP = `ExamForge bot 📚
@@ -106,8 +102,9 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           return Response.json({ ok: true });
         }
         const link = text.match(/^\/(?:link|start)\s+([A-Za-z0-9]{4,12})/);
-        if (link) {
-          const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", link[1]!.toUpperCase()).maybeSingle();
+        const linkCode = link?.[1];
+        if (linkCode) {
+          const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
           if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
           await reply(chatId, `✅ Linked to ${school.name}. Now send notes or a photo.`);
@@ -121,7 +118,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
 
         await reply(chatId, "⏳ Working on it…");
         try {
-          const fileId = msg.photo?.length ? msg.photo[msg.photo.length - 1]!.file_id : msg.document && /image|pdf/.test(msg.document.mime_type ?? "") ? msg.document.file_id : undefined;
+          const fileId = msg.photo?.length ? msg.photo[msg.photo.length - 1]?.file_id : msg.document && /image|pdf/.test(msg.document.mime_type ?? "") ? msg.document.file_id : undefined;
           const img = fileId ? await downloadPhoto(fileId) : undefined;
           if (!img && !text) { await reply(chatId, "Send text or a photo."); return Response.json({ ok: true }); }
           const out = await gemini(text, img);
@@ -143,7 +140,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               board: out.board === "ICSE" ? "ICSE" : "CBSE",
               chapter: q.chapter ?? "",
               topic: q.topic ?? "",
-              answer: q.answer || null,
+              answer: normaliseMcqAnswer(q.answer, q.options) || null,
               solution: q.solution || null,
               figure_description: q.figureDescription ?? "",
               diagram_data_url: okSvg ? `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` : null,
@@ -160,7 +157,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const missing = rows.filter((r) => r.figure_description && !r.diagram_data_url).length;
           const lines = rows.slice(0, 15).map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
           await reply(chatId,
-            `✅ Saved ${rows.length} questions\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).`);
+            `✅ Saved ${rows.length} questions${out.sourceQuestionCount ? ` (extracted ${rows.length}/${out.sourceQuestionCount})` : ""}\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).`);
         } catch (e) {
           await reply(chatId, `❌ Error: ${e instanceof Error ? e.message : "unknown"}`);
         }

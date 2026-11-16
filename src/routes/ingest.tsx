@@ -31,6 +31,8 @@ export const Route = createFileRoute("/ingest")({
         property: "og:description",
         content: "Bulk-extract exam questions from text, PDFs and scans with duplicate detection.",
       },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: () => <Guard need="canIngest"><IngestPage /></Guard>,

@@ -16,3 +16,4 @@
 - Keep worksheet display choices in `PaperConfig` and apply them consistently in preview, print and export so saved-paper appearance remains reproducible.
 - School membership has a `status` (pending/active/rejected); `is_school_member`/`is_school_admin` only count active rows, and signed-in users without an active membership see `JoinSchoolGate` from AppShell — keep every join path (Google, email, code) going through that one post-login screen because OAuth sign-up cannot carry app data.
 - Telegram ingest: /api/public/telegram/webhook (secret-token verified) maps chats to schools via telegram_links + schools.telegram_code and calls the user's own Gemini key, so Telegram imports use no Lovable AI credits.
+- Validate Telegram extraction counts and completion in the shared telegram-extraction module before inserting questions; use qbank's MCQ matcher for both import normalization and answer highlighting so legacy text answers remain usable.
