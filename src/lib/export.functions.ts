@@ -126,7 +126,7 @@ export const exportDocx = createServerFn({ method: "POST" })
         );
       for (const q of section.questions) {
         const lines = mixedToPlain(q.content).split("\n");
-        const body: InstanceType<typeof Paragraph>[] = [new Paragraph({ spacing: { after: 20 }, alignment: AlignmentType.JUSTIFIED, children: [new TextRun({ text: lines[0] ?? "" })] })];
+        const body: InstanceType<typeof Paragraph>[] = [new Paragraph({ spacing: { before: 80, after: 20 }, alignment: AlignmentType.JUSTIFIED, children: [new TextRun({ text: lines[0] ?? "" })] })];
         lines.slice(1).forEach((line) => {
           const cells = line.split("\t\t");
           const isOpt = cells.length > 1 || /^\([a-dA-D]\)/.test(line.trim());
@@ -174,7 +174,7 @@ export const exportDocx = createServerFn({ method: "POST" })
             cantSplit: false,
             children: [
               cell([new Paragraph({ spacing: { before: 80 }, children: [new TextRun({ text: `${q.number}.`, bold: true })] })], NO_COL),
-              cell(body.map((b, i) => (i === 0 ? new Paragraph({ spacing: { before: 80, after: 20 }, alignment: AlignmentType.JUSTIFIED, children: [new TextRun({ text: lines[0] ?? "" })] }) : b)), BODY_COL),
+              cell(body, BODY_COL),
               cell(
                 [new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 80 }, children: [new TextRun({ text: data.showMarks ? `(${q.marks})` : "", bold: true })] })],
                 MARK_COL,
