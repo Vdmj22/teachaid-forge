@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { writeFileSync } from "node:fs";
 import { DocxInput } from "./export-docx.schema";
 import { buildDocx } from "./export-docx.server";
 
@@ -12,6 +11,5 @@ describe("word export", () => {
     const key = await fn({ data: { ...base, answerKey: true } });
     expect(qp.fileName).toBe("Half Yearly.docx");
     expect(key.fileName).toBe("Half Yearly - Answer Key.docx");
-    writeFileSync("/tmp/dx/key.docx", Buffer.from(key.base64, "base64"));
   });
 });
