@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
 import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
+import { similarity } from "@/lib/similarity";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
@@ -132,15 +133,18 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const now = new Date();
           const batch = `telegram-${now.toISOString()}`;
           const { data: existing } = await supabaseAdmin.from("questions").select("content").eq("school_id", school.id).limit(20000);
-          const seen = new Set((existing ?? []).map((e: { content: string }) => normaliseText(e.content)));
+          const pool = (existing ?? []).map((e: { content: string }) => e.content);
+          const seen = new Set(pool.map((c) => normaliseText(c)));
           let skipped = 0;
+          const skippedTitles: string[] = [];
           const fresh = out.questions.filter((q) => {
             if (!q.content?.trim()) return false;
             const k = normaliseText(q.content);
-            if (seen.has(k)) { skipped++; return false; }
-            seen.add(k); return true;
+            // Skip exact copies and near-copies (same question, slightly reworded).
+            if (seen.has(k) || pool.some((c) => similarity(c, q.content) >= 0.7)) { skipped++; skippedTitles.push(q.content.slice(0, 60)); return false; }
+            seen.add(k); pool.push(q.content); return true;
           });
-          if (!fresh.length && skipped) { await reply(chatId, `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.`); return Response.json({ ok: true }); }
+          if (!fresh.length && skipped) { await reply(chatId, `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`); return Response.json({ ok: true }); }
           const rows = fresh.map((q) => {
             const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
             const okSvg = svg.startsWith("<svg") && svg.length < 60000;
@@ -175,7 +179,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const missing = rows.filter((r) => r.figure_description && !r.diagram_data_url).length;
           const lines = rows.slice(0, 15).map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
           await reply(chatId,
-            `✅ Saved ${rows.length} questions${skipped ? `, ${skipped} skipped (already in bank)` : ""}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).`);
+            `✅ Saved ${rows.length} questions${skipped ? `, ${skipped} skipped (already in bank)` : ""}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`);
         } catch (e) {
           await reply(chatId, `❌ Error: ${e instanceof Error ? e.message : "unknown"}`);
         }
