@@ -1,3 +1,4 @@
+import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
@@ -129,7 +130,7 @@ function fromRow(r: Row): Question {
     difficulty: r.difficulty as Difficulty,
     questionType: r.question_type as QuestionType,
     solution: r.solution ?? undefined,
-    diagramDataUrl: r.diagram_data_url ?? undefined,
+    diagramDataUrl: repairSvgDataUrl(r.diagram_data_url),
     diagramMimeType: r.diagram_mime_type ?? undefined,
     topic: r.topic || undefined,
     subtopic: r.subtopic || undefined,
@@ -231,7 +232,7 @@ async function loadDiagrams(schoolId: string) {
     questions = questions.map((q) => {
       const r = map.get(q.id);
       return r
-        ? { ...q, diagramDataUrl: r.diagram_data_url ?? undefined, diagramMimeType: r.diagram_mime_type ?? q.diagramMimeType }
+        ? { ...q, diagramDataUrl: repairSvgDataUrl(r.diagram_data_url), diagramMimeType: r.diagram_mime_type ?? q.diagramMimeType }
         : q;
     });
     emit();
@@ -459,4 +460,15 @@ export function moveToSection(id: string, section: SectionKey) {
 export function clearWorksheet() {
   worksheet = { ...worksheet, sections: { A: [], B: [], C: [], D: [], E: [] } };
   persistWorksheet();
+}
+
+/** Old SVG figures saved without xmlns render as a broken image in browsers; fix them on load. */
+export function repairSvgDataUrl(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  const m = url.match(/^data:image\/svg\+xml;base64,(.*)$/);
+  if (!m) return url;
+  try {
+    const svg = decodeURIComponent(escape(atob(m[1]!)));
+    return /xmlns=/.test(svg) ? url : svgToDataUrl(svg);
+  } catch { return url; }
 }

@@ -31,3 +31,12 @@ describe("telegram year tag", () => {
     expect(_pte(raw).questions[0]!.year).toBe("2023");
   });
 });
+describe("telegram forgiving parse", () => {
+  it("keeps good questions when one is malformed and coerces string marks", () => {
+    const raw = JSON.stringify({ subject: "Physics", classLevel: "Class 12", board: "CBSE", sourceQuestionCount: null,
+      questions: [{ content: "Q1", marks: "2", options: null }, { content: "" }, { content: "Q3", marks: 1 }] });
+    const out = _pte(raw, "STOP");
+    expect(out.questions.map((q) => q.content)).toEqual(["Q1", "Q3"]);
+    expect(out.questions[0]!.marks).toBe(2);
+  });
+});
