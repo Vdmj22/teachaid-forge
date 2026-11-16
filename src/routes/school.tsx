@@ -177,6 +177,8 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         )}
       </div>
 
+      {isAdmin && <TelegramCard schoolId={school.id} />}
+
       {localCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
           <p className="text-sm">{localCount} questions are saved on this device. Copy them into the school bank?</p>
@@ -358,6 +360,45 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function TelegramCard({ schoolId }: { schoolId: string }) {
+  const [code, setCode] = useState("");
+  const [links, setLinks] = useState<{ chat_id: number; telegram_username: string; created_at: string }[]>([]);
+  const load = useCallback(async () => {
+    const { data: s } = await supabase.from("schools").select("telegram_code").eq("id", schoolId).single();
+    setCode((s as { telegram_code?: string } | null)?.telegram_code ?? "");
+    const { data } = await supabase.from("telegram_links").select("chat_id, telegram_username, created_at").eq("school_id", schoolId);
+    setLinks(data ?? []);
+  }, [schoolId]);
+  useEffect(() => { void load(); }, [load]);
+  async function unlink(id: number) {
+    await supabase.from("telegram_links").delete().eq("chat_id", id);
+    void load();
+  }
+  return (
+    <div className="rounded-lg border border-border bg-card p-5">
+      <h2 className="font-display text-lg font-bold">Telegram bot</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Send notes or a photo to <a className="font-semibold underline" href="https://t.me/VedSirExamBot" target="_blank" rel="noreferrer">@VedSirExamBot</a> and questions (with diagrams) are saved to this bank automatically.</p>
+      <p className="mt-3 text-sm">First time only, send this to the bot:</p>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <span className="rounded bg-muted px-2 py-1 font-mono font-bold">/link {code}</span>
+        <button className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" onClick={() => { void navigator.clipboard.writeText(`/link ${code}`); toast.success("Copied"); }}>Copy</button>
+        <a className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" href={`https://t.me/VedSirExamBot?start=${code}`} target="_blank" rel="noreferrer">Open in Telegram</a>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Keep this code private — anyone with it can add questions to your bank.</p>
+      {links.length > 0 && (
+        <ul className="mt-3 divide-y divide-border text-sm">
+          {links.map((l) => (
+            <li key={l.chat_id} className="flex items-center justify-between py-2">
+              <span>{l.telegram_username ? `@${l.telegram_username}` : `Chat ${l.chat_id}`} · linked {new Date(l.created_at).toLocaleDateString()}</span>
+              <button className="text-xs text-destructive hover:underline" onClick={() => void unlink(l.chat_id)}>Unlink</button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
