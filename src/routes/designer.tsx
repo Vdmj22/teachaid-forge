@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
+import { FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { BankBrowserDialog } from "@/components/BankBrowserDialog";
@@ -10,7 +10,7 @@ import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import { buildInstructions, orderSectionA, worksheetSummary } from "@/lib/qbank";
-import { updateQuestion } from "@/lib/store";
+import { updateQuestion, clearWorksheet } from "@/lib/store";
 import { downloadTextFile } from "@/lib/markdown";
 import {
   clearWorksheet,
@@ -123,6 +123,20 @@ function DesignerPage() {
   const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isTeacher = school.role === "teacher";
   const lockedPaper = isTeacher && Boolean(activePaperId);
+
+  useEffect(() => {
+    const reset = () => { setActivePaperId(null); setAutoState("idle"); };
+    window.addEventListener("examforge:new-paper", reset);
+    return () => window.removeEventListener("examforge:new-paper", reset);
+  }, []);
+
+  function newPaper() {
+    window.dispatchEvent(new Event("examforge:new-paper"));
+    clearWorksheet();
+    setPaperConfig({ examTitle: "New Paper", time: "", maxMarks: "" });
+    setTab("build");
+    toast.success("Started a new blank paper. Your previous paper is saved.");
+  }
 
   function mapRows(data: unknown): SavedPaper[] {
     return ((data ?? []) as { id: string; title: string; config: PaperConfig; sections: Record<SectionKey, string[]>; created_by: string; created_at: string }[]).map((r) => ({
@@ -406,6 +420,12 @@ function DesignerPage() {
           >
             <Wand2 className="size-4" /> Auto-Select Questions
           </button>}
+          <button
+            onClick={newPaper}
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+          >
+            <FilePlus className="size-4" /> New paper
+          </button>
           <button
             onClick={() => void savePaper()}
             hidden={!school.user}

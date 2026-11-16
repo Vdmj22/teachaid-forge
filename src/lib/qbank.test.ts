@@ -189,3 +189,15 @@ describe("marks planning", () => {
     expect(s).not.toContain("Section B");
   });
 });
+
+
+import { timeForMarks, titleFromChapters } from "./qbank";
+describe("timeForMarks", () => {
+  it("20 marks → 45 minutes", () => expect(timeForMarks(20)).toBe("45 minutes"));
+  it("30 marks → 1 hour", () => expect(timeForMarks(30)).toBe("1 hour"));
+  it("40 marks → 1½ hours", () => expect(timeForMarks(40)).toBe("1½ hours"));
+  it("80 marks → 3 hours", () => expect(timeForMarks(80)).toBe("3 hours"));
+});
+describe("titleFromChapters", () => {
+  it("uses chapter names", () => expect(titleFromChapters(["Triangles"], 30)).toBe("Class Test — Triangles"));
+});
