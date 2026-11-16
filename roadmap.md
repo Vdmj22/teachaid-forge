@@ -1,7 +1,8 @@
 # Roadmap
 
-- [ ] Fix Telegram full-document extraction with incomplete-output detection and verify 33-question handling.
-- [ ] Restore MCQ answer highlighting for both letter and option-text answers.
+- [x] Fix Telegram full-document extraction with incomplete-output detection; 33-question handling tests pass.
+- [x] Restore MCQ answer highlighting for both letter and option-text answers; verified on real school questions.
+- [ ] Verify the original 33-question PDF through Telegram. Blocked: original PDF was not attached here; teacher must resend it to the bot.
 
 - [x] Add per-slide question font, size, alignment and position controls, including presentation and PowerPoint export.
 - [x] Report the highest-traffic competitor pages for ExamForge Studio.
