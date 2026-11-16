@@ -95,6 +95,15 @@ export const SECTION_META: Record<SectionKey, { title: string; hint: string; mar
   E: { title: "Section E", hint: "4-Mark Case-based Integrated", marks: [4] },
 };
 
+/** Formal CBSE board-paper banner text for each section (used in print and Word export). */
+export const SECTION_BANNER: Record<SectionKey, string> = {
+  A: "This section comprises multiple choice questions (MCQs) and Assertion-Reason based questions of 1 mark each.",
+  B: "This section comprises very short answer (VSA) type questions of 2 marks each.",
+  C: "This section comprises short answer (SA) type questions of 3 marks each.",
+  D: "This section comprises long answer (LA) type questions of 5 marks each.",
+  E: "This section comprises case study based questions of 4 marks each.",
+};
+
 export const SECTION_KEYS: SectionKey[] = ["A", "B", "C", "D", "E"];
 
 export const SUBJECTS = [
