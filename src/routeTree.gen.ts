@@ -15,6 +15,7 @@ import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
 import { Route as SchoolRouteImport } from './routes/school'
 import { Route as SlidesRouteImport } from './routes/slides'
+import { Route as ApiPublicTelegramWebhookRouteImport } from './routes/api/public/telegram/webhook'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +47,12 @@ const SlidesRoute = SlidesRouteImport.update({
   path: '/slides',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicTelegramWebhookRoute =
+  ApiPublicTelegramWebhookRouteImport.update({
+    id: '/api/public/telegram/webhook',
+    path: '/api/public/telegram/webhook',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +61,7 @@ export interface FileRoutesByFullPath {
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +70,7 @@ export interface FileRoutesByTo {
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,14 +80,36 @@ export interface FileRoutesById {
   '/ingest': typeof IngestRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/school'
+    | '/slides'
+    | '/api/public/telegram/webhook'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+  to:
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/school'
+    | '/slides'
+    | '/api/public/telegram/webhook'
   id:
-    '__root__' | '/' | '/auth' | '/designer' | '/ingest' | '/school' | '/slides'
+    | '__root__'
+    | '/'
+    | '/auth'
+    | '/designer'
+    | '/ingest'
+    | '/school'
+    | '/slides'
+    | '/api/public/telegram/webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -88,6 +119,7 @@ export interface RootRouteChildren {
   IngestRoute: typeof IngestRoute
   SchoolRoute: typeof SchoolRoute
   SlidesRoute: typeof SlidesRoute
+  ApiPublicTelegramWebhookRoute: typeof ApiPublicTelegramWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -134,6 +166,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SlidesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/telegram/webhook': {
+      id: '/api/public/telegram/webhook'
+      path: '/api/public/telegram/webhook'
+      fullPath: '/api/public/telegram/webhook'
+      preLoaderRoute: typeof ApiPublicTelegramWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -144,6 +183,7 @@ const rootRouteChildren: RootRouteChildren = {
   IngestRoute: IngestRoute,
   SchoolRoute: SchoolRoute,
   SlidesRoute: SlidesRoute,
+  ApiPublicTelegramWebhookRoute: ApiPublicTelegramWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
