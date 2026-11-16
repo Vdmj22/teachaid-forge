@@ -903,7 +903,7 @@ function PaperSheet({
           {config.showSections && (
             <h3 className="mb-3 text-center font-display text-base font-bold uppercase">
               {config.showMarks
-                ? `${SECTION_META[key].title} — ${SECTION_META[key].hint}`
+                ? `${SECTION_META[key].title} (${SECTION_BANNER[key]})`
                 : SECTION_META[key].title}
             </h3>
           )}
