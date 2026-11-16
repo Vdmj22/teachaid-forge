@@ -54,23 +54,30 @@ async function gemini(text: string, img?: { mime: string; b64: string }) {
   const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
-  let r: Response | undefined;
-  let lastErr = "";
-  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
-    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+  let lastErr = "Gemini request failed.";
+  for (const model of ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
     });
-    if (r.ok) break;
-    lastErr = `Gemini request failed (${r.status}). Please try again later.`;
-    if (![404, 429, 500, 503].includes(r.status)) break;
+    if (!r.ok) {
+      lastErr = r.status === 429 ? "Gemini free daily limit reached. Please try again tomorrow." : `Gemini request failed (${r.status}). Please try again later.`;
+      if ([404, 429, 500, 503].includes(r.status)) continue;
+      break;
+    }
+    const j = (await r.json()) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    const candidate = j.candidates?.[0];
+    const raw = candidate?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+    try {
+      return parseTelegramExtraction(raw, candidate?.finishReason);
+    } catch (e) {
+      lastErr = (e as Error).message;
+      if (candidate?.finishReason === "RECITATION" || !raw) continue; // try next model
+      throw e;
+    }
   }
-  if (!r || !r.ok) throw new Error(lastErr || "Gemini request failed.");
-  const j = (await r.json()) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
-  const candidate = j.candidates?.[0];
-  const raw = candidate?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
-  return parseTelegramExtraction(raw, candidate?.finishReason);
+  throw new Error(lastErr);
 }
 
 const HELP = `ExamForge bot 📚
