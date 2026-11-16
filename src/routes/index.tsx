@@ -1,4 +1,5 @@
-import { yearList, matchesYear, NO_YEAR } from "@/lib/qbank";
+import { yearList, matchesYear, NO_YEAR, mcqAnswerIndex } from "@/lib/qbank";
+import { Button } from "@/components/ui/button";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
@@ -72,6 +73,8 @@ export const Route = createFileRoute("/")({
         property: "og:description",
         content: "Curate a searchable CBSE/ICSE question repository with live maths rendering.",
       },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: () => <Guard need="canDirectBank"><BankPage /></Guard>,
@@ -808,7 +811,7 @@ function BankPage() {
                 {missingAnswer(item) ? (
                   <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">No answer</span>
                 ) : (
-                  <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">Ans: {item.answer!.length > 30 ? item.answer!.slice(0, 30) + "…" : item.answer}</span>
+                  <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">Ans: {(item.answer?.length ?? 0) > 30 ? item.answer?.slice(0, 30) + "…" : item.answer}</span>
                 )}
                 {hasRawBrMarkup(item) && <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>}
                 <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>
@@ -827,7 +830,7 @@ function BankPage() {
                 <div className="mt-2 space-y-1 pl-1">
                   {item.options.map((o, i) => (
                     <MathText key={i} className="text-sm">
-                      {o}
+                      {`(${String.fromCharCode(97 + i)}) ${o.replace(/^\s*(?:\([a-d]\)|[a-d][.)])\s*/i, "")}`}
                     </MathText>
                   ))}
                 </div>
@@ -837,19 +840,21 @@ function BankPage() {
                   <span className="text-muted-foreground">Answer:</span>
                   {item.options.map((_, i) => {
                     const key = `(${String.fromCharCode(97 + i)})`;
-                    const on = item.answer?.trim().toLowerCase() === key;
+                    const on = mcqAnswerIndex(item.answer, item.options) === i;
                     return (
-                      <button
+                      <Button
                         key={key}
+                        variant="outline"
+                        size="sm"
                         onClick={() => {
                           updateQuestion(item.id, { answer: on ? undefined : key });
                           if (!on) toast.success(`Answer set to ${key}.`);
                         }}
                         aria-pressed={on}
-                        className={`rounded-full border px-2.5 py-0.5 font-medium ${on ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-muted"}`}
+                        className={`h-6 rounded-full px-2.5 py-0.5 font-medium ${on ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" : "border-input hover:bg-muted"}`}
                       >
                         {key}
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>

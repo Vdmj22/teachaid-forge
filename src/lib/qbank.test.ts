@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary } from "./qbank";
+import { autoSelect, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
 import type { Question } from "./types";
@@ -8,6 +8,22 @@ const q = (id: string, chapter: string, marks: number, difficulty: Question["dif
   id, content: `Question ${id} text`, options: [], figureDescription: "", subject: "Mathematics",
   classLevel: "Class 12", board: "CBSE", year: "2024", chapter, marks, difficulty,
   questionType: "Short Answer", createdAt: 0,
+});
+
+describe("MCQ answer matching", () => {
+  it("maps the Telegram answer 6 to option (b), not a numeric index", () => {
+    expect(mcqAnswerIndex("6", ["5", "6", "2", "3"])).toBe(1);
+    expect(normaliseMcqAnswer("6", ["5", "6", "2", "3"])).toBe("(b)");
+  });
+  it("accepts old uppercase and bare letter keys", () => {
+    for (const answer of ["(B)", "b", "B."]) expect(mcqAnswerIndex(answer, ["5", "6", "2", "3"])).toBe(1);
+  });
+  it("matches labelled math options without partial or ambiguous matches", () => {
+    expect(mcqAnswerIndex("6", ["(a) $5$", "(b) $6$"])).toBe(1);
+    expect(mcqAnswerIndex("6", ["16", "60"])).toBe(-1);
+    expect(mcqAnswerIndex("6", ["6", "$6$"])).toBe(-1);
+    expect(mcqAnswerIndex(undefined, ["5", "6"])).toBe(-1);
+  });
 });
 
 describe("syllabus mapping", () => {
