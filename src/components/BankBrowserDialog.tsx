@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { matchesYear, yearList, NO_YEAR } from "@/lib/qbank";
+import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex } from "@/lib/qbank";
 import { addToWorksheet, getWorksheetSections, setWorksheetSections, useQuestions, useWorksheet } from "@/lib/store";
 import { SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
@@ -117,7 +117,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                   <MathText className="text-sm">{q.content}</MathText>
                   {q.options.length > 0 && (
                     <div className="mt-1 grid grid-cols-2 gap-x-4 text-xs">
-                      {q.options.map((o, i) => <MathText key={i}>{`(${"abcd"[i] ?? i + 1}) ${o}`}</MathText>)}
+                      {q.options.map((o, i) => <MathText key={i} className={i === mcqAnswerIndex(q.answer, q.options) ? "rounded bg-success/15 px-1 font-semibold text-success" : ""}>{`(${"abcd"[i] ?? i + 1}) ${o}`}</MathText>)}
                     </div>
                   )}
                   {q.diagramDataUrl && <img src={q.diagramDataUrl} alt="Diagram" className="mt-1 max-h-24" />}

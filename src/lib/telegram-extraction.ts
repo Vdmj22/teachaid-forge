@@ -7,7 +7,7 @@ export const TELEGRAM_GENERATION_CONFIG = {
   maxOutputTokens: 32768,
 };
 
-export const TELEGRAM_EXTRACTION_RULES = `For a PDF, image or pasted question paper, EXTRACT EVERY question from first to last, in source order. Never return a sample or stop at 10. A paper containing 33 main questions must return all 33. Keep subparts and internal choices inside their parent question. Preserve the original content and options; do not generate replacements. Count all main questions in the source first and return that count as sourceQuestionCount. A caption asking for fewer questions does not limit extraction of an attached paper. Only generate fresh questions when the teacher supplies notes or a topic rather than existing questions; set sourceQuestionCount to null in that case. MCQ answer must be exactly (a), (b), (c) or (d), not the option text. If an answer cannot be determined, use an empty string. Return complete JSON; do not truncate solutions or questions.`;
+export const TELEGRAM_EXTRACTION_RULES = `For a PDF, image or pasted question paper, EXTRACT EVERY question from first to last, in source order. Never return a sample or stop at 10. A paper containing 33 main questions must return all 33. Keep subparts and internal choices inside their parent question. Preserve the original content and options; do not generate replacements. Count all main questions in the source first and return that count as sourceQuestionCount. A caption asking for fewer questions does not limit extraction of an attached paper. Only generate fresh questions when the teacher supplies notes or a topic rather than existing questions; set sourceQuestionCount to null in that case. MCQ answer must be exactly (a), (b), (c) or (d), not the option text. If an answer cannot be determined, use an empty string. For each question set year to the exam year printed for it or on the paper (e.g. "2023"; several years comma-separated), else an empty string. Return complete JSON; do not truncate solutions or questions.`;
 
 const outputSchema = z.object({
   subject: z.string(), classLevel: z.string(), board: z.string(),
@@ -16,7 +16,7 @@ const outputSchema = z.object({
     content: z.string().trim().min(1), options: z.array(z.string()),
     questionType: z.string(), marks: z.number(), difficulty: z.string(),
     chapter: z.string(), topic: z.string().default(""), answer: z.string().default(""),
-    solution: z.string().default(""), figureDescription: z.string().default(""), svg: z.string().default(""),
+    year: z.union([z.string(), z.number()]).nullish().transform((v) => (v == null ? "" : String(v).trim())), solution: z.string().default(""), figureDescription: z.string().default(""), svg: z.string().default(""),
   })).min(1),
 });
 

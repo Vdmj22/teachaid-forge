@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
 import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
-import { dupKey, normaliseText } from "@/lib/qbank";
+import { dupKey, normaliseText, mcqAnswerIndex } from "@/lib/qbank";
 import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -71,6 +71,7 @@ export function MarkdownImportDialog({
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [detailed, setDetailed] = useState(true);
 
   const bankByKey = useMemo(() => {
     const m = new Map<string, Question>();
@@ -254,6 +255,9 @@ export function MarkdownImportDialog({
             <span className="text-warning-foreground">{counts.review} need review</span>
             <span className="text-destructive">{counts.error} with errors</span>
             <span>{counts.dup} already in bank</span>
+            <label className="ml-auto inline-flex items-center gap-1.5 font-medium">
+              <input type="checkbox" checked={detailed} onChange={(e) => setDetailed(e.target.checked)} /> Detailed view (options, answer, solution)
+            </label>
           </div>
         )}
 
@@ -299,8 +303,28 @@ Solution: ...`}</pre>
                       </td>
                       <td className="max-w-[300px] p-1">
                         <span className="font-semibold text-muted-foreground">Q{r.number}</span>
-                        <MathText className="line-clamp-4 text-xs">{r.content}</MathText>
-                        {r.options.length > 0 && <p className="text-muted-foreground">{r.options.length} options{r.answer ? ` · Ans ${r.answer}` : ""}</p>}
+                        <MathText className={detailed ? "text-xs" : "line-clamp-4 text-xs"}>{r.content}</MathText>
+                        {r.options.length > 0 && !detailed && <p className="text-muted-foreground">{r.options.length} options{r.answer ? ` · Ans ${r.answer}` : ""}</p>}
+                        {detailed && r.options.length > 0 && (() => {
+                          const ai = mcqAnswerIndex(r.answer, r.options);
+                          return (
+                            <div className="mt-1 space-y-0.5">
+                              {r.options.map((o, i) => (
+                                <div key={i} className={`flex gap-1 rounded px-1 ${i === ai ? "bg-success/15 font-semibold text-success" : ""}`}>
+                                  <span>({"abcdefgh"[i]})</span><MathText className="text-xs">{o}</MathText>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
+                        {detailed && r.answer && r.options.length === 0 && <p className="mt-1"><span className="font-semibold">Ans:</span> {r.answer}</p>}
+                        {detailed && r.figureDescription && <p className="mt-1 rounded bg-muted px-1.5 py-0.5 italic text-muted-foreground">Figure: {r.figureDescription}</p>}
+                        {detailed && r.solution && (
+                          <details className="mt-1"><summary className="cursor-pointer text-primary">Solution</summary><MathText className="text-xs">{r.solution}</MathText></details>
+                        )}
+                        <label className="mt-1 flex items-center gap-1 text-muted-foreground">Year
+                          <input className={`${field} w-28 py-0.5`} placeholder="e.g. 2023" value={r.year ?? ""} onChange={(e) => patch(r.rowId, { year: e.target.value })} />
+                        </label>
                       </td>
                       <td className="p-1">
                         <select className={`${field} mb-1 w-28`} value={r.classLevel} onChange={(e) => patch(r.rowId, { classLevel: e.target.value })}>
