@@ -69,6 +69,10 @@ function DesignerPage() {
   const worksheet = useWorksheet();
   const runDocx = useServerFn(exportDocx);
   const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    const w = window.innerWidth;
+    if (w < 900) setZoom(Math.max(0.4, Math.round(((w - 48) / 794) * 20) / 20));
+  }, []);
   const [tab, setTab] = useState<"build" | "preview" | "sheet" | "key">("build");
   const [exporting, setExporting] = useState(false);
   const runDiagram = useServerFn(generateQuestionDiagram);
@@ -841,7 +845,7 @@ function PaperSheet({
   const fontFamily = { cambria: "Cambria, 'Cambria Math', Georgia, serif", times: "'Times New Roman', Times, serif", sans: "Arial, Helvetica, sans-serif" }[config.fontFamily ?? "cambria"];
   const fontPx = { compact: 12, standard: 14, large: 16 }[config.fontSize ?? "standard"];
   return (
-    <div className={a4 ? "sheet-desk print-desk overflow-auto rounded-xl bg-muted p-6" : ""}>
+    <div className={a4 ? "sheet-desk print-desk overflow-auto rounded-xl bg-muted p-2 md:p-6" : ""}>
     <div
       style={
         a4
@@ -1017,7 +1021,7 @@ function SheetToolbar({
       </label>
       <label className="flex items-center gap-1">Zoom
         <select className={sel} value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
-          <option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
+          {![0.6, 0.75, 1, 1.25].includes(zoom) && <option value={zoom}>Fit ({Math.round(zoom * 100)}%)</option>}<option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
         </select>
       </label>
       <span className="text-xs text-muted-foreground">Red lines mark where each A4 page ends.</span>

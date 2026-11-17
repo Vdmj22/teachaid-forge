@@ -499,12 +499,13 @@ function BankPage() {
     <AppShell>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold">Question Bank</h1>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-foreground/70">Library</p>
+          <h1 className="font-display text-2xl font-bold md:text-3xl">Question Bank</h1>
           <p className="text-sm text-muted-foreground">
             {questions.length} questions stored · {filtered.length} matching your filters
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="-mx-4 flex w-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 pb-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
           <button
             onClick={() => setImportOpen(true)}
             className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
