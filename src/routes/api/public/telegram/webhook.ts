@@ -57,12 +57,20 @@ async function gemini(text: string, img?: { mime: string; b64: string }) {
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let lastErr = "Gemini request failed.";
-  for (const model of ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-    });
+  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]) {
+    let r: Response;
+    try {
+      // A hung model (seen live: >60s) makes Telegram resend the message; move on to the next model instead.
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(45000),
+      });
+    } catch {
+      lastErr = "Gemini took too long to reply. Please try again.";
+      continue;
+    }
     if (!r.ok) {
       lastErr = r.status === 429 ? "Gemini free daily limit reached. Please try again tomorrow." : `Gemini request failed (${r.status}). Please try again later.`;
       if ([404, 429, 500, 503].includes(r.status)) continue;

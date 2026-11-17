@@ -189,6 +189,8 @@ describe("missingAnswer", () => {
     expect(missingAnswer({})).toBe(true);
     expect(missingAnswer({ answer: "  " })).toBe(true);
     expect(missingAnswer({ answer: "(b)" })).toBe(false);
+    expect(missingAnswer({ answer: "", solution: "Step 1: x = 2" })).toBe(false);
+    expect(missingAnswer({ answer: "", solution: " " })).toBe(true);
   });
 });
 

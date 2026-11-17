@@ -251,9 +251,9 @@ export function orderSectionA<T extends { questionType?: string; content: string
   return [...items.filter((q) => !isAssertionReason(q)), ...items.filter((q) => isAssertionReason(q))];
 }
 
-/** True when a question has no answer key saved yet. */
-export function missingAnswer(q: { answer?: string | undefined }): boolean {
-  return !q.answer?.trim();
+/** True only when a question has neither an answer key nor a written solution. */
+export function missingAnswer(q: { answer?: string | null | undefined; solution?: string | null | undefined }): boolean {
+  return !q.answer?.trim() && !q.solution?.trim();
 }
 
 /** Resolve a saved MCQ key without guessing from partial text or numeric option indexes. */
