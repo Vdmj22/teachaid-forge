@@ -28,25 +28,25 @@ export function AppShell({ children }: { children: ReactNode }) {
       (n.to !== "/school" || role === "admin" || (!!user && !school)),
   );
   return (
-    <div className="min-h-screen bg-background">
-      <header className="no-print sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-4 px-5 py-3">
-          <Link to={perms.canDirectBank ? "/" : "/designer"} className="flex items-center gap-2">
-            <span className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
+    <div className="min-h-screen bg-background pb-20 md:pb-0">
+      <header className="no-print sticky top-0 z-40 border-b border-border/70 bg-card/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-2.5 md:gap-4 md:px-6 md:py-3">
+          <Link to={perms.canDirectBank ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-paper">
               <BookOpenCheck className="size-5" />
             </span>
-            <span className="font-display text-lg font-bold tracking-tight">
+            <span className="font-display text-base font-bold tracking-tight md:text-lg">
               ExamForge <span className="text-primary">Studio</span>
             </span>
           </Link>
-          <nav className="flex flex-1 flex-wrap items-center gap-1">
+          <nav className="hidden flex-1 flex-wrap items-center gap-1 md:flex">
             {nav.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
                 activeOptions={{ exact: to === "/" }}
-                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
-                activeProps={{ className: "bg-secondary text-secondary-foreground" }}
+                className="flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
+                activeProps={{ className: "bg-primary text-primary-foreground shadow-paper hover:bg-primary hover:text-primary-foreground" }}
               >
                 <Icon className="size-4" />
                 {label}
@@ -57,15 +57,36 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={toggle}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted"
+            className="ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-input hover:bg-muted md:ml-0"
           >
             {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            {theme === "dark" ? "Light" : "Dark"}
           </button>
           <AccountArea />
         </div>
       </header>
-      <main className="mx-auto max-w-[1400px] px-5 py-6">{gated ? <JoinSchoolGate /> : children}</main>
+      <nav
+        aria-label="Main"
+        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/90 backdrop-blur-md md:hidden"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <div className="mx-auto flex max-w-lg items-stretch justify-around px-2">
+          {nav.filter((n) => n.to !== "/ingest").map(({ to, label, icon: Icon }) => (
+            <Link
+              key={to}
+              to={to}
+              activeOptions={{ exact: to === "/" }}
+              className="group flex min-w-0 flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium text-muted-foreground"
+              activeProps={{ className: "text-primary" }}
+            >
+              <span className="flex h-7 w-12 items-center justify-center rounded-full transition-colors group-aria-[current=page]:bg-secondary">
+                <Icon className="size-5" />
+              </span>
+              <span className="truncate">{label.replace("Question ", "").replace("Paper ", "").replace("My ", "")}</span>
+            </Link>
+          ))}
+        </div>
+      </nav>
+      <main className="mx-auto max-w-[1400px] px-4 py-5 md:px-6 md:py-8">{gated ? <JoinSchoolGate /> : children}</main>
     </div>
   );
 }
@@ -77,10 +98,10 @@ function AccountArea() {
   if (!user)
     return (
       <div className="flex items-center gap-2">
-        <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
+        <span className="hidden rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground lg:inline">
           Guest · saved on this device
         </span>
-        <Link to="/auth" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+        <Link to="/auth" className="whitespace-nowrap rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-paper">
           School sign in
         </Link>
       </div>
@@ -88,9 +109,9 @@ function AccountArea() {
   return (
     <div className="flex items-center gap-2">
       {role === "teacher" || role === "parent" ? (
-        <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs">{school?.name} · {role}</span>
+        <span className="hidden max-w-48 truncate rounded-full border border-border bg-muted px-3 py-1 text-xs lg:inline">{school?.name} · {role}</span>
       ) : (
-        <Link to="/school" className="rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary">
+        <Link to="/school" className="hidden max-w-48 truncate rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary lg:inline">
           {school ? `${school.name} · ${role}` : "Set up your school"}
         </Link>
       )}
@@ -101,9 +122,10 @@ function AccountArea() {
           await supabase.auth.signOut();
           void navigate({ to: "/auth", replace: true });
         }}
-        className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+        aria-label="Sign out"
+        className="inline-flex size-9 items-center justify-center gap-1 rounded-full border border-input text-sm hover:bg-muted md:w-auto md:px-3"
       >
-        <LogOut className="size-4" /> Sign out
+        <LogOut className="size-4" /> <span className="hidden md:inline">Sign out</span>
       </button>
     </div>
   );
