@@ -526,7 +526,7 @@ function SlidesPage() {
         ))}
       </div>
 
-      {picker && <BankPicker bank={bank} onClose={() => setPicker(false)} onAdd={addFromBank} />}
+      {picker && <BankPicker bank={bank} defaultClass={classLevel} defaultSubject={subject} onClose={() => setPicker(false)} onAdd={addFromBank} />}
 
       {presenting && slide && (
         <div
@@ -586,54 +586,79 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
   );
 }
 
-function BankPicker({ bank, onClose, onAdd }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void }) {
+function BankPicker({ bank, onClose, onAdd, defaultClass, defaultSubject }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void; defaultClass: string; defaultSubject: string }) {
+  const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
+  const classes = useMemo(() => uniq(bank.map((b) => b.classLevel)), [bank]);
+  const subjects = useMemo(() => uniq(bank.map((b) => b.subject)), [bank]);
   const [q, setQ] = useState("");
+  const [cls, setCls] = useState(() => (bank.some((b) => b.classLevel === defaultClass) ? defaultClass : ""));
+  const [subject, setSubject] = useState(() => (bank.some((b) => b.subject === defaultSubject) ? defaultSubject : ""));
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
+  const [marks, setMarks] = useState("");
+  const [difficulty, setDifficulty] = useState("");
+  const [year, setYear] = useState("");
+  const [limit, setLimit] = useState(50);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const chapters = Array.from(new Set(bank.map((b) => b.chapter).filter(Boolean))).sort();
-  const topics = Array.from(
-    new Set(bank.filter((b) => !chapter || b.chapter === chapter).map((b) => b.topic ?? "").filter(Boolean)),
-  ).sort();
-  const shown = bank.filter(
-    (b) =>
-      (!chapter || b.chapter === chapter) &&
-      (!topic || b.topic === topic) &&
-      (!q || b.content.toLowerCase().includes(q.toLowerCase())),
-  );
+  const base = useMemo(() => bank.filter((b) => (!cls || b.classLevel === cls) && (!subject || b.subject === subject)), [bank, cls, subject]);
+  const chapters = useMemo(() => uniq(base.map((b) => b.chapter)), [base]);
+  const topics = useMemo(() => uniq(base.filter((b) => !chapter || b.chapter === chapter).map((b) => b.topic ?? "")), [base, chapter]);
+  const years = useMemo(() => uniq(base.flatMap((b) => String(b.year ?? "").split(/[,\s]+/))).reverse(), [base]);
+  const shown = useMemo(() => {
+    const needle = q.toLowerCase();
+    return base.filter(
+      (b) =>
+        (!chapter || b.chapter === chapter) &&
+        (!topic || b.topic === topic) &&
+        (!marks || String(b.marks) === marks) &&
+        (!difficulty || b.difficulty === difficulty) &&
+        (!year || String(b.year ?? "").includes(year)) &&
+        (!needle || b.content.toLowerCase().includes(needle)),
+    );
+  }, [base, chapter, topic, marks, difficulty, year, q]);
+  useEffect(() => setLimit(50), [shown]);
+  const visible = shown.slice(0, limit);
   const toggle = (id: string) =>
     setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const sel = (label: string, value: string, set: (v: string) => void, opts: string[], all: string, w = "w-36") => (
+    <select className={fieldClass + " " + w} value={value} onChange={(e) => set(e.target.value)} aria-label={label}>
+      <option value="">{all}</option>
+      {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+    </select>
+  );
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" onClick={onClose}>
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-xl border border-border bg-card shadow-paper" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-2 sm:p-4" onClick={onClose}>
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-paper" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-border p-4">
           <h2 className="font-display text-lg font-bold">Pick questions for slides</h2>
-          <button onClick={onClose}><X className="size-5" /></button>
+          <button onClick={onClose} aria-label="Close"><X className="size-5" /></button>
         </div>
         <div className="flex flex-wrap gap-2 border-b border-border p-3">
-          <input className={fieldClass + " flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className={fieldClass + " w-48"} value={chapter} onChange={(e) => { setChapter(e.target.value); setTopic(""); }} aria-label="Chapter filter">
-            <option value="">All chapters</option>
-            {chapters.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <select className={fieldClass + " w-48"} value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic filter">
-            <option value="">All topics</option>
-            {topics.map((t) => <option key={t}>{t}</option>)}
-          </select>
-          <span className="self-center text-xs text-muted-foreground">{shown.length} shown</span>
-          <button onClick={() => setPicked(new Set(shown.map((s) => s.id)))} className="rounded-md border border-input px-3 py-2 text-sm">Select all shown</button>
+          <input className={fieldClass + " min-w-[12rem] flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
+          {sel("Class filter", cls, (v) => { setCls(v); setChapter(""); setTopic(""); }, classes, "All classes", "w-32")}
+          {sel("Subject filter", subject, (v) => { setSubject(v); setChapter(""); setTopic(""); }, subjects, "All subjects")}
+          {sel("Chapter filter", chapter, (v) => { setChapter(v); setTopic(""); }, chapters, "All chapters", "w-44")}
+          {sel("Topic filter", topic, setTopic, topics, "All topics", "w-44")}
+          {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5"], "Any marks", "w-28")}
+          {sel("Difficulty filter", difficulty, setDifficulty, ["Easy", "Medium", "Hard"], "Any level", "w-28")}
+          {sel("Year filter", year, setYear, years, "Any year", "w-28")}
+          <span className="self-center text-xs text-muted-foreground">{shown.length} found</span>
+          <button onClick={() => setPicked(new Set(shown.map((s) => s.id)))} className="rounded-md border border-input px-3 py-2 text-sm">Select all found</button>
         </div>
-        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+        <div
+          className="flex-1 space-y-2 overflow-y-auto p-3"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && limit < shown.length) setLimit((l) => l + 50);
+          }}
+        >
           {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No questions in your bank match.</p>}
-          {shown.map((b) => (
-            <label key={b.id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${picked.has(b.id) ? "border-primary bg-secondary" : "border-border"}`}>
-              <input type="checkbox" checked={picked.has(b.id)} onChange={() => toggle(b.id)} />
-              <div className="min-w-0 flex-1">
-                <div className="line-clamp-2"><MathText>{b.content}</MathText></div>
-                <div className="mt-1 text-xs text-muted-foreground">{b.chapter || "No chapter"} · {b.marks} marks{b.diagramDataUrl ? " · has diagram" : ""}</div>
-              </div>
-            </label>
+          {visible.map((b) => (
+            <PickerRow key={b.id} b={b} checked={picked.has(b.id)} onToggle={toggle} />
           ))}
+          {limit < shown.length && (
+            <button onClick={() => setLimit((l) => l + 50)} className="w-full rounded-md border border-input py-2 text-sm">Show more ({shown.length - limit} left)</button>
+          )}
         </div>
         <div className="flex justify-end gap-2 border-t border-border p-3">
           <button onClick={onClose} className="rounded-md border border-input px-3 py-2 text-sm">Cancel</button>
@@ -645,3 +670,17 @@ function BankPicker({ bank, onClose, onAdd }: { bank: ReturnType<typeof useQuest
     </div>
   );
 }
+
+const PickerRow = memo(function PickerRow({ b, checked, onToggle }: { b: ReturnType<typeof useQuestions>[number]; checked: boolean; onToggle: (id: string) => void }) {
+  return (
+    <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${checked ? "border-primary bg-secondary" : "border-border"}`}>
+      <input type="checkbox" checked={checked} onChange={() => onToggle(b.id)} />
+      <div className="min-w-0 flex-1">
+        <div className="line-clamp-2"><MathText>{b.content}</MathText></div>
+        <div className="mt-1 text-xs text-muted-foreground">
+          {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} marks{b.year ? ` · ${b.year}` : ""}{b.diagramDataUrl ? " · has diagram" : ""}
+        </div>
+      </div>
+    </label>
+  );
+});
