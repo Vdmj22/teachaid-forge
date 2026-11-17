@@ -252,7 +252,7 @@ export function orderSectionA<T extends { questionType?: string; content: string
 }
 
 /** True only when a question has neither an answer key nor a written solution. */
-export function missingAnswer(q: { answer?: string | null; solution?: string | null }): boolean {
+export function missingAnswer(q: { answer?: string | null | undefined; solution?: string | null | undefined }): boolean {
   return !q.answer?.trim() && !q.solution?.trim();
 }
 
