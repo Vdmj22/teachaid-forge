@@ -1021,7 +1021,7 @@ function SheetToolbar({
       </label>
       <label className="flex items-center gap-1">Zoom
         <select className={sel} value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
-          <option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
+          {![0.6, 0.75, 1, 1.25].includes(zoom) && <option value={zoom}>Fit ({Math.round(zoom * 100)}%)</option>}<option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
         </select>
       </label>
       <span className="text-xs text-muted-foreground">Red lines mark where each A4 page ends.</span>
