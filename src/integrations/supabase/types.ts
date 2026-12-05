@@ -31,7 +31,7 @@ export type Database = {
           id: string
           import_batch: string
           marks: number
-          options: Json
+          options: NonNullable<Json>
           question_type: string
           school_id: string
           solution: string | null
@@ -44,6 +44,7 @@ export type Database = {
           updated_at: string
           year: string
         }
+        ComputedFields: never
         Insert: {
           answer?: string | null
           board?: string
@@ -60,7 +61,7 @@ export type Database = {
           id?: string
           import_batch?: string
           marks?: number
-          options?: Json
+          options?: NonNullable<Json>
           question_type?: string
           school_id: string
           solution?: string | null
@@ -89,7 +90,7 @@ export type Database = {
           id?: string
           import_batch?: string
           marks?: number
-          options?: Json
+          options?: NonNullable<Json>
           question_type?: string
           school_id?: string
           solution?: string | null
@@ -114,35 +115,36 @@ export type Database = {
       }
       saved_papers: {
         Row: {
-          config: Json
+          config: NonNullable<Json>
           created_at: string
           created_by: string
           id: string
           kind: string
           school_id: string
-          sections: Json
+          sections: NonNullable<Json>
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          config: Json
+          config: NonNullable<Json>
           created_at?: string
           created_by?: string
           id?: string
           kind?: string
           school_id: string
-          sections: Json
+          sections: NonNullable<Json>
           title: string
           updated_at?: string
         }
         Update: {
-          config?: Json
+          config?: NonNullable<Json>
           created_at?: string
           created_by?: string
           id?: string
           kind?: string
           school_id?: string
-          sections?: Json
+          sections?: NonNullable<Json>
           title?: string
           updated_at?: string
         }
@@ -164,6 +166,7 @@ export type Database = {
           role: Database["public"]["Enums"]["school_role"]
           school_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -203,6 +206,7 @@ export type Database = {
           subjects: string[]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           can_bank?: boolean
           can_ingest?: boolean
@@ -252,6 +256,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string
           created_at?: string
@@ -291,6 +296,7 @@ export type Database = {
           name: string
           telegram_code: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -322,6 +328,7 @@ export type Database = {
           subject: string
           topics: string[]
         }
+        ComputedFields: never
         Insert: {
           board: string
           class_level: string
@@ -363,6 +370,7 @@ export type Database = {
           school_id: string
           telegram_username: string
         }
+        ComputedFields: never
         Insert: {
           chat_id: number
           created_at?: string
@@ -382,7 +390,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      accept_invite: { Args: never; Returns: string }
+      accept_invite: { Args: Record<PropertyKey, never>; Returns: string }
       can_read_subject: {
         Args: { _school: string; _subject: string }
         Returns: boolean
@@ -404,7 +412,7 @@ export type Database = {
         }
         Returns: string
       }
-      my_school_id: { Args: never; Returns: string }
+      my_school_id: { Args: Record<PropertyKey, never>; Returns: string }
     }
     Enums: {
       school_role: "admin" | "teacher" | "parent"
