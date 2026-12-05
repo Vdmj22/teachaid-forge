@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
 import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
-import { dupKey, normaliseText, mcqAnswerIndex } from "@/lib/qbank";
+import { dupKey, normaliseText, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
 import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -311,7 +311,7 @@ Solution: ...`}</pre>
                             <div className="mt-1 space-y-0.5">
                               {r.options.map((o, i) => (
                                 <div key={i} className={`flex gap-1 rounded px-1 ${i === ai ? "bg-success/15 font-semibold text-success" : ""}`}>
-                                  <span>({"abcdefgh"[i]})</span><MathText className="text-xs">{o}</MathText>
+                                  <MathText className="text-xs">{formatMcqOption(o, i)}</MathText>
                                 </div>
                               ))}
                             </div>

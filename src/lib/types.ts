@@ -37,6 +37,12 @@ export interface Question {
 }
 
 export interface ExtractedQuestion {
+  board?: string;
+  classLevel?: string;
+  subject?: string;
+  year?: string;
+  answer?: string;
+  solution?: string;
   content: string;
   options: string[];
   figureDescription: string;
@@ -59,6 +65,7 @@ export interface ReviewItem extends ExtractedQuestion {
 export type SectionKey = "A" | "B" | "C" | "D" | "E";
 
 export interface PaperConfig {
+  board?: string;
   school: string;
   examTitle: string;
   subject: string;
@@ -124,6 +131,12 @@ export const SUBJECTS = [
 
 export const CLASS_LEVELS = Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`);
 
-export const BOARDS = ["CBSE", "ICSE", "ISC", "State Board", "JEE", "NEET"];
+export const BOARDS = ["CBSE", "ICSE", "ISC", "State Board", "CUET", "JEE", "NEET"];
+
+/** Preserve exam labels from real uploads; only canonicalise known spellings. */
+export function normaliseBoard(value: string, fallback = ""): string {
+  const clean = value.trim();
+  return BOARDS.find((board) => board.toLowerCase() === clean.toLowerCase()) ?? (clean || fallback);
+}
 
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];

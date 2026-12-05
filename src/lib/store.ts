@@ -11,6 +11,7 @@ const WORKSHEET_KEY = "examforge.worksheet.v1";
 
 const emptyWorksheet: WorksheetState = {
   config: {
+    board: "CBSE",
     school: "",
     examTitle: "Half-Yearly Examination 2026-27",
     subject: "Mathematics",

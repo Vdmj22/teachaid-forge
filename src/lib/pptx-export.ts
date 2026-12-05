@@ -1,4 +1,5 @@
 /** Browser-side PowerPoint export for slides. Math becomes editable Unicode text. */
+import { formatMcqOption } from "./qbank";
 import { mixedToPlain } from "./latex-unicode";
 import { toPngDataUrl } from "./diagram";
 import { questionLayout, type QuestionLayout } from "./slide-layout";
@@ -46,9 +47,9 @@ export async function exportSlidesToPptx(slides: PptSlide[], title: string) {
         options: { fontSize: layout.fontSize, bold: layout.bold, color: "1F2D2D", fontFace: layout.font, breakLine: true, paraSpaceAfter: 14 },
       },
     ];
-    s.options.forEach((o) =>
+    s.options.forEach((o, index) =>
       runs.push({
-        text: mixedToPlain(o),
+        text: mixedToPlain(formatMcqOption(o, index)),
         options: { fontSize: layout.fontSize * 22 / 26, color: "1F2D2D", fontFace: layout.font, breakLine: true, paraSpaceAfter: 6 },
       }),
     );

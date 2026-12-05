@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
 import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
+import { BOARDS, normaliseBoard } from "@/lib/types";
 import { similarity } from "@/lib/similarity";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
@@ -40,15 +41,15 @@ async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: strin
   return { mime, b64: buf.toString("base64") };
 }
 
-const PROMPT = `You are a CBSE/ICSE question-bank editor. From the teacher's content (text and/or photo), produce exam questions.
+const PROMPT = `You are a school and entrance-exam question-bank editor. From the teacher's content (text and/or photo), produce exam questions.
 ${TELEGRAM_EXTRACTION_RULES}
 Rules: Use LaTeX in $...$ for all math. Strip original question numbers. MCQ: exactly 4 options without "(a)" prefixes.
-Marks: MCQ/Assertion-Reasoning/Fill/True-False=1, Short Answer=2 or 3, Case Study=4, Long Answer=5.
+Marks: retain marks printed in the source or specified by the teacher (including CUET/JEE/NEET). Only when absent use school defaults: MCQ/Assertion-Reasoning/Fill/True-False=1, Short Answer=2 or 3, Case Study=4, Long Answer=5.
 questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium or Hard.
 If a question needs a figure (geometry, graphs, circuits, diagrams), set figureDescription and put a complete, clean, black-on-white printable <svg> (viewBox set, labelled points, no external refs) in "svg"; else empty strings.
 If the teacher only gives notes/topic, generate fresh, varied questions from them. If the teacher's message says a number of questions, follow it.
-Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board (CBSE or ICSE; default CBSE).
-Return JSON only: {"subject":"","classLevel":"","board":"","sourceQuestionCount":null,"questions":[{"content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","year":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
+Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board/exam (${BOARDS.join(", ")}; default CBSE only if neither source nor caption identifies the exam). Preserve exam, class, subject and year for each question; do not relabel CUET/JEE/NEET as CBSE.
+Return JSON only: {"subject":"","classLevel":"","board":"","sourceQuestionCount":null,"questions":[{"board":"","subject":"","classLevel":"","content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","year":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
 
 async function gemini(text: string, img?: { mime: string; b64: string }) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
@@ -162,11 +163,11 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               content: q.content,
               options: Array.isArray(q.options) ? q.options : [],
               question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
-              marks: Math.min(5, Math.max(1, Math.round(Number(q.marks) || 1))),
+              marks: Math.max(1, Math.round(Number(q.marks) || 1)),
               difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
-              subject: out.subject || "Mathematics",
-              class_level: out.classLevel || "Class 10",
-              board: out.board === "ICSE" ? "ICSE" : "CBSE",
+              subject: q.subject || out.subject || "Mathematics",
+              class_level: q.classLevel || out.classLevel || "Class 10",
+              board: normaliseBoard(q.board, out.board),
               chapter: q.chapter ?? "",
               topic: q.topic ?? "",
               year: q.year ?? "",

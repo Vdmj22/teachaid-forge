@@ -1,5 +1,5 @@
 import type { Difficulty, Question, QuestionType } from "./types";
-import { DIFFICULTIES } from "./types";
+import { DIFFICULTIES, normaliseBoard } from "./types";
 import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "./syllabus";
 
 export const QUESTION_TYPES: QuestionType[] = [
@@ -208,7 +208,7 @@ export function parseMarkdown(markdown: string, context: ImportContext): ParsedQ
       // Paper title like "Class 12 Mathematics (CBSE) 2024"
       const cls = title.match(/\bclass\s*(\d{1,2}|[ivx]+)\b/i);
       if (cls) ctx["class"] = cls[0];
-      const board = title.match(/\b(CBSE|ICSE|ISC|State Board|JEE|NEET)\b/i);
+      const board = title.match(/\b(CBSE|ICSE|ISC|State Board|CUET|JEE|NEET)\b/i);
       if (board) ctx["board"] = board[1]!;
       if (h[1]!.length >= 2 && !cls && !board && !/export/i.test(title)) {
         // A plain level-2+ heading is treated as a chapter name.
@@ -290,7 +290,7 @@ export function parseMarkdown(markdown: string, context: ImportContext): ParsedQ
 
 function setCtx(ctx: Record<string, string>, key: string, value: string) {
   const k = key.toLowerCase();
-  const map: Record<string, string> = { grade: "class", session: "syllabus", exam: "source" };
+  const map: Record<string, string> = { grade: "class", session: "syllabus", exam: "board" };
   ctx[map[k] ?? k] = value.trim();
   if (k === "chapter") {
     const m = value.match(/^(?:chapter|ch\.?)?\s*(\d+)\s*[:.\-–]\s*(.+)$/i);
@@ -330,7 +330,7 @@ function finalise(d: Draft, context: ImportContext): ParsedQuestion {
     content = content.replace(ym[0], "").trim();
   }
 
-  const board = m["board"]?.toUpperCase().replace("STATE BOARD", "State Board") || context.board;
+  const board = normaliseBoard(m["board"] ?? "", context.board);
   const classLevel = normaliseClass(m["class"] ?? "") || context.classLevel;
   const subject =
     (m["subject"] && matchSubject(m["subject"])) || context.subject;

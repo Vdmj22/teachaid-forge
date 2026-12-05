@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { ExtractedQuestion } from "./types";
 
-const EXTRACTION_RULES = `You are a strict CBSE/ICSE academic question extraction engine.
+const EXTRACTION_RULES = `You are a strict school and entrance-exam question extraction engine.
 Rules you must always follow:
 - Convert every inline math expression to $...$ and every display expression to $$...$$.
 - Always use \\dfrac instead of \\frac.
@@ -11,7 +11,11 @@ Rules you must always follow:
 - Marks standards: Assertion-Reasoning = 1; MCQ = 1; Short Answer = 2 or 3; Case Study / passage = 4 (bundle every sub-question and internal OR choice into ONE item); Long Answer = 5.
 - Describe any geometric figure, circuit diagram or graph in detail in figureDescription (empty string if none).
 - Keep internal "OR" choices inside the same question item.
-- Infer the chapter/unit name from the syllabus of the given subject and class.`;
+- Infer the chapter/unit name from the syllabus of the given subject and class.
+- Preserve the board/exam (including CUET, JEE, NEET), classLevel, subject and year printed in each question or source. Use the selected defaults only when the source does not specify them. Never invent a year: use an empty string if unknown.
+- Retain printed marks for entrance exams. School mark defaults apply only when source marks are absent.
+- Preserve supplied answers and solutions in answer and solution; leave empty if none supplied.
+- Preserve all four MCQ option texts; never invent missing options.`;
 
 const questionItem = {
   type: "object",
@@ -24,8 +28,11 @@ const questionItem = {
     "marks",
     "difficulty",
     "questionType",
+    "board", "classLevel", "subject", "year", "answer", "solution",
   ],
   properties: {
+    board: { type: "string" }, classLevel: { type: "string" }, subject: { type: "string" },
+    year: { type: "string" }, answer: { type: "string" }, solution: { type: "string" },
     content: { type: "string" },
     options: { type: "array", items: { type: "string" } },
     figureDescription: { type: "string" },

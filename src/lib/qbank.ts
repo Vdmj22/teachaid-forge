@@ -272,6 +272,30 @@ export function mcqAnswerIndex(answer: string | undefined | null, options: strin
   return matches.length === 1 ? matches[0] ?? -1 : -1;
 }
 
+/** Format legacy labelled and unlabelled options identically without changing their meaning. */
+export function formatMcqOption(option: string, index: number): string {
+  const text = option.replace(/^\s*(?:\([a-h]\)|[a-h][.)])\s*/i, "").trim();
+  return `(${String.fromCharCode(97 + index)}) ${text}`;
+}
+
+/** Older saved papers lack an exam field; derive it only from their actual questions. */
+export function paperBoards(config: { board?: string }, questions: Pick<Question, "board">[]): string[] {
+  if (config.board?.trim() && config.board !== "All") return [config.board.trim()];
+  return [...new Set(questions.map((q) => q.board.trim()).filter(Boolean))];
+}
+
+export function matchesPaperFilters(
+  paper: { title: string; createdBy?: string | undefined; config: { board?: string; classLevel: string; subject: string } },
+  boards: string[],
+  filters: { search: string; board: string; classLevel: string; subject: string; creator: string },
+): boolean {
+  return (!filters.search || paper.title.toLowerCase().includes(filters.search.trim().toLowerCase())) &&
+    (!filters.board || boards.includes(filters.board)) &&
+    (!filters.classLevel || paper.config.classLevel === filters.classLevel) &&
+    (!filters.subject || paper.config.subject.split(",").map((s) => s.trim()).includes(filters.subject)) &&
+    (!filters.creator || paper.createdBy === filters.creator);
+}
+
 export function normaliseMcqAnswer(answer: string | undefined | null, options: string[]): string {
   const index = mcqAnswerIndex(answer, options);
   return index >= 0 ? `(${String.fromCharCode(97 + index)})` : answer?.trim() ?? "";

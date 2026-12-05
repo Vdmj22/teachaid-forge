@@ -1,5 +1,9 @@
 # Roadmap
 
+- [ ] Add CUET across uploads, imports, bank/paper/slide filters; retain source metadata.
+- [ ] Fix MCQ option labels consistently in preview and exports.
+- [ ] Add saved-paper Board/Exam, Class, Subject, creator and search filters; verify with real saved data.
+
 - [x] Fix Telegram full-document extraction with incomplete-output detection; 33-question handling tests pass.
 - [x] Restore MCQ answer highlighting for both letter and option-text answers; verified on real school questions.
 - [ ] Verify the original 33-question PDF through Telegram. Blocked: original PDF was not attached here; teacher must resend it to the bot.

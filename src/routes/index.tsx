@@ -1,4 +1,4 @@
-import { yearList, matchesYear, NO_YEAR, mcqAnswerIndex } from "@/lib/qbank";
+import { yearList, matchesYear, NO_YEAR, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
 import { Button } from "@/components/ui/button";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
@@ -831,7 +831,7 @@ function BankPage() {
                 <div className="mt-2 space-y-1 pl-1">
                   {item.options.map((o, i) => (
                     <MathText key={i} className="text-sm">
-                      {`(${String.fromCharCode(97 + i)}) ${o.replace(/^\s*(?:\([a-d]\)|[a-d][.)])\s*/i, "")}`}
+                      {formatMcqOption(o, i)}
                     </MathText>
                   ))}
                 </div>

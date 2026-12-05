@@ -25,8 +25,8 @@ import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
 import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { addQuestions, useQuestions } from "@/lib/store";
-import { CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
-import { splitForSlides } from "@/lib/qbank";
+import { BOARDS, CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
+import { formatMcqOption, splitForSlides } from "@/lib/qbank";
 
 export const Route = createFileRoute("/slides")({
   head: () => ({
@@ -47,6 +47,12 @@ export const Route = createFileRoute("/slides")({
 
 interface Slide {
   id: string;
+  board?: string;
+  subject?: string;
+  classLevel?: string;
+  year?: string;
+  answer?: string;
+  solution?: string;
   content: string;
   options: string[];
   figureDescription: string;
@@ -89,6 +95,8 @@ function SlidesPage() {
   const [slides, setSlides] = useState<Slide[]>([]);
   const [current, setCurrent] = useState(0);
   const [files, setFiles] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
+  const [board, setBoard] = useState("CBSE");
+  const [year, setYear] = useState("");
   const [subject, setSubject] = useState("Mathematics");
   const [classLevel, setClassLevel] = useState("Class 10");
   const [loading, setLoading] = useState(false);
@@ -139,6 +147,12 @@ function SlidesPage() {
     const chosen = bank.filter((q) => ids.includes(q.id));
     const made: Slide[] = splitSlides(chosen.map((q) => ({
       id: crypto.randomUUID(),
+      board: q.board,
+      subject: q.subject,
+      classLevel: q.classLevel,
+      year: q.year,
+      ...(q.answer ? { answer: q.answer } : {}),
+      ...(q.solution ? { solution: q.solution } : {}),
       content: q.content,
       options: q.options ?? [],
       figureDescription: q.figureDescription ?? "",
@@ -246,9 +260,9 @@ function SlidesPage() {
     if (!files.length) { toast.error("Upload a PDF or image first."); return; }
     setLoading(true);
     try {
-      const res = await runExtract({ data: { text: "", files, subject, classLevel, board: "CBSE", year: "2025" } });
+      const res = await runExtract({ data: { text: "", files, subject, classLevel, board, year } });
       if (res.error) { toast.error(res.error); return; }
-      const made: Slide[] = splitSlides(res.questions.map((q) => ({ ...q, id: crypto.randomUUID() })));
+      const made: Slide[] = splitSlides(res.questions.map((q) => ({ ...q, board: q.board || board, subject: q.subject || subject, classLevel: q.classLevel || classLevel, year: q.year ?? year, id: crypto.randomUUID() })));
       if (!made.length) { toast.error("No questions found in that file."); return; }
       setSlides(made);
       setCurrent(0);
@@ -271,10 +285,12 @@ function SlidesPage() {
         marks: s.marks,
         difficulty: s.difficulty,
         questionType: s.questionType,
-        subject,
-        classLevel,
-        board: "CBSE",
-        year: "2025",
+        subject: s.subject || subject,
+        classLevel: s.classLevel || classLevel,
+        board: s.board || board,
+        year: s.year ?? year,
+        answer: s.answer,
+        solution: s.solution,
         diagramDataUrl: s.diagramDataUrl,
         diagramMimeType: s.diagramMimeType,
       })) as never,
@@ -372,7 +388,7 @@ function SlidesPage() {
         </div>
       </div>
 
-      <div className="no-print mb-6 grid gap-3 rounded-xl border border-border bg-card p-4 shadow-paper md:grid-cols-[1fr_180px_160px_auto] md:items-end">
+      <div className="no-print mb-6 grid gap-3 rounded-xl border border-border bg-card p-4 shadow-paper md:grid-cols-3 md:items-end">
         <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-input p-4 text-sm hover:bg-muted">
           <Upload className="size-5 text-primary" />
           <span className="font-medium">Upload PDF, JPG or PNG</span>
@@ -388,6 +404,8 @@ function SlidesPage() {
             </span>
           )}
         </label>
+        <label className="text-xs text-muted-foreground">Board / exam<select aria-label="Slides board / exam" className={fieldClass} value={board} onChange={(e) => setBoard(e.target.value)}>{BOARDS.map((b) => <option key={b}>{b}</option>)}</select></label>
+        <label className="text-xs text-muted-foreground">Year<input aria-label="Slides source year" placeholder="Not specified" className={fieldClass} value={year} onChange={(e) => setYear(e.target.value)} /></label>
         <select className={fieldClass} value={subject} onChange={(e) => setSubject(e.target.value)}>
           {SUBJECTS.map((s) => <option key={s}>{s}</option>)}
         </select>
@@ -526,7 +544,7 @@ function SlidesPage() {
         ))}
       </div>
 
-      {picker && <BankPicker bank={bank} defaultClass={classLevel} defaultSubject={subject} onClose={() => setPicker(false)} onAdd={addFromBank} />}
+      {picker && <BankPicker bank={bank} defaultBoard={board} defaultClass={classLevel} defaultSubject={subject} onClose={() => setPicker(false)} onAdd={addFromBank} />}
 
       {presenting && slide && (
         <div
@@ -571,7 +589,7 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
           {slide.options.length > 0 && (
             <ol className="mt-4 space-y-2 text-[0.846em]">
               {slide.options.map((o, i) => (
-                <li key={i}><MathText>{o}</MathText></li>
+                <li key={i}><MathText>{formatMcqOption(o, i)}</MathText></li>
               ))}
             </ol>
           )}
@@ -586,10 +604,11 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
   );
 }
 
-function BankPicker({ bank, onClose, onAdd, defaultClass, defaultSubject }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void; defaultClass: string; defaultSubject: string }) {
+function BankPicker({ bank, onClose, onAdd, defaultBoard, defaultClass, defaultSubject }: { bank: ReturnType<typeof useQuestions>; onClose: () => void; onAdd: (ids: string[]) => void; defaultBoard: string; defaultClass: string; defaultSubject: string }) {
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
   const classes = useMemo(() => uniq(bank.map((b) => b.classLevel)), [bank]);
   const subjects = useMemo(() => uniq(bank.map((b) => b.subject)), [bank]);
+  const [board, setBoard] = useState(defaultBoard);
   const [q, setQ] = useState("");
   const [cls, setCls] = useState(() => (bank.some((b) => b.classLevel === defaultClass) ? defaultClass : ""));
   const [subject, setSubject] = useState(() => (bank.some((b) => b.subject === defaultSubject) ? defaultSubject : ""));
@@ -600,7 +619,7 @@ function BankPicker({ bank, onClose, onAdd, defaultClass, defaultSubject }: { ba
   const [year, setYear] = useState("");
   const [limit, setLimit] = useState(50);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const base = useMemo(() => bank.filter((b) => (!cls || b.classLevel === cls) && (!subject || b.subject === subject)), [bank, cls, subject]);
+  const base = useMemo(() => bank.filter((b) => (!board || b.board === board) && (!cls || b.classLevel === cls) && (!subject || b.subject === subject)), [bank, board, cls, subject]);
   const chapters = useMemo(() => uniq(base.map((b) => b.chapter)), [base]);
   const topics = useMemo(() => uniq(base.filter((b) => !chapter || b.chapter === chapter).map((b) => b.topic ?? "")), [base, chapter]);
   const years = useMemo(() => uniq(base.flatMap((b) => String(b.year ?? "").split(/[,\s]+/))).reverse(), [base]);
@@ -635,6 +654,7 @@ function BankPicker({ bank, onClose, onAdd, defaultClass, defaultSubject }: { ba
         </div>
         <div className="flex flex-wrap gap-2 border-b border-border p-3">
           <input className={fieldClass + " min-w-[12rem] flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
+          {sel("Board / exam filter", board, (v) => { setBoard(v); setChapter(""); setTopic(""); }, uniq([...BOARDS, ...bank.map((b) => b.board)]), "All boards / exams")}
           {sel("Class filter", cls, (v) => { setCls(v); setChapter(""); setTopic(""); }, classes, "All classes", "w-32")}
           {sel("Subject filter", subject, (v) => { setSubject(v); setChapter(""); setTopic(""); }, subjects, "All subjects")}
           {sel("Chapter filter", chapter, (v) => { setChapter(v); setTopic(""); }, chapters, "All chapters", "w-44")}

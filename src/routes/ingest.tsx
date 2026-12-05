@@ -7,6 +7,7 @@ import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
 import { addQuestions, getQuestions } from "@/lib/store";
+import { formatMcqOption } from "@/lib/qbank";
 import { classify, similarity } from "@/lib/similarity";
 import {
   BOARDS,
@@ -55,7 +56,7 @@ function IngestPage() {
   const [subject, setSubject] = useState("Mathematics");
   const [classLevel, setClassLevel] = useState("Class 10");
   const [board, setBoard] = useState("CBSE");
-  const [year, setYear] = useState("2025");
+  const [year, setYear] = useState("");
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [extractionError, setExtractionError] = useState<string | null>(null);
@@ -150,10 +151,12 @@ function IngestPage() {
         content: q.content,
         options: q.options,
         figureDescription: q.figureDescription,
-        subject,
-        classLevel,
-        board,
-        year,
+        subject: q.subject || subject,
+        classLevel: q.classLevel || classLevel,
+        board: q.board || board,
+        year: q.year ?? year,
+        answer: q.answer,
+        solution: q.solution,
         chapter: q.chapter,
         marks: q.marks,
         difficulty: q.difficulty,
@@ -343,7 +346,7 @@ function IngestPage() {
                     <div className="mt-2 space-y-1 pl-1">
                       {item.options.map((opt, i) => (
                         <MathText key={i} className="text-sm">
-                          {opt}
+                          {formatMcqOption(opt, i)}
                         </MathText>
                       ))}
                     </div>

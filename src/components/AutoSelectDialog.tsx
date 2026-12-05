@@ -156,7 +156,7 @@ export function AutoSelectDialog({
     // Every auto-selection starts a fresh paper with title/class/time taken from the choices.
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
-    setPaperConfig({ classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
+    setPaperConfig({ board: board === "All" ? [...new Set(picked.map((q) => q.board))].join(", ") : board, classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
     picked.forEach((q) => addToWorksheet(q));
     toast.success(`New paper created with ${picked.length} questions (${marks} marks).`);
     onClose();

@@ -6,10 +6,11 @@ import { FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, Folder
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { BankBrowserDialog } from "@/components/BankBrowserDialog";
+import { Button } from "@/components/ui/button";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
-import { buildInstructions, dominantClass, orderSectionA, worksheetSummary } from "@/lib/qbank";
+import { buildInstructions, dominantClass, orderSectionA, worksheetSummary, formatMcqOption, paperBoards, matchesPaperFilters } from "@/lib/qbank";
 import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile } from "@/lib/markdown";
 import {
@@ -23,7 +24,7 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { BOARDS, SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -345,10 +346,11 @@ function DesignerPage() {
         heading: `${SECTION_META[k].title.toUpperCase()}${paperConfig.showMarks ? ` (${SECTION_BANNER[k]})` : ""}`,
         questions: sectionQuestions[k].map((q) => {
           number += 1;
-          const longest = Math.max(0, ...q.options.map((o) => o.length));
+          const options = q.options.map(formatMcqOption);
+          const longest = Math.max(0, ...options.map((o) => o.length));
           const per = longest <= 22 ? 4 : longest <= 50 ? 2 : 1;
           const optLines: string[] = [];
-          for (let i = 0; i < q.options.length; i += per) optLines.push(q.options.slice(i, i + per).join("\t\t"));
+          for (let i = 0; i < options.length; i += per) optLines.push(options.slice(i, i + per).join("\t\t"));
           const withYear =
             worksheet.config.showYearTag && q.year ? [q.content, ...optLines, `[${q.year}]`] : [q.content, ...optLines];
           return {
@@ -557,6 +559,12 @@ function DesignerPage() {
               value={worksheet.config.examTitle}
               onChange={(v) => setPaperConfig({ examTitle: v })}
             />
+            <label className="block text-xs font-medium text-muted-foreground">Board / exam
+              <select aria-label="Paper board / exam" value={worksheet.config.board ?? ""} onChange={(e) => setPaperConfig({ board: e.target.value })} className={`${fieldClass} mt-1`}>
+                <option value="">Not specified</option>
+                {[...new Set([...BOARDS, ...(worksheet.config.board ? [worksheet.config.board] : [])])].map((b) => <option key={b}>{b}</option>)}
+              </select>
+            </label>
             <Field
               label="Subject"
               value={paperConfig.subject}
@@ -737,7 +745,7 @@ function DesignerPage() {
                         <MathText className="text-sm">{q.content}</MathText>
                         {q.options.map((o, i) => (
                           <MathText key={i} className="text-sm">
-                            {o}
+                            {formatMcqOption(o, i)}
                           </MathText>
                         ))}
                       </div>
@@ -805,7 +813,7 @@ function DesignerPage() {
       )}
       {autoOpen && (
         <AutoSelectDialog
-          defaults={{ board: "All", classLevel: worksheet.config.classLevel, subject: worksheet.config.subject }}
+          defaults={{ board: worksheet.config.board || "All", classLevel: worksheet.config.classLevel, subject: worksheet.config.subject }}
           onClose={() => setAutoOpen(false)}
         />
       )}
@@ -813,6 +821,7 @@ function DesignerPage() {
       {papersOpen && (
         <SavedPapersDialog
           papers={savedPapers}
+          questions={questions}
           canDelete={canDeletePaper}
           onLoad={loadPaper}
           onDelete={(p) => void deletePaper(p)}
@@ -933,7 +942,7 @@ function PaperSheet({
                         }`}
                       >
                         {q.options.map((o, i) => (
-                          <div key={i} className="min-w-0"><MathText>{o}</MathText></div>
+                          <div key={i} className="min-w-0"><MathText>{formatMcqOption(o, i)}</MathText></div>
                         ))}
                       </div>
                     )}
@@ -1031,17 +1040,31 @@ function SheetToolbar({
 
 function SavedPapersDialog({
   papers,
+  questions,
   canDelete,
   onLoad,
   onDelete,
   onClose,
 }: {
   papers: SavedPaper[];
+  questions: Question[];
   canDelete: (p: SavedPaper) => boolean;
   onLoad: (p: SavedPaper) => void;
   onDelete: (p: SavedPaper) => void;
   onClose: () => void;
 }) {
+  const [filters, setFilters] = useState({ search: "", board: "", classLevel: "", subject: "", creator: "" });
+  const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
+  const library = useMemo(() => papers.map((p) => ({ paper: p, boards: paperBoards(p.config, SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => { const q = byId.get(id); return q ? [q] : []; })) })), [papers, byId]);
+  const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+  const shown = library.filter(({ paper, boards }) => matchesPaperFilters(paper, boards, filters));
+  const creators = unique(papers.flatMap((p) => p.createdBy ? [p.createdBy] : []));
+  const select = (key: "board" | "classLevel" | "subject" | "creator", label: string, options: string[]) => (
+    <select aria-label={`Saved papers ${label}`} className={fieldClass} value={filters[key]} onChange={(e) => setFilters({ ...filters, [key]: e.target.value })}>
+      <option value="">All {label.toLowerCase()}</option>
+      {options.map((value) => <option key={value} value={value}>{key === "creator" ? papers.find((p) => p.createdBy === value)?.authorEmail || `Creator ${creators.indexOf(value) + 1}` : value}</option>)}
+    </select>
+  );
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3"
@@ -1053,42 +1076,51 @@ function SavedPapersDialog({
           <div>
             <h2 className="font-display text-lg font-bold">Saved papers</h2>
             <p className="text-xs text-muted-foreground">
-              Papers stay saved with their full format until deleted by a school admin (or their author).
+              {shown.length} of {papers.length} papers
             </p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
             <X className="size-4" />
-          </button>
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-2 border-b border-border p-4 sm:grid-cols-2">
+          <input aria-label="Search saved papers" placeholder="Search papers…" className={`${fieldClass} sm:col-span-2`} value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
+          {select("board", "Boards / exams", unique(library.flatMap((p) => p.boards)))}
+          {select("classLevel", "Classes", unique(papers.map((p) => p.config.classLevel)))}
+          {select("subject", "Subjects", unique(papers.flatMap((p) => p.config.subject.split(",").map((s) => s.trim()))))}
+          {creators.length > 1 && select("creator", "Creators", creators)}
+          <Button variant="outline" size="sm" onClick={() => setFilters({ search: "", board: "", classLevel: "", subject: "", creator: "" })}>Reset filters</Button>
         </div>
         <div className="flex-1 overflow-auto p-4">
-          {papers.length === 0 ? (
+          {shown.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
-              No saved papers yet. Use “Save paper” to keep the current paper — header, sections and format — for later.
+              {papers.length ? "No saved papers match these filters." : "No saved papers yet."}
             </p>
           ) : (
             <ul className="divide-y divide-border">
-              {papers.map((p) => (
+              {shown.map(({ paper: p, boards }) => (
                 <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{p.title}</p>
                     <p className="text-xs text-muted-foreground">
+                      {[...boards, p.config.classLevel, p.config.subject].filter(Boolean).join(" · ")}<br />
                       {new Date(p.createdAt).toLocaleString()}
                       {p.authorEmail ? ` · ${p.authorEmail}` : ""}
                     </p>
                   </div>
-                  <button
+                  <Button
                     onClick={() => onLoad(p)}
                     className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
                   >
                     Load
-                  </button>
+                  </Button>
                   {canDelete(p) && (
-                    <button
+                    <Button variant="outline"
                       onClick={() => onDelete(p)}
                       className="rounded-md border border-input px-3 py-1.5 text-xs text-destructive hover:bg-muted"
                     >
                       Delete
-                    </button>
+                    </Button>
                   )}
                 </li>
               ))}
