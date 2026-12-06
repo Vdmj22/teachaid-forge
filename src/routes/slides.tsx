@@ -652,8 +652,8 @@ function BankPicker({ bank, onClose, onAdd, defaultBoard, defaultClass, defaultS
           <h2 className="font-display text-lg font-bold">Pick questions for slides</h2>
           <button onClick={onClose} aria-label="Close"><X className="size-5" /></button>
         </div>
-        <div className="flex flex-wrap gap-2 border-b border-border p-3">
-          <input className={fieldClass + " min-w-[12rem] flex-1"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="grid max-h-[45vh] shrink-0 grid-cols-2 gap-2 overflow-y-auto border-b border-border p-3 sm:grid-cols-3">
+          <input className={fieldClass + " col-span-2 min-w-0 sm:col-span-3"} placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
           {sel("Board / exam filter", board, (v) => { setBoard(v); setChapter(""); setTopic(""); }, uniq([...BOARDS, ...bank.map((b) => b.board)]), "All boards / exams")}
           {sel("Class filter", cls, (v) => { setCls(v); setChapter(""); setTopic(""); }, classes, "All classes", "w-32")}
           {sel("Subject filter", subject, (v) => { setSubject(v); setChapter(""); setTopic(""); }, subjects, "All subjects")}

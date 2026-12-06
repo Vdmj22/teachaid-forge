@@ -86,6 +86,14 @@ function DesignerPage() {
   const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
   const [papersOpen, setPapersOpen] = useState(false);
   const [savingPaper, setSavingPaper] = useState(false);
+  const [creatorLabels, setCreatorLabels] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!school.school) return;
+    void supabase.from("school_members").select("user_id, display_name, email").eq("school_id", school.school.id).then(({ data }) => {
+      setCreatorLabels(Object.fromEntries((data ?? []).map((m) => [m.user_id, m.display_name || m.email || "School member"])));
+    });
+  }, [school.school?.id]);
 
   useEffect(() => {
     if (school.school) {
@@ -215,6 +223,7 @@ function DesignerPage() {
   function loadPaper(p: SavedPaper) {
     setPaperConfig({
       ...p.config,
+      board: paperBoards(p.config, SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => { const q = byId.get(id); return q ? [q] : []; })).join(", "),
       showYearTag: p.config.showYearTag ?? false,
       showSections: p.config.showSections ?? true,
       showMarks: p.config.showMarks ?? true,
@@ -822,6 +831,7 @@ function DesignerPage() {
         <SavedPapersDialog
           papers={savedPapers}
           questions={questions}
+          creatorLabels={creatorLabels}
           canDelete={canDeletePaper}
           onLoad={loadPaper}
           onDelete={(p) => void deletePaper(p)}
@@ -1041,6 +1051,7 @@ function SheetToolbar({
 function SavedPapersDialog({
   papers,
   questions,
+  creatorLabels,
   canDelete,
   onLoad,
   onDelete,
@@ -1048,6 +1059,7 @@ function SavedPapersDialog({
 }: {
   papers: SavedPaper[];
   questions: Question[];
+  creatorLabels: Record<string, string>;
   canDelete: (p: SavedPaper) => boolean;
   onLoad: (p: SavedPaper) => void;
   onDelete: (p: SavedPaper) => void;
@@ -1062,7 +1074,7 @@ function SavedPapersDialog({
   const select = (key: "board" | "classLevel" | "subject" | "creator", label: string, options: string[]) => (
     <select aria-label={`Saved papers ${label}`} className={fieldClass} value={filters[key]} onChange={(e) => setFilters({ ...filters, [key]: e.target.value })}>
       <option value="">All {label.toLowerCase()}</option>
-      {options.map((value) => <option key={value} value={value}>{key === "creator" ? papers.find((p) => p.createdBy === value)?.authorEmail || `Creator ${creators.indexOf(value) + 1}` : value}</option>)}
+      {options.map((value) => <option key={value} value={value}>{key === "creator" ? creatorLabels[value] || papers.find((p) => p.createdBy === value)?.authorEmail || `Former member ${creators.indexOf(value) + 1}` : value}</option>)}
     </select>
   );
   return (
@@ -1083,7 +1095,7 @@ function SavedPapersDialog({
             <X className="size-4" />
           </Button>
         </div>
-        <div className="grid grid-cols-1 gap-2 border-b border-border p-4 sm:grid-cols-2">
+        <div className="grid max-h-[45vh] shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b border-border p-4 sm:grid-cols-2">
           <input aria-label="Search saved papers" placeholder="Search papers…" className={`${fieldClass} sm:col-span-2`} value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
           {select("board", "Boards / exams", unique(library.flatMap((p) => p.boards)))}
           {select("classLevel", "Classes", unique(papers.map((p) => p.config.classLevel)))}
@@ -1105,6 +1117,7 @@ function SavedPapersDialog({
                     <p className="text-xs text-muted-foreground">
                       {[...boards, p.config.classLevel, p.config.subject].filter(Boolean).join(" · ")}<br />
                       {new Date(p.createdAt).toLocaleString()}
+                      {p.createdBy && creatorLabels[p.createdBy] ? ` · ${creatorLabels[p.createdBy]}` : ""}
                       {p.authorEmail ? ` · ${p.authorEmail}` : ""}
                     </p>
                   </div>

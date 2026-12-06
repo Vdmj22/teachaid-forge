@@ -280,7 +280,7 @@ export function formatMcqOption(option: string, index: number): string {
 
 /** Older saved papers lack an exam field; derive it only from their actual questions. */
 export function paperBoards(config: { board?: string }, questions: Pick<Question, "board">[]): string[] {
-  if (config.board?.trim() && config.board !== "All") return [config.board.trim()];
+  if (config.board?.trim() && config.board !== "All") return [...new Set(config.board.split(",").map((b) => b.trim()).filter(Boolean))];
   return [...new Set(questions.map((q) => q.board.trim()).filter(Boolean))];
 }
 

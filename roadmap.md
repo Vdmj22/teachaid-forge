@@ -1,8 +1,9 @@
 # Roadmap
 
-- [ ] Add CUET across uploads, imports, bank/paper/slide filters; retain source metadata.
-- [ ] Fix MCQ option labels consistently in preview and exports.
-- [ ] Add saved-paper Board/Exam, Class, Subject, creator and search filters; verify with real saved data.
+- [x] Add CUET across uploads, imports, bank/paper/slide filters; retain source metadata.
+- [x] Fix MCQ option labels consistently in preview and exports.
+- [x] Add saved-paper Board/Exam, Class, Subject, creator and search filters; verified on 40 real saved papers.
+- [ ] Verify a new real CUET upload through Telegram and PDF extraction. Blocked: no CUET source document was supplied in this request.
 
 - [x] Fix Telegram full-document extraction with incomplete-output detection; 33-question handling tests pass.
 - [x] Restore MCQ answer highlighting for both letter and option-text answers; verified on real school questions.

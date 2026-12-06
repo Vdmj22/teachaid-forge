@@ -62,5 +62,6 @@ describe("saved-paper filters", () => {
     expect(paperBoards({}, [{ board: "CUET" }, { board: "CUET" }])).toEqual(["CUET"]);
     expect(paperBoards({}, [])).toEqual([]);
     expect(paperBoards({ board: "NEET" }, [{ board: "CBSE" }])).toEqual(["NEET"]);
+    expect(paperBoards({ board: "CUET, NEET" }, [])).toEqual(["CUET", "NEET"]);
   });
 });
