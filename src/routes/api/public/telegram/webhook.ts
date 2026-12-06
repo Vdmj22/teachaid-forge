@@ -8,11 +8,12 @@ import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/s
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 import {
   advanceSessionStep,
+  isCancelText,
   isPendingStatus,
   parseCallbackData,
   PENDING_STATUSES,
   promptForStep,
-  type InlineButton,
+  type TelegramReplyMarkup,
   type TelegramSessionStatus,
 } from "@/lib/telegram-session";
 
@@ -54,7 +55,7 @@ function headers() {
     "Content-Type": "application/json",
   };
 }
-async function reply(chatId: number, text: string, replyMarkup?: { inline_keyboard: InlineButton[][] }) {
+async function reply(chatId: number, text: string, replyMarkup?: TelegramReplyMarkup) {
   await fetch(`${GATEWAY}/sendMessage`, {
     method: "POST",
     headers: headers(),
@@ -177,7 +178,7 @@ async function executeSession(
   schoolCreatedBy: string,
 ) {
   const label = [session.course, session.class_level, session.subject, session.semester].filter(Boolean).join(" · ");
-  await reply(session.chat_id, `⏳ Solving & saving for ${label}…`);
+  await reply(session.chat_id, `⏳ Solving & saving for ${label}…`, { remove_keyboard: true });
 
   try {
     const img = session.file_id ? await downloadPhoto(session.file_id) : undefined;
@@ -443,13 +444,13 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", linkRow.school_id).single();
         if (!school) return Response.json({ ok: true });
 
-        if (/^\/cancel\b/i.test(text)) {
+        if (isCancelText(text)) {
           await supabaseAdmin
             .from("telegram_sessions" as never)
             .update({ status: "cancelled" } as never)
             .eq("chat_id", chatId)
             .in("status", PENDING_STATUSES);
-          await reply(chatId, "❌ Cancelled. Send new notes or a photo whenever you're ready.");
+          await reply(chatId, "❌ Cancelled. Send new notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
           return Response.json({ ok: true });
         }
 

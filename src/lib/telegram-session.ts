@@ -27,14 +27,24 @@ export const SEMESTERS = [
   "N/A",
 ] as const;
 
-export interface InlineButton {
+export const CANCEL_LABEL = "❌ Cancel";
+
+export interface ReplyKeyboardButton {
   text: string;
-  callback_data: string;
 }
+
+export type TelegramReplyMarkup =
+  | {
+      keyboard: ReplyKeyboardButton[][];
+      resize_keyboard: true;
+      one_time_keyboard: true;
+      input_field_placeholder?: string;
+    }
+  | { remove_keyboard: true };
 
 export interface StepPrompt {
   text: string;
-  replyMarkup: { inline_keyboard: InlineButton[][] };
+  replyMarkup: TelegramReplyMarkup;
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -43,7 +53,7 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return rows;
 }
 
-const CANCEL_ROW: InlineButton[] = [{ text: "❌ Cancel", callback_data: "tg:cancel" }];
+const CANCEL_ROW: ReplyKeyboardButton[] = [{ text: CANCEL_LABEL }];
 
 export function promptForStep(
   status: "awaiting_course" | "awaiting_class" | "awaiting_subject" | "awaiting_semester",
@@ -51,58 +61,51 @@ export function promptForStep(
 ): StepPrompt {
   if (status === "awaiting_course") {
     return {
-      text: "1️⃣ Step 1 of 4 — Select Course / Board (or reply with the course name):",
+      text: "1️⃣ Step 1 of 4 — Tap or type Course / Board:",
       replyMarkup: {
-        inline_keyboard: [
-          ...chunk(
-            BOARDS.map((b) => ({ text: b, callback_data: `tg:course:${b}` })),
-            3,
-          ),
-          CANCEL_ROW,
-        ],
+        keyboard: [...chunk(BOARDS.map((text) => ({ text })), 3), CANCEL_ROW],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Tap a course or type one…",
       },
     };
   }
   if (status === "awaiting_class") {
     return {
-      text: `Course: ${ctx.course}\n\n2️⃣ Step 2 of 4 — Select Class (or reply with a class name):`,
+      text: `Course: ${ctx.course}\n\n2️⃣ Step 2 of 4 — Tap or type Class:`,
       replyMarkup: {
-        inline_keyboard: [
-          ...chunk(
-            CLASS_LEVELS.map((c) => ({ text: c, callback_data: `tg:class:${c}` })),
-            3,
-          ),
-          CANCEL_ROW,
-        ],
+        keyboard: [...chunk(CLASS_LEVELS.map((text) => ({ text })), 3), CANCEL_ROW],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Tap a class or type one…",
       },
     };
   }
   if (status === "awaiting_subject") {
     return {
-      text: `Course: ${ctx.course} · ${ctx.classLevel}\n\n3️⃣ Step 3 of 4 — Select Subject (or reply with the subject name):`,
+      text: `Course: ${ctx.course} · ${ctx.classLevel}\n\n3️⃣ Step 3 of 4 — Tap or type Subject:`,
       replyMarkup: {
-        inline_keyboard: [
-          ...chunk(
-            SUBJECTS.map((s) => ({ text: s, callback_data: `tg:subject:${s}` })),
-            2,
-          ),
-          CANCEL_ROW,
-        ],
+        keyboard: [...chunk(SUBJECTS.map((text) => ({ text })), 2), CANCEL_ROW],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Tap a subject or type one…",
       },
     };
   }
   return {
-    text: `Course: ${ctx.course} · ${ctx.classLevel} · ${ctx.subject}\n\n4️⃣ Step 4 of 4 — Select Semester / Term (or reply with your semester):`,
+    text: `Course: ${ctx.course} · ${ctx.classLevel} · ${ctx.subject}\n\n4️⃣ Step 4 of 4 — Tap or type Semester / Term:`,
     replyMarkup: {
-      inline_keyboard: [
-        ...chunk(
-          SEMESTERS.map((s) => ({ text: s, callback_data: `tg:semester:${s}` })),
-          2,
-        ),
-        CANCEL_ROW,
-      ],
+      keyboard: [...chunk(SEMESTERS.map((text) => ({ text })), 2), CANCEL_ROW],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+      input_field_placeholder: "Tap a semester or type one…",
     },
   };
+}
+
+export function isCancelText(text: string): boolean {
+  const clean = text.trim();
+  return clean === CANCEL_LABEL || /^\/cancel\b/i.test(clean) || /^cancel$/i.test(clean);
 }
 
 export type ParsedCallback =

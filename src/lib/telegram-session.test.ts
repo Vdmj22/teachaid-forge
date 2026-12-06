@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceSessionStep, parseCallbackData, promptForStep } from "./telegram-session";
+import { advanceSessionStep, CANCEL_LABEL, isCancelText, promptForStep } from "./telegram-session";
 
 describe("Telegram guided session flow", () => {
   it("walks through course -> class -> subject -> semester -> processing in strict order", () => {
@@ -43,7 +43,14 @@ describe("Telegram guided session flow", () => {
     expect(s?.readyToProcess).toBe(true);
   });
 
-  it("keeps all inline keyboard callback_data within Telegram 64-byte limit", () => {
+  it("recognises cancel button and /cancel command", () => {
+    expect(isCancelText(CANCEL_LABEL)).toBe(true);
+    expect(isCancelText("/cancel")).toBe(true);
+    expect(isCancelText("cancel")).toBe(true);
+    expect(isCancelText("CBSE")).toBe(false);
+  });
+
+  it("builds reply_keyboard buttons with Cancel on every step", () => {
     const prompts = [
       promptForStep("awaiting_course"),
       promptForStep("awaiting_class", { course: "CBSE" }),
@@ -51,11 +58,10 @@ describe("Telegram guided session flow", () => {
       promptForStep("awaiting_semester", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics" }),
     ];
     for (const p of prompts) {
-      for (const row of p.replyMarkup.inline_keyboard) {
-        for (const btn of row) {
-          expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
-          expect(parseCallbackData(btn.callback_data)).not.toBeNull();
-        }
+      expect("keyboard" in p.replyMarkup).toBe(true);
+      if ("keyboard" in p.replyMarkup) {
+        const flat = p.replyMarkup.keyboard.flat().map((b) => b.text);
+        expect(flat).toContain(CANCEL_LABEL);
       }
     }
   });
