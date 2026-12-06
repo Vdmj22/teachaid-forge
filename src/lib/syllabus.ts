@@ -70,7 +70,7 @@ const RAW: Record<string, Record<string, Record<string, string[]>>> = {
 };
 
 /** Boards that follow another board's syllabus by default. */
-const ALIASES: Record<string, string> = { JEE: "CBSE", NEET: "CBSE", "State Board": "CBSE" };
+const ALIASES: Record<string, string> = { JEE: "CBSE", NEET: "CBSE", CUET: "CBSE", "State Board": "CBSE" };
 
 function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");

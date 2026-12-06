@@ -78,14 +78,24 @@ function hydrate() {
 }
 
 function persistQuestions() {
-  if (typeof window !== "undefined" && !cloudSchoolId)
-    window.localStorage.setItem(QUESTIONS_KEY, JSON.stringify(questions));
+  if (typeof window !== "undefined" && !cloudSchoolId) {
+    try {
+      window.localStorage.setItem(QUESTIONS_KEY, JSON.stringify(questions));
+    } catch {
+      toast.error("Browser storage is full. Sign in to a school bank or remove large diagrams to save more locally.");
+    }
+  }
   emit();
 }
 
 function persistWorksheet() {
-  if (typeof window !== "undefined")
-    window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
+    } catch {
+      toast.error("Browser storage is full. Could not save the current worksheet draft.");
+    }
+  }
   emit();
 }
 
@@ -237,7 +247,6 @@ async function loadDiagrams(schoolId: string) {
         : q;
     });
     emit();
-    for (const r of data ?? []) shrinkLater(r.id as string, r.diagram_data_url ?? undefined);
   }
 }
 
@@ -313,8 +322,18 @@ export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   }));
   questions = [...created, ...questions];
   persistQuestions();
-  void insertCloud(created);
-  created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
+  const schoolId = cloudSchoolId;
+  if (schoolId) {
+    void insertCloud(created).then((ok) => {
+      if (!ok) {
+        if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+        return;
+      }
+      created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
+    });
+  } else {
+    created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
+  }
   return created;
 }
 
@@ -342,24 +361,36 @@ export function updateQuestion(id: string, patch: Partial<Question>) {
   }
   questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
   persistQuestions();
-  if (cloudSchoolId)
+  const schoolId = cloudSchoolId;
+  if (schoolId)
     void supabase
       .from("questions")
       .update(toRow(patch) as never)
       .eq("id", id)
-      .then(({ error }) => cloudError(error, "save the change"));
+      .then(({ error }) => {
+        if (error) {
+          cloudError(error, "save the change");
+          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+        }
+      });
 }
 
 export function updateMany(ids: string[], patch: Partial<Question>) {
   const set = new Set(ids);
   questions = questions.map((q) => (set.has(q.id) ? { ...q, ...patch } : q));
   persistQuestions();
-  if (cloudSchoolId && ids.length)
+  const schoolId = cloudSchoolId;
+  if (schoolId && ids.length)
     void supabase
       .from("questions")
       .update(toRow(patch) as never)
       .in("id", ids)
-      .then(({ error }) => cloudError(error, "save the changes"));
+      .then(({ error }) => {
+        if (error) {
+          cloudError(error, "save the changes");
+          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+        }
+      });
 }
 
 export function deleteQuestions(ids: string[]) {
@@ -387,7 +418,12 @@ export function deleteQuestions(ids: string[]) {
 export function restoreQuestions(items: Question[]) {
   questions = [...items, ...questions];
   persistQuestions();
-  void insertCloud(items);
+  const schoolId = cloudSchoolId;
+  if (schoolId) {
+    void insertCloud(items).then((ok) => {
+      if (!ok && cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+    });
+  }
 }
 
 export function setPaperConfig(patch: Partial<WorksheetState["config"]>) {
@@ -469,7 +505,9 @@ export function repairSvgDataUrl(url: string | null | undefined): string | undef
   const m = url.match(/^data:image\/svg\+xml;base64,(.*)$/);
   if (!m) return url;
   try {
-    const svg = decodeURIComponent(escape(atob(m[1]!)));
+    const binary = atob(m[1]!);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const svg = new TextDecoder().decode(bytes);
     return /xmlns=/.test(svg) ? url : svgToDataUrl(svg);
   } catch { return url; }
 }

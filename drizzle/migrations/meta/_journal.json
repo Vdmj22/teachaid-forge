@@ -57,6 +57,13 @@
       "when": 1794800821040,
       "tag": "0007_telegram_bot_links",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796538600000,
+      "tag": "0008_harden_rls_and_telegram",
+      "breakpoints": true
     }
   ]
 }

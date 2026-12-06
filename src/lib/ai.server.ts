@@ -1,4 +1,5 @@
 import { callStructured } from "./ai-gateway.server";
+import { sanitizeSvg } from "./figure-roundtrip";
 
 export class AiServiceError extends Error {
   readonly retryAfterSeconds: number | undefined = undefined;
@@ -66,13 +67,7 @@ function cleanSvg(raw: string) {
   const start = raw.indexOf("<svg");
   const end = raw.lastIndexOf("</svg>");
   if (start < 0 || end < 0) throw new Error("The AI did not return a usable diagram.");
-  let svg = raw.slice(start, end + 6);
-  // Strip anything that could execute or load remote content.
-  svg = svg
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/\son\w+\s*=\s*"[^"]*"/gi, "")
-    .replace(/\s(?:xlink:)?href\s*=\s*"(?!#)[^"]*"/gi, "");
+  let svg = sanitizeSvg(raw.slice(start, end + 6));
   if (!/viewBox=/.test(svg)) svg = svg.replace("<svg", '<svg viewBox="0 0 400 300"');
   return svg;
 }

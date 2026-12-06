@@ -38,23 +38,29 @@ export interface ImportedFigure {
   mime: string;
 }
 
-/** Removes scripts, event handlers and javascript: links from SVG markup. */
+/** Removes scripts, embedded objects, event handlers, and non-fragment links from SVG markup. */
 export function sanitizeSvg(svg: string): string {
   return svg
     .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\/?>/gi, "")
     .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+    .replace(/<(?:iframe|object|embed)\b[\s\S]*?(?:<\/(?:iframe|object|embed)>|\/>)/gi, "")
     .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(href\s*=\s*["'])\s*javascript:[^"']*/gi, "$1#");
+    .replace(/\s(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!(?:#|"|'))[^\s>]+)/gi, "");
+}
+
+function utf8ToBase64(text: string): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(text, "utf8").toString("base64");
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
 }
 
 export function svgToDataUrl(svg: string) {
   let clean = sanitizeSvg(svg.trim());
   if (!/xmlns=/.test(clean)) clean = clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-  const b64 =
-    typeof btoa === "function"
-      ? btoa(unescape(encodeURIComponent(clean)))
-      : Buffer.from(clean, "utf8").toString("base64");
-  return `data:image/svg+xml;base64,${b64}`;
+  return `data:image/svg+xml;base64,${utf8ToBase64(clean)}`;
 }
 
 function extractDiagram(block: string): { dataUrl: string; mime: string } | null {

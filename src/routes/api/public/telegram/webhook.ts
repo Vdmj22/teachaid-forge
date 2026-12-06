@@ -4,10 +4,13 @@ import { svgToDataUrl } from "@/lib/figure-roundtrip";
 import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
 import { BOARDS, normaliseBoard } from "@/lib/types";
 import { similarity } from "@/lib/similarity";
+import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/syllabus";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
+const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024;
+const GEMINI_TOTAL_BUDGET_MS = 50_000;
 
 function secretFor(key: string) {
   return createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
@@ -31,12 +34,32 @@ async function reply(chatId: number, text: string) {
   }).catch(() => undefined);
 }
 async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: string }> {
-  const r = await fetch(`${GATEWAY}/getFile`, { method: "POST", headers: headers(), body: JSON.stringify({ file_id: fileId }) });
-  const j = (await r.json()) as { result?: { file_path?: string } };
+  const r = await fetch(`${GATEWAY}/getFile`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ file_id: fileId }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) throw new Error("Could not fetch the file metadata from Telegram.");
+  const j = (await r.json()) as { result?: { file_path?: string; file_size?: number } };
   const path = j.result?.file_path;
   if (!path) throw new Error("Could not fetch the photo from Telegram.");
-  const f = await fetch(`${GATEWAY}/file/${path}`, { headers: headers() });
+  if (j.result?.file_size && j.result.file_size > MAX_DOWNLOAD_BYTES) {
+    throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
+  }
+  const f = await fetch(`${GATEWAY}/file/${path}`, {
+    headers: headers(),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!f.ok) throw new Error("Could not download the file from Telegram.");
+  const contentLength = Number(f.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_DOWNLOAD_BYTES) {
+    throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
+  }
   const buf = Buffer.from(await f.arrayBuffer());
+  if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
+    throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
+  }
   const mime = path.endsWith(".png") ? "image/png" : path.endsWith(".pdf") ? "application/pdf" : "image/jpeg";
   return { mime, b64: buf.toString("base64") };
 }
@@ -58,15 +81,18 @@ async function gemini(text: string, img?: { mime: string; b64: string }) {
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let lastErr = "Gemini request failed.";
+  const deadline = Date.now() + GEMINI_TOTAL_BUDGET_MS;
   for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]) {
+    const remaining = deadline - Date.now();
+    if (remaining < 5_000) break;
     let r: Response;
     try {
-      // A hung model (seen live: >60s) makes Telegram resend the message; move on to the next model instead.
+      // Bound total wait inside the webhook so Telegram does not time out and retry.
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(Math.min(35_000, remaining)),
       });
     } catch {
       lastErr = "Gemini took too long to reply. Please try again.";
@@ -104,9 +130,14 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         if (!safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "", secretFor(tg))) {
           return new Response("Unauthorized", { status: 401 });
         }
-        const update = (await request.json()) as {
+        let update: {
           message?: { chat?: { id: number }; from?: { username?: string }; text?: string; caption?: string; photo?: { file_id: string }[]; document?: { file_id: string; mime_type?: string } };
         };
+        try {
+          update = (await request.json()) as typeof update;
+        } catch {
+          return new Response("Invalid JSON", { status: 400 });
+        }
         const msg = update.message;
         const chatId = msg?.chat?.id;
         if (!msg || !chatId) return Response.json({ ok: true });
@@ -141,7 +172,31 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const out = await gemini(text, img);
           const now = new Date();
           const batch = `telegram-${now.toISOString()}`;
-          const { data: existing } = await supabaseAdmin.from("questions").select("content").eq("school_id", school.id).limit(20000);
+
+          const subjects = Array.from(
+            new Set(out.questions.map((q) => q.subject || out.subject || "Mathematics").filter(Boolean)),
+          );
+          let existingQuery = supabaseAdmin.from("questions").select("content").eq("school_id", school.id);
+          if (subjects.length > 0 && subjects.length <= 5) {
+            existingQuery = existingQuery.in("subject", subjects);
+          }
+          const [{ data: existing }, { data: customRows }] = await Promise.all([
+            existingQuery.limit(5000),
+            supabaseAdmin.from("syllabus_chapters").select("*").eq("school_id", school.id),
+          ]);
+
+          const customChapters: Chapter[] = (customRows ?? []).map((r) => ({
+            key: `custom-${r.id}`,
+            board: r.board,
+            classLevel: r.class_level,
+            subject: r.subject,
+            session: r.session,
+            number: r.number,
+            name: r.name,
+            topics: r.topics ?? [],
+            custom: true,
+          }));
+
           const pool = (existing ?? []).map((e: { content: string }) => e.content);
           const seen = new Set(pool.map((c) => normaliseText(c)));
           let skipped = 0;
@@ -157,6 +212,10 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const rows = fresh.map((q) => {
             const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
             const okSvg = svg.startsWith("<svg") && svg.length < 60000;
+            const board = normaliseBoard(q.board, out.board);
+            const subject = q.subject || out.subject || "Mathematics";
+            const classLevel = normaliseClass(q.classLevel || out.classLevel || "Class 10");
+            const matched = matchChapter(q.chapter ?? "", null, chaptersFor(board, classLevel, subject, customChapters));
             return {
               school_id: school.id,
               created_by: school.created_by,
@@ -165,10 +224,11 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
               marks: Math.max(1, Math.round(Number(q.marks) || 1)),
               difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
-              subject: q.subject || out.subject || "Mathematics",
-              class_level: q.classLevel || out.classLevel || "Class 10",
-              board: normaliseBoard(q.board, out.board),
-              chapter: q.chapter ?? "",
+              subject,
+              class_level: classLevel,
+              board,
+              chapter: matched?.name ?? (q.chapter ?? ""),
+              chapter_key: matched?.key ?? "",
               topic: q.topic ?? "",
               year: q.year ?? "",
               answer: normaliseMcqAnswer(q.answer, q.options) || null,

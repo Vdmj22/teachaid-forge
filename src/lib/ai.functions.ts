@@ -62,21 +62,26 @@ const extractionSchema = {
 };
 
 const ExtractInput = z.object({
-  text: z.string().default(""),
+  text: z.string().max(100_000).default(""),
   files: z
-    .array(z.object({ name: z.string(), mimeType: z.string(), dataUrl: z.string() }))
+    .array(z.object({ name: z.string().max(255), mimeType: z.string().max(100), dataUrl: z.string().max(15_000_000) }))
+    .max(10)
     .default([]),
-  subject: z.string(),
-  classLevel: z.string(),
-  board: z.string(),
-  year: z.string(),
+  subject: z.string().max(120),
+  classLevel: z.string().max(60),
+  board: z.string().max(60),
+  year: z.string().max(40),
 });
 
 export const extractQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured, AiServiceError } = await import("./ai.server");
+    const [{ generateStructured, AiServiceError }, { enforceRateLimit }] = await Promise.all([
+      import("./ai.server"),
+      import("./rate-limit.server"),
+    ]);
     try {
+      enforceRateLimit("ai:extract", 25, 10 * 60_000);
       const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
         instruction: EXTRACTION_RULES,
         prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
@@ -93,25 +98,30 @@ export const extractQuestions = createServerFn({ method: "POST" })
           retryAfterSeconds: error.retryAfterSeconds ?? null,
         };
       }
+      const retry = (error as { retryAfterSeconds?: number } | null)?.retryAfterSeconds ?? null;
       return {
         questions: [] as ExtractedQuestion[],
-        error: "Question extraction could not be completed. Please try again.",
-        retryAfterSeconds: null,
+        error: retry && error instanceof Error ? error.message : "Question extraction could not be completed. Please try again.",
+        retryAfterSeconds: retry,
       };
     }
   });
 
 const SolutionInput = z.object({
-  content: z.string(),
-  subject: z.string(),
-  classLevel: z.string(),
-  marks: z.number(),
+  content: z.string().min(1).max(20_000),
+  subject: z.string().max(120),
+  classLevel: z.string().max(60),
+  marks: z.number().min(0).max(100),
 });
 
 export const generateSolution = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SolutionInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./ai.server");
+    const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
+      import("./ai.server"),
+      import("./rate-limit.server"),
+    ]);
+    enforceRateLimit("ai:solution", 40, 10 * 60_000);
     const result = await generateStructured<{ solution: string }>({
       instruction: `Write a step-by-step marking-scheme style solution for a ${data.classLevel} ${data.subject} question worth ${data.marks} marks. Use $...$ / $$...$$ LaTeX and \\dfrac. Number each step and end with the final answer.`,
       prompt: data.content,
@@ -126,17 +136,21 @@ export const generateSolution = createServerFn({ method: "POST" })
   });
 
 const SimilarInput = z.object({
-  content: z.string(),
-  subject: z.string(),
-  classLevel: z.string(),
-  marks: z.number(),
-  chapter: z.string(),
+  content: z.string().min(1).max(20_000),
+  subject: z.string().max(120),
+  classLevel: z.string().max(60),
+  marks: z.number().min(0).max(100),
+  chapter: z.string().max(200),
 });
 
 export const suggestSimilar = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SimilarInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./ai.server");
+    const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
+      import("./ai.server"),
+      import("./rate-limit.server"),
+    ]);
+    enforceRateLimit("ai:similar", 25, 10 * 60_000);
     const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
       instruction: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
       prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
@@ -145,12 +159,16 @@ export const suggestSimilar = createServerFn({ method: "POST" })
     return result.questions ?? [];
   });
 
-const RefineInput = z.object({ contents: z.array(z.string()) });
+const RefineInput = z.object({ contents: z.array(z.string().max(20_000)).max(100) });
 
 export const refineQuestions = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => RefineInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateStructured } = await import("./ai.server");
+    const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
+      import("./ai.server"),
+      import("./rate-limit.server"),
+    ]);
+    enforceRateLimit("ai:refine", 25, 10 * 60_000);
     const result = await generateStructured<{ refined: string[] }>({
       instruction: `${EXTRACTION_RULES}\n\nClean up the wording and LaTeX of each given question without changing its meaning. Return the refined text in the same order.`,
       prompt: JSON.stringify(data.contents),
@@ -165,13 +183,17 @@ export const refineQuestions = createServerFn({ method: "POST" })
   });
 
 const DiagramInput = z.object({
-  content: z.string().min(1),
-  figureDescription: z.string().min(1),
+  content: z.string().min(1).max(20_000),
+  figureDescription: z.string().min(1).max(10_000),
 });
 
 export const generateQuestionDiagram = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => DiagramInput.parse(input))
   .handler(async ({ data }) => {
-    const { generateDiagram } = await import("./ai.server");
+    const [{ generateDiagram }, { enforceRateLimit }] = await Promise.all([
+      import("./ai.server"),
+      import("./rate-limit.server"),
+    ]);
+    enforceRateLimit("ai:diagram", 30, 10 * 60_000);
     return generateDiagram(data.figureDescription, data.content);
   });
