@@ -386,7 +386,10 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             return Response.json({ ok: true });
           }
 
-          const transition = advanceSessionStep(session.status, parsed.value, parsed.step);
+          const transition = advanceSessionStep(session.status, parsed.value, {
+            expectedStep: parsed.step,
+            hasFile: Boolean(session.file_id),
+          });
           if (!transition) {
             await answerCallback(cb.id, "Please answer the latest prompt.");
             return Response.json({ ok: true });
@@ -407,6 +410,9 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               course: nextSession.course,
               classLevel: nextSession.class_level,
               subject: nextSession.subject,
+              semester: nextSession.semester,
+              hasFile: Boolean(nextSession.file_id),
+              hasSubstantialText: nextSession.input_text.trim().length >= 60,
             });
             await reply(chatId, p.text, p.replyMarkup);
             return Response.json({ ok: true });
@@ -435,7 +441,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
           if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
-          await reply(chatId, `✅ Linked to ${school.name}. Now send notes or a photo — I'll ask Course, Class, Subject, and Semester before saving.`);
+          await reply(chatId, `✅ Linked to ${school.name}. Send /new (or a photo/PDF) — I'll ask Course, Class, Subject, Semester, and then Upload or Generate by Topic.`);
           return Response.json({ ok: true });
         }
 
@@ -450,7 +456,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             .update({ status: "cancelled" } as never)
             .eq("chat_id", chatId)
             .in("status", PENDING_STATUSES);
-          await reply(chatId, "❌ Cancelled. Send new notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
+          await reply(chatId, "❌ Cancelled. Send /new, notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
           return Response.json({ ok: true });
         }
 
@@ -460,9 +466,10 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             ? msg.document.file_id
             : undefined;
         const fileMime = msg.photo?.length ? "image/jpeg" : (msg.document?.mime_type ?? null);
+        const isNewCmd = /^\/new\b/i.test(text);
 
-        // If user has a pending step and sent a plain text reply (no file), treat it as the answer to the current step.
-        if (!fileId && text) {
+        // If user has a pending step, advance it (accepting PDF/image during awaiting_mode or awaiting_upload).
+        if (!isNewCmd && (fileId || text)) {
           const { data: pending } = await supabaseAdmin
             .from("telegram_sessions" as never)
             .select("*")
@@ -473,8 +480,13 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             .maybeSingle();
 
           const session = pending as TelegramSessionRow | null;
-          if (session) {
-            const transition = advanceSessionStep(session.status, text);
+          const acceptsFileNow = session?.status === "awaiting_upload" || session?.status === "awaiting_mode";
+          if (session && (!fileId || acceptsFileNow)) {
+            const transition = advanceSessionStep(session.status, text, {
+              hasFile: Boolean(session.file_id),
+              fileId,
+              fileMime,
+            });
             if (transition) {
               const { data: updated } = await supabaseAdmin
                 .from("telegram_sessions" as never)
@@ -488,6 +500,9 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
                   course: nextSession.course,
                   classLevel: nextSession.class_level,
                   subject: nextSession.subject,
+                  semester: nextSession.semester,
+                  hasFile: Boolean(nextSession.file_id),
+                  hasSubstantialText: nextSession.input_text.trim().length >= 60,
                 });
                 await reply(chatId, p.text, p.replyMarkup);
                 return Response.json({ ok: true });
@@ -499,23 +514,24 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         }
 
         if (!fileId && !text) {
-          await reply(chatId, "Send text, a photo, or a PDF.");
+          await reply(chatId, "Send /new, text, a photo, or a PDF.");
           return Response.json({ ok: true });
         }
 
-        // Start a brand-new session: cancel any older unfinished prompt for this chat, record the content, and ask Step 1 (Course).
+        // Start a brand-new session: cancel any older unfinished prompt for this chat, record any initial content, and ask Step 1 (Course).
         await supabaseAdmin
           .from("telegram_sessions" as never)
           .update({ status: "cancelled" } as never)
           .eq("chat_id", chatId)
           .in("status", PENDING_STATUSES);
 
+        const initialText = isNewCmd ? "" : text;
         const { error: insertErr } = await supabaseAdmin.from("telegram_sessions" as never).insert({
           school_id: school.id,
           chat_id: chatId,
           telegram_username: msg.from?.username ?? "",
           status: "awaiting_course",
-          input_text: text,
+          input_text: initialText,
           file_id: fileId ?? null,
           file_mime: fileMime,
         } as never);
@@ -525,8 +541,9 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           return Response.json({ ok: true });
         }
 
-        const step1 = promptForStep("awaiting_course");
-        await reply(chatId, `📥 Content received!\n\n${step1.text}`, step1.replyMarkup);
+        const step1 = promptForStep("awaiting_course", { hasFile: Boolean(fileId) });
+        const intro = fileId ? "📥 File received!" : "📚 Let's set up your question session!";
+        await reply(chatId, `${intro}\n\n${step1.text}`, step1.replyMarkup);
         return Response.json({ ok: true });
       },
     },

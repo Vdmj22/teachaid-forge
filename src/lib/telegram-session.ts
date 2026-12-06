@@ -1,21 +1,30 @@
 import { BOARDS, CLASS_LEVELS, SUBJECTS, normaliseBoard } from "./types";
 import { normaliseClass } from "./syllabus";
 
-export type TelegramSessionStatus =
+export type PendingSessionStatus =
   | "awaiting_course"
   | "awaiting_class"
   | "awaiting_subject"
   | "awaiting_semester"
+  | "awaiting_mode"
+  | "awaiting_upload"
+  | "awaiting_topic";
+
+export type TelegramSessionStatus =
+  | PendingSessionStatus
   | "processing"
   | "completed"
   | "failed"
   | "cancelled";
 
-export const PENDING_STATUSES: TelegramSessionStatus[] = [
+export const PENDING_STATUSES: PendingSessionStatus[] = [
   "awaiting_course",
   "awaiting_class",
   "awaiting_subject",
   "awaiting_semester",
+  "awaiting_mode",
+  "awaiting_upload",
+  "awaiting_topic",
 ];
 
 export const SEMESTERS = [
@@ -28,6 +37,9 @@ export const SEMESTERS = [
 ] as const;
 
 export const CANCEL_LABEL = "❌ Cancel";
+export const MODE_UPLOAD_LABEL = "📎 Upload PDF / Image";
+export const MODE_GENERATE_LABEL = "✨ Generate by Topic";
+export const MODE_USE_TEXT_LABEL = "✅ Use my pasted text";
 
 export interface ReplyKeyboardButton {
   text: string;
@@ -55,13 +67,22 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 
 const CANCEL_ROW: ReplyKeyboardButton[] = [{ text: CANCEL_LABEL }];
 
-export function promptForStep(
-  status: "awaiting_course" | "awaiting_class" | "awaiting_subject" | "awaiting_semester",
-  ctx: { course?: string; classLevel?: string; subject?: string } = {},
-): StepPrompt {
+export interface PromptContext {
+  course?: string;
+  classLevel?: string;
+  subject?: string;
+  semester?: string;
+  hasFile?: boolean;
+  hasSubstantialText?: boolean;
+}
+
+export function promptForStep(status: PendingSessionStatus, ctx: PromptContext = {}): StepPrompt {
+  const total = ctx.hasFile ? 4 : 5;
+  const summary = [ctx.course, ctx.classLevel, ctx.subject, ctx.semester].filter(Boolean).join(" · ");
+
   if (status === "awaiting_course") {
     return {
-      text: "1️⃣ Step 1 of 4 — Tap or type Course / Board:",
+      text: `1️⃣ Step 1 of ${total} — Tap or type Course / Board:`,
       replyMarkup: {
         keyboard: [...chunk(BOARDS.map((text) => ({ text })), 3), CANCEL_ROW],
         resize_keyboard: true,
@@ -72,7 +93,7 @@ export function promptForStep(
   }
   if (status === "awaiting_class") {
     return {
-      text: `Course: ${ctx.course}\n\n2️⃣ Step 2 of 4 — Tap or type Class:`,
+      text: `${summary}\n\n2️⃣ Step 2 of ${total} — Tap or type Class:`,
       replyMarkup: {
         keyboard: [...chunk(CLASS_LEVELS.map((text) => ({ text })), 3), CANCEL_ROW],
         resize_keyboard: true,
@@ -83,7 +104,7 @@ export function promptForStep(
   }
   if (status === "awaiting_subject") {
     return {
-      text: `Course: ${ctx.course} · ${ctx.classLevel}\n\n3️⃣ Step 3 of 4 — Tap or type Subject:`,
+      text: `${summary}\n\n3️⃣ Step 3 of ${total} — Tap or type Subject:`,
       replyMarkup: {
         keyboard: [...chunk(SUBJECTS.map((text) => ({ text })), 2), CANCEL_ROW],
         resize_keyboard: true,
@@ -92,13 +113,51 @@ export function promptForStep(
       },
     };
   }
+  if (status === "awaiting_semester") {
+    return {
+      text: `${summary}\n\n4️⃣ Step 4 of ${total} — Tap or type Semester / Term:`,
+      replyMarkup: {
+        keyboard: [...chunk(SEMESTERS.map((text) => ({ text })), 2), CANCEL_ROW],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Tap a semester or type one…",
+      },
+    };
+  }
+  if (status === "awaiting_mode") {
+    const rows: ReplyKeyboardButton[][] = [
+      [{ text: MODE_UPLOAD_LABEL }, { text: MODE_GENERATE_LABEL }],
+    ];
+    if (ctx.hasSubstantialText) rows.push([{ text: MODE_USE_TEXT_LABEL }]);
+    rows.push(CANCEL_ROW);
+    return {
+      text: `${summary}\n\n5️⃣ Step 5 of 5 — How would you like to add questions?`,
+      replyMarkup: {
+        keyboard: rows,
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Choose Upload PDF/Image or Generate by Topic…",
+      },
+    };
+  }
+  if (status === "awaiting_upload") {
+    return {
+      text: `${summary}\n\n📎 Send your PDF, photo/image, or paste your questions now:`,
+      replyMarkup: {
+        keyboard: [CANCEL_ROW],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: "Attach a PDF/image or paste questions…",
+      },
+    };
+  }
   return {
-    text: `Course: ${ctx.course} · ${ctx.classLevel} · ${ctx.subject}\n\n4️⃣ Step 4 of 4 — Tap or type Semester / Term:`,
+    text: `${summary}\n\n✨ Type the topic/chapter and number of questions to generate (e.g. "Matrices, 10 MCQs" or "Electrostatics, 5 questions"):`,
     replyMarkup: {
-      keyboard: [...chunk(SEMESTERS.map((text) => ({ text })), 2), CANCEL_ROW],
+      keyboard: [CANCEL_ROW],
       resize_keyboard: true,
       one_time_keyboard: true,
-      input_field_placeholder: "Tap a semester or type one…",
+      input_field_placeholder: 'e.g. "Quadratic Equations, 10 MCQs"',
     },
   };
 }
@@ -126,6 +185,9 @@ export interface StepTransition {
     class_level: string;
     subject: string;
     semester: string;
+    input_text: string;
+    file_id: string | null;
+    file_mime: string | null;
     status: TelegramSessionStatus;
   }>;
   nextStatus: TelegramSessionStatus;
@@ -133,40 +195,103 @@ export interface StepTransition {
 }
 
 /**
- * Advances a pending Telegram session one step (course -> class -> subject -> semester -> processing).
- * Returns null if the callback step does not match the session's current awaiting step.
+ * Advances a pending Telegram session one step:
+ * course -> class -> subject -> semester -> (processing if file already attached, else awaiting_mode -> awaiting_upload / awaiting_topic -> processing).
  */
 export function advanceSessionStep(
   currentStatus: TelegramSessionStatus,
   rawAnswer: string,
-  expectedStep?: "course" | "class" | "subject" | "semester",
+  options: {
+    expectedStep?: "course" | "class" | "subject" | "semester" | undefined;
+    hasFile?: boolean | undefined;
+    fileId?: string | undefined;
+    fileMime?: string | null | undefined;
+  } = {},
 ): StepTransition | null {
   const clean = rawAnswer.trim();
-  if (!clean) return null;
 
   if (currentStatus === "awaiting_course") {
-    if (expectedStep && expectedStep !== "course") return null;
+    if (!clean || (options.expectedStep && options.expectedStep !== "course")) return null;
     const course = normaliseBoard(clean, clean);
     return { patch: { course, status: "awaiting_class" }, nextStatus: "awaiting_class", readyToProcess: false };
   }
   if (currentStatus === "awaiting_class") {
-    if (expectedStep && expectedStep !== "class") return null;
+    if (!clean || (options.expectedStep && options.expectedStep !== "class")) return null;
     const class_level = normaliseClass(clean);
     return { patch: { class_level, status: "awaiting_subject" }, nextStatus: "awaiting_subject", readyToProcess: false };
   }
   if (currentStatus === "awaiting_subject") {
-    if (expectedStep && expectedStep !== "subject") return null;
+    if (!clean || (options.expectedStep && options.expectedStep !== "subject")) return null;
     const matched = SUBJECTS.find((s) => s.toLowerCase() === clean.toLowerCase()) ?? clean;
     return { patch: { subject: matched, status: "awaiting_semester" }, nextStatus: "awaiting_semester", readyToProcess: false };
   }
   if (currentStatus === "awaiting_semester") {
-    if (expectedStep && expectedStep !== "semester") return null;
+    if (!clean || (options.expectedStep && options.expectedStep !== "semester")) return null;
     const semester = /^n\/?a$|^none$|^skip$/i.test(clean) ? "" : clean;
-    return { patch: { semester, status: "processing" }, nextStatus: "processing", readyToProcess: true };
+    if (options.hasFile) {
+      return { patch: { semester, status: "processing" }, nextStatus: "processing", readyToProcess: true };
+    }
+    return { patch: { semester, status: "awaiting_mode" }, nextStatus: "awaiting_mode", readyToProcess: false };
+  }
+  if (currentStatus === "awaiting_mode") {
+    if (options.fileId) {
+      return {
+        patch: {
+          file_id: options.fileId,
+          file_mime: options.fileMime ?? null,
+          ...(clean ? { input_text: clean } : {}),
+          status: "processing",
+        },
+        nextStatus: "processing",
+        readyToProcess: true,
+      };
+    }
+    if (!clean) return null;
+    if (clean === MODE_UPLOAD_LABEL || /upload|pdf|image|photo/i.test(clean)) {
+      return { patch: { status: "awaiting_upload" }, nextStatus: "awaiting_upload", readyToProcess: false };
+    }
+    if (clean === MODE_GENERATE_LABEL || /generate|topic|own/i.test(clean)) {
+      return { patch: { status: "awaiting_topic" }, nextStatus: "awaiting_topic", readyToProcess: false };
+    }
+    if (clean === MODE_USE_TEXT_LABEL) {
+      return { patch: { status: "processing" }, nextStatus: "processing", readyToProcess: true };
+    }
+    // If user typed a topic directly instead of tapping a button, generate from it.
+    return {
+      patch: { input_text: `Generate fresh practice questions on topic: ${clean}`, status: "processing" },
+      nextStatus: "processing",
+      readyToProcess: true,
+    };
+  }
+  if (currentStatus === "awaiting_upload") {
+    if (!options.fileId && !clean) return null;
+    return {
+      patch: {
+        file_id: options.fileId ?? null,
+        file_mime: options.fileMime ?? null,
+        input_text: clean,
+        status: "processing",
+      },
+      nextStatus: "processing",
+      readyToProcess: true,
+    };
+  }
+  if (currentStatus === "awaiting_topic") {
+    if (!clean) return null;
+    return {
+      patch: {
+        file_id: null,
+        file_mime: null,
+        input_text: `Generate fresh practice questions on topic: ${clean}`,
+        status: "processing",
+      },
+      nextStatus: "processing",
+      readyToProcess: true,
+    };
   }
   return null;
 }
 
-export function isPendingStatus(status: string): status is "awaiting_course" | "awaiting_class" | "awaiting_subject" | "awaiting_semester" {
+export function isPendingStatus(status: string): status is PendingSessionStatus {
   return (PENDING_STATUSES as string[]).includes(status);
 }
