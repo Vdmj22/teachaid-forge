@@ -8,6 +8,7 @@ import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/s
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 import {
   advanceSessionStep,
+  extractRecentPresets,
   isCancelText,
   isPendingStatus,
   parseCallbackData,
@@ -541,8 +542,21 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           return Response.json({ ok: true });
         }
 
-        const step1 = promptForStep("awaiting_course", { hasFile: Boolean(fileId) });
-        const intro = fileId ? "📥 File received!" : "📚 Let's set up your question session!";
+        const { data: recentRows } = await supabaseAdmin
+          .from("telegram_sessions" as never)
+          .select("course, class_level, subject, semester")
+          .eq("chat_id", chatId)
+          .neq("course", "")
+          .neq("subject", "")
+          .order("created_at", { ascending: false })
+          .limit(20);
+        const presets = extractRecentPresets(
+          (recentRows ?? []) as Array<{ course?: string | null; class_level?: string | null; subject?: string | null; semester?: string | null }>,
+          3,
+        );
+
+        const step1 = promptForStep("awaiting_course", { hasFile: Boolean(fileId), presets });
+        const intro = fileId ? "📥 File received!" : "📚 Ready!";
         await reply(chatId, `${intro}\n\n${step1.text}`, step1.replyMarkup);
         return Response.json({ ok: true });
       },

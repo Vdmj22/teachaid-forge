@@ -40,6 +40,58 @@ export const CANCEL_LABEL = "❌ Cancel";
 export const MODE_UPLOAD_LABEL = "📎 Upload PDF / Image";
 export const MODE_GENERATE_LABEL = "✨ Generate by Topic";
 export const MODE_USE_TEXT_LABEL = "✅ Use my pasted text";
+export const PRESET_PREFIX = "⚡ ";
+
+export interface SessionPreset {
+  course: string;
+  classLevel: string;
+  subject: string;
+  semester: string;
+}
+
+export function formatPresetLabel(p: SessionPreset): string {
+  const parts = [p.course, p.classLevel, p.subject, p.semester].filter(Boolean);
+  return `${PRESET_PREFIX}${parts.join(" · ")}`;
+}
+
+export function parsePresetLabel(text: string): SessionPreset | null {
+  const clean = text.trim();
+  if (!clean.startsWith(PRESET_PREFIX)) return null;
+  const parts = clean
+    .slice(PRESET_PREFIX.length)
+    .split("·")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length < 3) return null;
+  const [course, classLevel, subject, semester = ""] = parts;
+  return {
+    course: normaliseBoard(course!, course!),
+    classLevel: normaliseClass(classLevel!),
+    subject: SUBJECTS.find((s) => s.toLowerCase() === subject!.toLowerCase()) ?? subject!,
+    semester: /^n\/?a$|^none$|^skip$/i.test(semester) ? "" : semester,
+  };
+}
+
+export function extractRecentPresets(
+  rows: Array<{ course?: string | null; class_level?: string | null; subject?: string | null; semester?: string | null }>,
+  limit = 3,
+): SessionPreset[] {
+  const seen = new Set<string>();
+  const out: SessionPreset[] = [];
+  for (const r of rows) {
+    const course = (r.course ?? "").trim();
+    const classLevel = (r.class_level ?? "").trim();
+    const subject = (r.subject ?? "").trim();
+    const semester = (r.semester ?? "").trim();
+    if (!course || !classLevel || !subject) continue;
+    const key = `${course}|${classLevel}|${subject}|${semester}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ course, classLevel, subject, semester });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 export interface ReplyKeyboardButton {
   text: string;
@@ -74,6 +126,7 @@ export interface PromptContext {
   semester?: string;
   hasFile?: boolean;
   hasSubstantialText?: boolean;
+  presets?: SessionPreset[];
 }
 
 export function promptForStep(status: PendingSessionStatus, ctx: PromptContext = {}): StepPrompt {
@@ -81,13 +134,17 @@ export function promptForStep(status: PendingSessionStatus, ctx: PromptContext =
   const summary = [ctx.course, ctx.classLevel, ctx.subject, ctx.semester].filter(Boolean).join(" · ");
 
   if (status === "awaiting_course") {
+    const presetRows: ReplyKeyboardButton[][] = (ctx.presets ?? []).map((p) => [{ text: formatPresetLabel(p) }]);
+    const hint = presetRows.length
+      ? "⚡ Tap a recent setup for 1-click start, or pick a new Course / Board:"
+      : `1️⃣ Step 1 of ${total} — Tap or type Course / Board:`;
     return {
-      text: `1️⃣ Step 1 of ${total} — Tap or type Course / Board:`,
+      text: hint,
       replyMarkup: {
-        keyboard: [...chunk(BOARDS.map((text) => ({ text })), 3), CANCEL_ROW],
+        keyboard: [...presetRows, ...chunk(BOARDS.map((text) => ({ text })), 3), CANCEL_ROW],
         resize_keyboard: true,
         one_time_keyboard: true,
-        input_field_placeholder: "Tap a course or type one…",
+        input_field_placeholder: presetRows.length ? "Tap a ⚡ preset or a course…" : "Tap a course or type one…",
       },
     };
   }
@@ -212,6 +269,21 @@ export function advanceSessionStep(
 
   if (currentStatus === "awaiting_course") {
     if (!clean || (options.expectedStep && options.expectedStep !== "course")) return null;
+    const preset = parsePresetLabel(clean);
+    if (preset) {
+      const nextStatus: TelegramSessionStatus = options.hasFile ? "processing" : "awaiting_mode";
+      return {
+        patch: {
+          course: preset.course,
+          class_level: preset.classLevel,
+          subject: preset.subject,
+          semester: preset.semester,
+          status: nextStatus,
+        },
+        nextStatus,
+        readyToProcess: Boolean(options.hasFile),
+      };
+    }
     const course = normaliseBoard(clean, clean);
     return { patch: { course, status: "awaiting_class" }, nextStatus: "awaiting_class", readyToProcess: false };
   }

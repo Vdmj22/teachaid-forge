@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   advanceSessionStep,
   CANCEL_LABEL,
+  extractRecentPresets,
+  formatPresetLabel,
   isCancelText,
   MODE_GENERATE_LABEL,
   MODE_UPLOAD_LABEL,
@@ -85,5 +87,27 @@ describe("Telegram guided session flow", () => {
         expect(flat).toContain(CANCEL_LABEL);
       }
     }
+  });
+
+  it("supports 1-click recent presets to skip Course/Class/Subject/Semester", () => {
+    const presets = extractRecentPresets([
+      { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1" },
+      { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1" },
+      { course: "CBSE", class_level: "Class 10", subject: "Science", semester: "" },
+    ]);
+    expect(presets).toHaveLength(2);
+    const label = formatPresetLabel(presets[0]!);
+    expect(label).toBe("⚡ CUET · Class 12 · Mathematics · Semester 1");
+
+    const withoutFile = advanceSessionStep("awaiting_course", label, { hasFile: false });
+    expect(withoutFile).toEqual({
+      patch: { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1", status: "awaiting_mode" },
+      nextStatus: "awaiting_mode",
+      readyToProcess: false,
+    });
+
+    const withFile = advanceSessionStep("awaiting_course", label, { hasFile: true });
+    expect(withFile?.readyToProcess).toBe(true);
+    expect(withFile?.nextStatus).toBe("processing");
   });
 });
