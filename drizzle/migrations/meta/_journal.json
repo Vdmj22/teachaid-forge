@@ -64,6 +64,13 @@
       "when": 1796538600000,
       "tag": "0008_harden_rls_and_telegram",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796539800000,
+      "tag": "0009_telegram_sessions",
+      "breakpoints": true
     }
   ]
 }

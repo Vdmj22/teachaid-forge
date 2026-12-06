@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
+import { TelegramSessionsCard } from "@/components/TelegramSessionsCard";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
 import { SUBJECTS } from "@/lib/types";
@@ -178,6 +179,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
       </div>
 
       {isAdmin && <TelegramCard schoolId={school.id} />}
+      {isAdmin && <TelegramSessionsCard schoolId={school.id} />}
 
       {localCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">

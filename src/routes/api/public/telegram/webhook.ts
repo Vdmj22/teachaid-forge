@@ -6,11 +6,39 @@ import { BOARDS, normaliseBoard } from "@/lib/types";
 import { similarity } from "@/lib/similarity";
 import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/syllabus";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
+import {
+  advanceSessionStep,
+  isPendingStatus,
+  parseCallbackData,
+  PENDING_STATUSES,
+  promptForStep,
+  type InlineButton,
+  type TelegramSessionStatus,
+} from "@/lib/telegram-session";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
 const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024;
 const GEMINI_TOTAL_BUDGET_MS = 50_000;
+
+interface TelegramSessionRow {
+  id: string;
+  school_id: string;
+  chat_id: number;
+  telegram_username: string;
+  status: TelegramSessionStatus;
+  input_text: string;
+  file_id: string | null;
+  file_mime: string | null;
+  course: string;
+  class_level: string;
+  subject: string;
+  semester: string;
+  import_batch: string;
+  saved_count: number;
+  skipped_count: number;
+  error_message: string | null;
+}
 
 function secretFor(key: string) {
   return createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
@@ -26,11 +54,22 @@ function headers() {
     "Content-Type": "application/json",
   };
 }
-async function reply(chatId: number, text: string) {
+async function reply(chatId: number, text: string, replyMarkup?: { inline_keyboard: InlineButton[][] }) {
   await fetch(`${GATEWAY}/sendMessage`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000) }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: text.slice(0, 4000),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    }),
+  }).catch(() => undefined);
+}
+async function answerCallback(callbackQueryId: string, text?: string) {
+  await fetch(`${GATEWAY}/answerCallbackQuery`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) }),
   }).catch(() => undefined);
 }
 async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: string }> {
@@ -71,13 +110,22 @@ Marks: retain marks printed in the source or specified by the teacher (including
 questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium or Hard.
 If a question needs a figure (geometry, graphs, circuits, diagrams), set figureDescription and put a complete, clean, black-on-white printable <svg> (viewBox set, labelled points, no external refs) in "svg"; else empty strings.
 If the teacher only gives notes/topic, generate fresh, varied questions from them. If the teacher's message says a number of questions, follow it.
-Infer subject (e.g. Mathematics), classLevel (e.g. "Class 10"), board/exam (${BOARDS.join(", ")}; default CBSE only if neither source nor caption identifies the exam). Preserve exam, class, subject and year for each question; do not relabel CUET/JEE/NEET as CBSE.
+STRICT METADATA RULE: The teacher has explicitly selected Course/Board, Class, Subject, and Semester below. You MUST stay strictly within that Course/Board, Class, Subject, and Semester; do NOT switch to another course, class, or subject, and set board/classLevel/subject on every question to match.
 Return JSON only: {"subject":"","classLevel":"","board":"","sourceQuestionCount":null,"questions":[{"board":"","subject":"","classLevel":"","content":"","options":[],"questionType":"","marks":1,"difficulty":"","chapter":"","topic":"","year":"","answer":"","solution":"","figureDescription":"","svg":""}]}`;
 
-async function gemini(text: string, img?: { mime: string; b64: string }) {
+async function gemini(
+  text: string,
+  meta: { course: string; classLevel: string; subject: string; semester: string },
+  img?: { mime: string; b64: string },
+) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
-  const parts: unknown[] = [{ text: `${PROMPT}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
+  const locked = `Selected metadata (LOCKED — must use these exact values):
+- Course/Board: ${meta.course} (${BOARDS.join(", ")} or custom)
+- Class: ${meta.classLevel}
+- Subject: ${meta.subject}
+- Semester/Term: ${meta.semester || "Not specified"}`;
+  const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
   if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let lastErr = "Gemini request failed.";
@@ -118,8 +166,159 @@ async function gemini(text: string, img?: { mime: string; b64: string }) {
 
 const HELP = `ExamForge bot 📚
 1) Link once: send  /link YOURCODE  (code is in ExamForge → School → Telegram bot).
-2) Then send notes, a question list, or a photo of a paper (add a caption like "Class 10 Maths, 10 questions").
-I'll create CBSE-style questions with diagrams and save them to your Question Bank.`;
+2) Send notes, a question list, or a photo/PDF of a paper.
+3) I'll ask you to confirm Course → Class → Subject → Semester before solving and saving to your Question Bank.
+Send /cancel anytime to cancel a pending step.`;
+
+async function executeSession(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabaseAdmin: any,
+  session: TelegramSessionRow,
+  schoolCreatedBy: string,
+) {
+  const label = [session.course, session.class_level, session.subject, session.semester].filter(Boolean).join(" · ");
+  await reply(session.chat_id, `⏳ Solving & saving for ${label}…`);
+
+  try {
+    const img = session.file_id ? await downloadPhoto(session.file_id) : undefined;
+    if (!img && !session.input_text.trim()) {
+      throw new Error("No text or photo found in this session.");
+    }
+    const out = await gemini(
+      session.input_text,
+      {
+        course: session.course,
+        classLevel: session.class_level,
+        subject: session.subject,
+        semester: session.semester,
+      },
+      img,
+    );
+
+    const now = new Date();
+    const batch = `telegram-${session.id}`;
+    const lockedBoard = normaliseBoard(session.course, session.course);
+    const lockedClass = normaliseClass(session.class_level);
+    const lockedSubject = session.subject;
+    const lockedSemester = session.semester;
+
+    const [{ data: existing }, { data: customRows }] = await Promise.all([
+      supabaseAdmin
+        .from("questions")
+        .select("content")
+        .eq("school_id", session.school_id)
+        .eq("subject", lockedSubject)
+        .limit(5000),
+      supabaseAdmin.from("syllabus_chapters").select("*").eq("school_id", session.school_id),
+    ]);
+
+    const customChapters: Chapter[] = (customRows ?? []).map((r: Record<string, unknown>) => ({
+      key: `custom-${String(r["id"])}`,
+      board: String(r["board"] ?? ""),
+      classLevel: String(r["class_level"] ?? ""),
+      subject: String(r["subject"] ?? ""),
+      session: String(r["session"] ?? ""),
+      number: Number(r["number"] ?? 0),
+      name: String(r["name"] ?? ""),
+      topics: Array.isArray(r["topics"]) ? (r["topics"] as string[]) : [],
+      custom: true,
+    }));
+
+    const pool = ((existing ?? []) as { content: string }[]).map((e) => e.content);
+    const seen = new Set(pool.map((c) => normaliseText(c)));
+    let skipped = 0;
+    const skippedTitles: string[] = [];
+    const fresh = out.questions.filter((q) => {
+      if (!q.content?.trim()) return false;
+      const k = normaliseText(q.content);
+      if (seen.has(k) || pool.some((c) => similarity(c, q.content) >= 0.7)) {
+        skipped++;
+        skippedTitles.push(q.content.slice(0, 60));
+        return false;
+      }
+      seen.add(k);
+      pool.push(q.content);
+      return true;
+    });
+
+    if (!fresh.length && skipped) {
+      await supabaseAdmin
+        .from("telegram_sessions")
+        .update({ status: "completed", import_batch: batch, saved_count: 0, skipped_count: skipped, error_message: null })
+        .eq("id", session.id);
+      await reply(
+        session.chat_id,
+        `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`,
+      );
+      return;
+    }
+
+    const chapterList = chaptersFor(lockedBoard, lockedClass, lockedSubject, customChapters);
+    const rows = fresh.map((q) => {
+      const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
+      const okSvg = svg.startsWith("<svg") && svg.length < 60000;
+      const matched = matchChapter(q.chapter ?? "", null, chapterList);
+      const tags = lockedSemester ? ["telegram", lockedSemester] : ["telegram"];
+      return {
+        school_id: session.school_id,
+        created_by: schoolCreatedBy,
+        content: q.content,
+        options: Array.isArray(q.options) ? q.options : [],
+        question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
+        marks: Math.max(1, Math.round(Number(q.marks) || 1)),
+        difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
+        subject: lockedSubject,
+        class_level: lockedClass,
+        board: lockedBoard,
+        syllabus: lockedSemester,
+        chapter: matched?.name ?? (q.chapter ?? ""),
+        chapter_key: matched?.key ?? "",
+        topic: q.topic ?? "",
+        year: q.year ?? "",
+        answer: normaliseMcqAnswer(q.answer, q.options) || null,
+        solution: q.solution || null,
+        figure_description: q.figureDescription ?? "",
+        diagram_data_url: okSvg ? svgToDataUrl(svg) : null,
+        diagram_mime_type: okSvg ? "image/svg+xml" : null,
+        source: "Telegram",
+        import_batch: batch,
+        tags,
+      };
+    });
+
+    if (!rows.length) throw new Error("No questions could be created from this message.");
+    const { error } = await supabaseAdmin.from("questions").insert(rows as never);
+    if (error) throw new Error(error.message);
+
+    await supabaseAdmin
+      .from("telegram_sessions")
+      .update({
+        status: "completed",
+        import_batch: batch,
+        saved_count: rows.length,
+        skipped_count: skipped,
+        error_message: null,
+      })
+      .eq("id", session.id);
+
+    const diagrams = rows.filter((r) => r.diagram_data_url).length;
+    const missing = rows.filter((r) => r.figure_description && !r.diagram_data_url).length;
+    const lines = rows
+      .slice(0, 15)
+      .map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
+    await reply(
+      session.chat_id,
+      `✅ Saved ${rows.length} questions${skipped ? `, ${skipped} skipped (already in bank)` : ""}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${label}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nRecorded in Admin Portal → School → Telegram sessions.${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "unknown";
+    await supabaseAdmin
+      .from("telegram_sessions")
+      .update({ status: "failed", error_message: msg })
+      .eq("id", session.id);
+    await reply(session.chat_id, `❌ Error: ${msg}`);
+  }
+}
 
 export const Route = createFileRoute("/api/public/telegram/webhook")({
   server: {
@@ -131,18 +330,98 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           return new Response("Unauthorized", { status: 401 });
         }
         let update: {
-          message?: { chat?: { id: number }; from?: { username?: string }; text?: string; caption?: string; photo?: { file_id: string }[]; document?: { file_id: string; mime_type?: string } };
+          message?: {
+            chat?: { id: number };
+            from?: { username?: string };
+            text?: string;
+            caption?: string;
+            photo?: { file_id: string }[];
+            document?: { file_id: string; mime_type?: string };
+          };
+          callback_query?: {
+            id: string;
+            data?: string;
+            from?: { username?: string };
+            message?: { chat?: { id: number } };
+          };
         };
         try {
           update = (await request.json()) as typeof update;
         } catch {
           return new Response("Invalid JSON", { status: 400 });
         }
+
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+        // 1. Handle inline keyboard button taps (Course -> Class -> Subject -> Semester / Cancel).
+        const cb = update.callback_query;
+        if (cb) {
+          const chatId = cb.message?.chat?.id;
+          const parsed = parseCallbackData(cb.data ?? "");
+          if (!chatId || !parsed) {
+            await answerCallback(cb.id);
+            return Response.json({ ok: true });
+          }
+
+          const { data: pending } = await supabaseAdmin
+            .from("telegram_sessions" as never)
+            .select("*")
+            .eq("chat_id", chatId)
+            .in("status", PENDING_STATUSES)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          const session = pending as TelegramSessionRow | null;
+          if (!session) {
+            await answerCallback(cb.id, "No active session. Send content to start.");
+            return Response.json({ ok: true });
+          }
+
+          if (parsed.kind === "cancel") {
+            await supabaseAdmin.from("telegram_sessions" as never).update({ status: "cancelled" } as never).eq("id", session.id);
+            await answerCallback(cb.id, "Cancelled");
+            await reply(chatId, "❌ Cancelled. Send new notes or a photo whenever you're ready.");
+            return Response.json({ ok: true });
+          }
+
+          const transition = advanceSessionStep(session.status, parsed.value, parsed.step);
+          if (!transition) {
+            await answerCallback(cb.id, "Please answer the latest prompt.");
+            return Response.json({ ok: true });
+          }
+
+          await answerCallback(cb.id, parsed.value);
+          const { data: updated } = await supabaseAdmin
+            .from("telegram_sessions" as never)
+            .update(transition.patch as never)
+            .eq("id", session.id)
+            .select("*")
+            .single();
+
+          const nextSession = (updated ?? { ...session, ...transition.patch }) as TelegramSessionRow;
+
+          if (!transition.readyToProcess && isPendingStatus(transition.nextStatus)) {
+            const p = promptForStep(transition.nextStatus, {
+              course: nextSession.course,
+              classLevel: nextSession.class_level,
+              subject: nextSession.subject,
+            });
+            await reply(chatId, p.text, p.replyMarkup);
+            return Response.json({ ok: true });
+          }
+
+          const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", nextSession.school_id).single();
+          if (!school) return Response.json({ ok: true });
+          await executeSession(supabaseAdmin, nextSession, school.created_by);
+          return Response.json({ ok: true });
+        }
+
+        // 2. Handle regular messages (commands, step answers, or new content).
         const msg = update.message;
         const chatId = msg?.chat?.id;
         if (!msg || !chatId) return Response.json({ ok: true });
 
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const text = (msg.text ?? msg.caption ?? "").trim();
 
         if (/^\/(start|help)\b/.test(text) && !/^\/start\s+\S/.test(text)) {
@@ -155,7 +434,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
           if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
-          await reply(chatId, `✅ Linked to ${school.name}. Now send notes or a photo.`);
+          await reply(chatId, `✅ Linked to ${school.name}. Now send notes or a photo — I'll ask Course, Class, Subject, and Semester before saving.`);
           return Response.json({ ok: true });
         }
 
@@ -164,94 +443,89 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", linkRow.school_id).single();
         if (!school) return Response.json({ ok: true });
 
-        await reply(chatId, "⏳ Working on it…");
-        try {
-          const fileId = msg.photo?.length ? msg.photo[msg.photo.length - 1]?.file_id : msg.document && /image|pdf/.test(msg.document.mime_type ?? "") ? msg.document.file_id : undefined;
-          const img = fileId ? await downloadPhoto(fileId) : undefined;
-          if (!img && !text) { await reply(chatId, "Send text or a photo."); return Response.json({ ok: true }); }
-          const out = await gemini(text, img);
-          const now = new Date();
-          const batch = `telegram-${now.toISOString()}`;
-
-          const subjects = Array.from(
-            new Set(out.questions.map((q) => q.subject || out.subject || "Mathematics").filter(Boolean)),
-          );
-          let existingQuery = supabaseAdmin.from("questions").select("content").eq("school_id", school.id);
-          if (subjects.length > 0 && subjects.length <= 5) {
-            existingQuery = existingQuery.in("subject", subjects);
-          }
-          const [{ data: existing }, { data: customRows }] = await Promise.all([
-            existingQuery.limit(5000),
-            supabaseAdmin.from("syllabus_chapters").select("*").eq("school_id", school.id),
-          ]);
-
-          const customChapters: Chapter[] = (customRows ?? []).map((r) => ({
-            key: `custom-${r.id}`,
-            board: r.board,
-            classLevel: r.class_level,
-            subject: r.subject,
-            session: r.session,
-            number: r.number,
-            name: r.name,
-            topics: r.topics ?? [],
-            custom: true,
-          }));
-
-          const pool = (existing ?? []).map((e: { content: string }) => e.content);
-          const seen = new Set(pool.map((c) => normaliseText(c)));
-          let skipped = 0;
-          const skippedTitles: string[] = [];
-          const fresh = out.questions.filter((q) => {
-            if (!q.content?.trim()) return false;
-            const k = normaliseText(q.content);
-            // Skip exact copies and near-copies (same question, slightly reworded).
-            if (seen.has(k) || pool.some((c) => similarity(c, q.content) >= 0.7)) { skipped++; skippedTitles.push(q.content.slice(0, 60)); return false; }
-            seen.add(k); pool.push(q.content); return true;
-          });
-          if (!fresh.length && skipped) { await reply(chatId, `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`); return Response.json({ ok: true }); }
-          const rows = fresh.map((q) => {
-            const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
-            const okSvg = svg.startsWith("<svg") && svg.length < 60000;
-            const board = normaliseBoard(q.board, out.board);
-            const subject = q.subject || out.subject || "Mathematics";
-            const classLevel = normaliseClass(q.classLevel || out.classLevel || "Class 10");
-            const matched = matchChapter(q.chapter ?? "", null, chaptersFor(board, classLevel, subject, customChapters));
-            return {
-              school_id: school.id,
-              created_by: school.created_by,
-              content: q.content,
-              options: Array.isArray(q.options) ? q.options : [],
-              question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
-              marks: Math.max(1, Math.round(Number(q.marks) || 1)),
-              difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
-              subject,
-              class_level: classLevel,
-              board,
-              chapter: matched?.name ?? (q.chapter ?? ""),
-              chapter_key: matched?.key ?? "",
-              topic: q.topic ?? "",
-              year: q.year ?? "",
-              answer: normaliseMcqAnswer(q.answer, q.options) || null,
-              solution: q.solution || null,
-              figure_description: q.figureDescription ?? "",
-              diagram_data_url: okSvg ? svgToDataUrl(svg) : null,
-              diagram_mime_type: okSvg ? "image/svg+xml" : null,
-              source: "Telegram",
-              import_batch: batch,
-              tags: ["telegram"],
-            };
-          });
-          if (!rows.length) throw new Error("No questions could be created from this message.");
-          const { error } = await supabaseAdmin.from("questions").insert(rows as never);
-          if (error) throw new Error(error.message);
-          const diagrams = rows.filter((r) => r.diagram_data_url).length;
-          const missing = rows.filter((r) => r.figure_description && !r.diagram_data_url).length;
-          const lines = rows.slice(0, 15).map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
-          await reply(chatId,
-            `✅ Saved ${rows.length} questions${skipped ? `, ${skipped} skipped (already in bank)` : ""}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${out.board || "CBSE"} · ${out.classLevel} · ${out.subject}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nCheck them in Question Bank (filter: Source = Telegram).${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`);
-        } catch (e) {
-          await reply(chatId, `❌ Error: ${e instanceof Error ? e.message : "unknown"}`);
+        if (/^\/cancel\b/i.test(text)) {
+          await supabaseAdmin
+            .from("telegram_sessions" as never)
+            .update({ status: "cancelled" } as never)
+            .eq("chat_id", chatId)
+            .in("status", PENDING_STATUSES);
+          await reply(chatId, "❌ Cancelled. Send new notes or a photo whenever you're ready.");
+          return Response.json({ ok: true });
         }
+
+        const fileId = msg.photo?.length
+          ? msg.photo[msg.photo.length - 1]?.file_id
+          : msg.document && /image|pdf/.test(msg.document.mime_type ?? "")
+            ? msg.document.file_id
+            : undefined;
+        const fileMime = msg.photo?.length ? "image/jpeg" : (msg.document?.mime_type ?? null);
+
+        // If user has a pending step and sent a plain text reply (no file), treat it as the answer to the current step.
+        if (!fileId && text) {
+          const { data: pending } = await supabaseAdmin
+            .from("telegram_sessions" as never)
+            .select("*")
+            .eq("chat_id", chatId)
+            .in("status", PENDING_STATUSES)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          const session = pending as TelegramSessionRow | null;
+          if (session) {
+            const transition = advanceSessionStep(session.status, text);
+            if (transition) {
+              const { data: updated } = await supabaseAdmin
+                .from("telegram_sessions" as never)
+                .update(transition.patch as never)
+                .eq("id", session.id)
+                .select("*")
+                .single();
+              const nextSession = (updated ?? { ...session, ...transition.patch }) as TelegramSessionRow;
+              if (!transition.readyToProcess && isPendingStatus(transition.nextStatus)) {
+                const p = promptForStep(transition.nextStatus, {
+                  course: nextSession.course,
+                  classLevel: nextSession.class_level,
+                  subject: nextSession.subject,
+                });
+                await reply(chatId, p.text, p.replyMarkup);
+                return Response.json({ ok: true });
+              }
+              await executeSession(supabaseAdmin, nextSession, school.created_by);
+              return Response.json({ ok: true });
+            }
+          }
+        }
+
+        if (!fileId && !text) {
+          await reply(chatId, "Send text, a photo, or a PDF.");
+          return Response.json({ ok: true });
+        }
+
+        // Start a brand-new session: cancel any older unfinished prompt for this chat, record the content, and ask Step 1 (Course).
+        await supabaseAdmin
+          .from("telegram_sessions" as never)
+          .update({ status: "cancelled" } as never)
+          .eq("chat_id", chatId)
+          .in("status", PENDING_STATUSES);
+
+        const { error: insertErr } = await supabaseAdmin.from("telegram_sessions" as never).insert({
+          school_id: school.id,
+          chat_id: chatId,
+          telegram_username: msg.from?.username ?? "",
+          status: "awaiting_course",
+          input_text: text,
+          file_id: fileId ?? null,
+          file_mime: fileMime,
+        } as never);
+
+        if (insertErr) {
+          await reply(chatId, `❌ Could not start session: ${insertErr.message}`);
+          return Response.json({ ok: true });
+        }
+
+        const step1 = promptForStep("awaiting_course");
+        await reply(chatId, `📥 Content received!\n\n${step1.text}`, step1.replyMarkup);
         return Response.json({ ok: true });
       },
     },
