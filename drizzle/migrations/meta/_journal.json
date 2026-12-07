@@ -71,6 +71,13 @@
       "when": 1796539800000,
       "tag": "0009_telegram_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796652838329,
+      "tag": "0010_telegram_multi_image_batches",
+      "breakpoints": true
     }
   ]
 }

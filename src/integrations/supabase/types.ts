@@ -393,6 +393,39 @@ export type Database = {
           },
         ]
       }
+      telegram_session_files: {
+        Row: {
+          file_id: string
+          file_size: number
+          message_id: number
+          mime_type: string
+          session_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          file_id: string
+          file_size?: number
+          message_id: number
+          mime_type: string
+          session_id: string
+        }
+        Update: {
+          file_id?: string
+          file_size?: number
+          message_id?: number
+          mime_type?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "telegram_session_files_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "telegram_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       telegram_sessions: {
         Row: {
           chat_id: number
@@ -479,6 +512,7 @@ export type Database = {
         Args: { _school: string; _subject: string }
         Returns: boolean
       }
+      claim_telegram_upload: { Args: { _chat: number }; Returns: Json }
       create_school: { Args: { _name: string }; Returns: string }
       get_school_telegram_code: { Args: { _school: string }; Returns: string }
       is_school_admin: { Args: { _school: string }; Returns: boolean }
@@ -498,6 +532,18 @@ export type Database = {
         Returns: string
       }
       my_school_id: { Args: Record<PropertyKey, never>; Returns: string }
+      queue_telegram_file: {
+        Args: {
+          _caption?: string
+          _chat: number
+          _file: string
+          _message: number
+          _mime: string
+          _size: number
+          _username?: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       school_role: "admin" | "teacher" | "parent"

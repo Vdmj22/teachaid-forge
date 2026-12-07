@@ -1,5 +1,6 @@
 import { BOARDS, CLASS_LEVELS, SUBJECTS, normaliseBoard } from "./types";
 import { normaliseClass } from "./syllabus";
+import { TELEGRAM_PDF_GUIDANCE, UPLOAD_DONE_LABEL } from "./telegram-upload";
 
 export type PendingSessionStatus =
   | "awaiting_course"
@@ -203,9 +204,9 @@ export function promptForStep(status: PendingSessionStatus, ctx: PromptContext =
   }
   if (status === "awaiting_upload") {
     return {
-      text: `${summary}\n\n📎 Send your PDF, photo/image, or paste your questions now:`,
+      text: `${summary}\n\n📎 Send up to 10 images together as an album or separately, or one PDF. When all files have arrived, tap “${UPLOAD_DONE_LABEL}” or send /done.\n\n${TELEGRAM_PDF_GUIDANCE}`,
       replyMarkup: {
-        keyboard: [CANCEL_ROW],
+        keyboard: [[{ text: UPLOAD_DONE_LABEL }], CANCEL_ROW],
         resize_keyboard: true,
         one_time_keyboard: true,
         input_field_placeholder: "Attach a PDF/image or paste questions…",
@@ -268,15 +269,17 @@ export function advanceSessionStep(
     hasFile?: boolean | undefined;
     fileId?: string | undefined;
     fileMime?: string | null | undefined;
+    collectFiles?: boolean;
   } = {},
 ): StepTransition | null {
   const clean = rawAnswer.trim();
+  const attachedStatus: TelegramSessionStatus = options.collectFiles ? "awaiting_upload" : "processing";
 
   if (currentStatus === "awaiting_course") {
     if (!clean || (options.expectedStep && options.expectedStep !== "course")) return null;
     const preset = parsePresetLabel(clean);
     if (preset) {
-      const nextStatus: TelegramSessionStatus = options.hasFile ? "processing" : "awaiting_mode";
+      const nextStatus: TelegramSessionStatus = options.hasFile ? attachedStatus : "awaiting_mode";
       return {
         patch: {
           course: preset.course,
@@ -286,7 +289,7 @@ export function advanceSessionStep(
           status: nextStatus,
         },
         nextStatus,
-        readyToProcess: Boolean(options.hasFile),
+        readyToProcess: nextStatus === "processing",
       };
     }
     const course = normaliseBoard(clean, clean);
@@ -303,18 +306,18 @@ export function advanceSessionStep(
     if (requiresSemester(options.course ?? "")) {
       return { patch: { subject: matched, status: "awaiting_semester" }, nextStatus: "awaiting_semester", readyToProcess: false };
     }
-    const nextStatus: TelegramSessionStatus = options.hasFile ? "processing" : "awaiting_mode";
+    const nextStatus: TelegramSessionStatus = options.hasFile ? attachedStatus : "awaiting_mode";
     return {
       patch: { subject: matched, semester: "", status: nextStatus },
       nextStatus,
-      readyToProcess: Boolean(options.hasFile),
+      readyToProcess: nextStatus === "processing",
     };
   }
   if (currentStatus === "awaiting_semester") {
     if (!clean || (options.expectedStep && options.expectedStep !== "semester")) return null;
     const semester = /^n\/?a$|^none$|^skip$/i.test(clean) ? "" : clean;
     if (options.hasFile) {
-      return { patch: { semester, status: "processing" }, nextStatus: "processing", readyToProcess: true };
+      return { patch: { semester, status: attachedStatus }, nextStatus: attachedStatus, readyToProcess: attachedStatus === "processing" };
     }
     return { patch: { semester, status: "awaiting_mode" }, nextStatus: "awaiting_mode", readyToProcess: false };
   }

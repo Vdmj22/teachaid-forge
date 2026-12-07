@@ -6,6 +6,7 @@ import { BOARDS, normaliseBoard } from "@/lib/types";
 import { similarity } from "@/lib/similarity";
 import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/syllabus";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
+import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
 import {
   advanceSessionStep,
   extractRecentPresets,
@@ -20,7 +21,7 @@ import {
 
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
-const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = MAX_TELEGRAM_UPLOAD_BYTES;
 const GEMINI_TOTAL_BUDGET_MS = 50_000;
 
 interface TelegramSessionRow {
@@ -74,7 +75,7 @@ async function answerCallback(callbackQueryId: string, text?: string) {
     body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) }),
   }).catch(() => undefined);
 }
-async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: string }> {
+async function downloadPhoto(fileId: string, expectedMime?: string | null): Promise<{ mime: string; b64: string; bytes: number }> {
   const r = await fetch(`${GATEWAY}/getFile`, {
     method: "POST",
     headers: headers(),
@@ -101,8 +102,8 @@ async function downloadPhoto(fileId: string): Promise<{ mime: string; b64: strin
   if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
     throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
   }
-  const mime = path.endsWith(".png") ? "image/png" : path.endsWith(".pdf") ? "application/pdf" : "image/jpeg";
-  return { mime, b64: buf.toString("base64") };
+  const mime = expectedMime || (path.endsWith(".png") ? "image/png" : path.endsWith(".pdf") ? "application/pdf" : "image/jpeg");
+  return { mime, b64: buf.toString("base64"), bytes: buf.byteLength };
 }
 
 const PROMPT = `You are a school and entrance-exam question-bank editor. From the teacher's content (text and/or photo), produce exam questions.
@@ -118,7 +119,7 @@ Return JSON only: {"subject":"","classLevel":"","board":"","sourceQuestionCount"
 async function gemini(
   text: string,
   meta: { course: string; classLevel: string; subject: string; semester: string },
-  img?: { mime: string; b64: string },
+  images: Array<{ mime: string; b64: string }> = [],
 ) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
@@ -127,8 +128,8 @@ async function gemini(
 - Class: ${meta.classLevel}
 - Subject: ${meta.subject}
 - Semester/Term: ${meta.semester || "Not specified"}`;
-  const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nTeacher content:\n${text || "(see attached photo)"}` }];
-  if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
+  const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nAttached files: ${images.length}. Treat every attached image as a page of the same upload, in attachment order. Count and extract questions across ALL pages.\n\nTeacher content:\n${text || "(see attached files)"}` }];
+  for (const img of images) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let lastErr = "Gemini request failed.";
   const deadline = Date.now() + GEMINI_TOTAL_BUDGET_MS;
@@ -168,8 +169,9 @@ async function gemini(
 
 const HELP = `ExamForge bot 📚
 1) Link once: send  /link YOURCODE  (code is in ExamForge → School → Telegram bot).
-2) Send notes, a question list, or a photo/PDF of a paper.
-3) I'll ask you to confirm Course → Class → Subject → Semester before solving and saving to your Question Bank.
+2) Send notes, a question list, up to 10 images as an album, or one PDF.
+3) Confirm Course → Class → Subject → Semester, then send /done when all files have arrived. Photos are kept together until you confirm.
+${TELEGRAM_PDF_GUIDANCE}
 Send /cancel anytime to cancel a pending step.`;
 
 async function executeSession(
@@ -182,8 +184,19 @@ async function executeSession(
   await reply(session.chat_id, `⏳ Solving & saving for ${label}…`, { remove_keyboard: true });
 
   try {
-    const img = session.file_id ? await downloadPhoto(session.file_id) : undefined;
-    if (!img && !session.input_text.trim()) {
+    const { data: attachments, error: attachmentError } = await supabaseAdmin
+      .from("telegram_session_files").select("file_id,mime_type,file_size,message_id").eq("session_id", session.id).order("message_id");
+    if (attachmentError) throw new Error("Could not load your uploaded files. Please try again.");
+    const files: Array<{ file_id: string; mime_type: string; file_size: number }> = attachments?.length
+      ? attachments
+      : session.file_id ? [{ file_id: session.file_id, mime_type: session.file_mime || "image/jpeg", file_size: 0 }] : [];
+    const images: Array<{ mime: string; b64: string; bytes: number }> = [];
+    if (files.length) validateUploadBatch(files.map((file) => ({ mime: file.mime_type, bytes: file.file_size })));
+    for (const file of files) {
+      images.push(await downloadPhoto(file.file_id, file.mime_type));
+      validateUploadBatch(images);
+    }
+    if (!images.length && !session.input_text.trim()) {
       throw new Error("No text or photo found in this session.");
     }
     const out = await gemini(
@@ -194,7 +207,7 @@ async function executeSession(
         subject: session.subject,
         semester: session.semester,
       },
-      img,
+      images,
     );
 
     const now = new Date();
@@ -333,12 +346,13 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         }
         let update: {
           message?: {
+            message_id?: number;
             chat?: { id: number };
             from?: { username?: string };
             text?: string;
             caption?: string;
-            photo?: { file_id: string }[];
-            document?: { file_id: string; mime_type?: string };
+            photo?: { file_id: string; file_size?: number }[];
+            document?: { file_id: string; mime_type?: string; file_size?: number };
           };
           callback_query?: {
             id: string;
@@ -391,6 +405,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             expectedStep: parsed.step,
             course: session.course,
             hasFile: Boolean(session.file_id),
+            collectFiles: true,
           });
           if (!transition) {
             await answerCallback(cb.id, "Please answer the latest prompt.");
@@ -470,6 +485,41 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         const fileMime = msg.photo?.length ? "image/jpeg" : (msg.document?.mime_type ?? null);
         const isNewCmd = /^\/new\b/i.test(text);
 
+        // Album messages arrive concurrently: the database appends them under a chat lock.
+        if (fileId) {
+          const parsedUpload = TelegramUploadUpdate.safeParse(update);
+          if (!parsedUpload.success) return new Response("Invalid upload", { status: 400 });
+          const upload = parsedUpload.data.message;
+          const size = upload.photo?.at(-1)?.file_size ?? upload.document?.file_size ?? 0;
+          const { data: queued, error } = await supabaseAdmin.rpc("queue_telegram_file", {
+            _chat: chatId, _message: upload.message_id, _file: fileId,
+            _mime: fileMime ?? "image/jpeg", _size: size, _caption: text, _username: msg.from?.username ?? "",
+          });
+          if (error) {
+            await reply(chatId, `❌ ${error.message}`);
+            return Response.json({ ok: true });
+          }
+          const result = queued as unknown as { session: TelegramSessionRow; count: number; created: boolean; duplicate: boolean };
+          if (result.duplicate) return Response.json({ ok: true });
+          if (result.created) {
+            const p = promptForStep("awaiting_course", { hasFile: true });
+            await reply(chatId, `📥 Upload started. Send all images, complete the choices below, then /done.\n\n${p.text}`, p.replyMarkup);
+          } else {
+            await reply(chatId, `📥 ${result.count} file${result.count === 1 ? "" : "s"} received. ${result.session.status === "awaiting_upload" ? "Send /done when all files have arrived." : "Finish the current Course/Class/Subject choices, then send /done."}`);
+          }
+          return Response.json({ ok: true });
+        }
+
+        if (isUploadDone(text)) {
+          const { data: claimed, error } = await supabaseAdmin.rpc("claim_telegram_upload", { _chat: chatId });
+          if (error || !claimed) {
+            await reply(chatId, "No upload is ready. Finish Course/Class/Subject choices and attach your files first. If already processing, please wait.");
+            return Response.json({ ok: true });
+          }
+          await executeSession(supabaseAdmin, claimed as unknown as TelegramSessionRow, school.created_by);
+          return Response.json({ ok: true });
+        }
+
         // If user has a pending step, advance it (accepting PDF/image during awaiting_mode or awaiting_upload).
         if (!isNewCmd && (fileId || text)) {
           const { data: pending } = await supabaseAdmin
@@ -484,9 +534,16 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const session = pending as TelegramSessionRow | null;
           const acceptsFileNow = session?.status === "awaiting_upload" || session?.status === "awaiting_mode";
           if (session && (!fileId || acceptsFileNow)) {
+            if (session.status === "awaiting_upload" && session.file_id && text) {
+              const { error } = await supabaseAdmin.from("telegram_sessions" as never)
+                .update({ input_text: [session.input_text, text].filter(Boolean).join("\n") } as never).eq("id", session.id);
+              await reply(chatId, error ? "Could not save the extra instructions. Please resend them." : "Instructions added. Send /done when all files have arrived.");
+              return Response.json({ ok: true });
+            }
             const transition = advanceSessionStep(session.status, text, {
               course: session.course,
               hasFile: Boolean(session.file_id),
+              collectFiles: true,
               fileId,
               fileMime,
             });
