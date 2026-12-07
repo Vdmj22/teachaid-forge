@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText } from "@/lib/qbank";
+import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText, defaultQuestionPickerBoard, matchesBoardFilter } from "@/lib/qbank";
 import { addToWorksheet, getWorksheetSections, setWorksheetSections, useQuestions, useWorksheet } from "@/lib/store";
 import { BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
@@ -20,7 +20,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
     () => (perms.subjects.length ? all.filter((q) => perms.subjects.includes(q.subject)) : all),
     [all, perms.subjects],
   );
-  const [board, setBoard] = useState(worksheet.config.board || "");
+  const [board, setBoard] = useState(defaultQuestionPickerBoard(worksheet.config.board));
   const [text, setText] = useState("");
   const [cls, setCls] = useState(worksheet.config.classLevel || "");
   const [subject, setSubject] = useState(worksheet.config.subject || "");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, collectUsedQuestionIds, dupKey, findDuplicateIds, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
+import { autoSelect, collectUsedQuestionIds, defaultQuestionPickerBoard, dupKey, eligiblePool, findDuplicateIds, hasRawBrMarkup, matchesBoardFilter, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
 import type { Question } from "./types";
@@ -76,6 +76,36 @@ describe("auto select", () => {
   });
   it("splits 10 questions 30/50/20 into 3/5/2", () => {
     expect(splitByDifficulty(10, { Easy: 30, Medium: 50, Hard: 20 })).toEqual({ Easy: 3, Medium: 5, Hard: 2 });
+  });
+});
+
+describe("question picker board visibility", () => {
+  const mixedBank = [
+    q("cbse", "Matrices", 1),
+    { ...q("icse", "Matrices", 1), board: "ICSE" },
+    { ...q("jee", "Matrices", 1), board: "JEE" },
+  ];
+  const criteria = {
+    classLevel: "Class 12", subject: "Mathematics", chapters: ["Matrices"], topics: [], types: [],
+    yearFrom: "", yearTo: "", distribution: { 1: 3 }, difficulty: null, excludeIds: [], seed: 1,
+  };
+
+  it("opens on All boards for CBSE and mixed-board papers", () => {
+    expect(defaultQuestionPickerBoard("CBSE")).toBe("All");
+    expect(defaultQuestionPickerBoard("CBSE, JEE")).toBe("All");
+    expect(eligiblePool(mixedBank, { ...criteria, board: defaultQuestionPickerBoard("CBSE, JEE") }).map((item) => item.id))
+      .toEqual(["cbse", "icse", "jee"]);
+  });
+
+  it("matches every board named by a mixed-paper label", () => {
+    expect(matchesBoardFilter("CBSE", "CBSE, JEE")).toBe(true);
+    expect(matchesBoardFilter("JEE", "CBSE, JEE")).toBe(true);
+    expect(matchesBoardFilter("ICSE", "CBSE, JEE")).toBe(false);
+    expect(eligiblePool(mixedBank, { ...criteria, board: "CBSE, JEE" }).map((item) => item.id)).toEqual(["cbse", "jee"]);
+  });
+
+  it("still limits results when a teacher chooses one board", () => {
+    expect(eligiblePool(mixedBank, { ...criteria, board: "ICSE" }).map((item) => item.id)).toEqual(["icse"]);
   });
 });
 

@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
 import { timeForMarks, titleFromChapters } from "@/lib/qbank";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
+import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
 import { useUsedQuestionIds } from "@/lib/used-questions";
@@ -28,7 +28,7 @@ export function AutoSelectDialog({
   const { perms } = useSchool();
   const { usedIds } = useUsedQuestionIds();
   const subjectOptions = perms.subjects.length ? perms.subjects : SUBJECTS;
-  const [board, setBoard] = useState(defaults.board || "All");
+  const [board, setBoard] = useState(defaultQuestionPickerBoard(defaults.board));
   const [classLevel, setClassLevel] = useState(defaults.classLevel || "Class 10");
   const [subject, setSubject] = useState(() => {
     const want = defaults.subject || "Mathematics";

@@ -134,6 +134,20 @@ function shuffle<T>(items: T[], rand: () => number) {
   return a;
 }
 
+export const ALL_BOARDS = "All";
+
+/** Question pickers start unfiltered so a paper's board never hides the rest of the bank. */
+export function defaultQuestionPickerBoard(_paperBoard?: string): string {
+  return ALL_BOARDS;
+}
+
+/** Supports single boards, All, and saved mixed-paper labels such as "CBSE, JEE". */
+export function matchesBoardFilter(questionBoard: string, filter: string): boolean {
+  const selected = filter.trim();
+  if (!selected || selected === ALL_BOARDS) return true;
+  return selected.split(",").map((board) => board.trim()).filter(Boolean).includes(questionBoard.trim());
+}
+
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const chapters = new Set(c.chapters);
   const topics = new Set(c.topics);
@@ -147,7 +161,7 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   }
   return bank.filter((q) => {
     if (exclude.has(q.id) || (excludeTexts.size && excludeTexts.has(normaliseText(q.content)))) return false;
-    if (c.board !== "All" && q.board !== c.board) return false;
+    if (!matchesBoardFilter(q.board, c.board)) return false;
     if (q.classLevel !== c.classLevel || q.subject !== c.subject) return false;
     if (!chapters.has(q.chapter)) return false;
     if (topics.size && !topics.has(q.topic ?? "")) return false;
