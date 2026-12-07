@@ -13,8 +13,11 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DesignerRouteImport } from './routes/designer'
 import { Route as IngestRouteImport } from './routes/ingest'
+import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SchoolRouteImport } from './routes/school'
 import { Route as SlidesRouteImport } from './routes/slides'
+import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
+import { Route as DotlovableOauthConsentRouteImport } from './routes/[.]lovable.oauth.consent'
 import { Route as ApiPublicTelegramWebhookRouteImport } from './routes/api/public/telegram/webhook'
 
 const IndexRoute = IndexRouteImport.update({
@@ -37,6 +40,11 @@ const IngestRoute = IngestRouteImport.update({
   path: '/ingest',
   getParentRoute: () => rootRouteImport,
 } as any)
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SchoolRoute = SchoolRouteImport.update({
   id: '/school',
   path: '/school',
@@ -45,6 +53,17 @@ const SchoolRoute = SchoolRouteImport.update({
 const SlidesRoute = SlidesRouteImport.update({
   id: '/slides',
   path: '/slides',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Char91DotwellKnownChar93OauthProtectedResourceRoute =
+  Char91DotwellKnownChar93OauthProtectedResourceRouteImport.update({
+    id: '/.well-known/oauth-protected-resource',
+    path: '/.well-known/oauth-protected-resource',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
+  id: '/.lovable/oauth/consent',
+  path: '/.lovable/oauth/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicTelegramWebhookRoute =
@@ -59,8 +78,11 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/mcp': typeof McpRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRoutesByTo {
@@ -68,8 +90,11 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/mcp': typeof McpRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRoutesById {
@@ -78,8 +103,11 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/designer': typeof DesignerRoute
   '/ingest': typeof IngestRoute
+  '/mcp': typeof McpRoute
   '/school': typeof SchoolRoute
   '/slides': typeof SlidesRoute
+  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/api/public/telegram/webhook': typeof ApiPublicTelegramWebhookRoute
 }
 export interface FileRouteTypes {
@@ -89,8 +117,11 @@ export interface FileRouteTypes {
     | '/auth'
     | '/designer'
     | '/ingest'
+    | '/mcp'
     | '/school'
     | '/slides'
+    | '/.well-known/oauth-protected-resource'
+    | '/.lovable/oauth/consent'
     | '/api/public/telegram/webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -98,8 +129,11 @@ export interface FileRouteTypes {
     | '/auth'
     | '/designer'
     | '/ingest'
+    | '/mcp'
     | '/school'
     | '/slides'
+    | '/.well-known/oauth-protected-resource'
+    | '/.lovable/oauth/consent'
     | '/api/public/telegram/webhook'
   id:
     | '__root__'
@@ -107,8 +141,11 @@ export interface FileRouteTypes {
     | '/auth'
     | '/designer'
     | '/ingest'
+    | '/mcp'
     | '/school'
     | '/slides'
+    | '/.well-known/oauth-protected-resource'
+    | '/.lovable/oauth/consent'
     | '/api/public/telegram/webhook'
   fileRoutesById: FileRoutesById
 }
@@ -117,8 +154,11 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   DesignerRoute: typeof DesignerRoute
   IngestRoute: typeof IngestRoute
+  McpRoute: typeof McpRoute
   SchoolRoute: typeof SchoolRoute
   SlidesRoute: typeof SlidesRoute
+  Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
   ApiPublicTelegramWebhookRoute: typeof ApiPublicTelegramWebhookRoute
 }
 
@@ -152,6 +192,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IngestRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mcp': {
+      id: '/mcp'
+      path: '/mcp'
+      fullPath: '/mcp'
+      preLoaderRoute: typeof McpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/school': {
       id: '/school'
       path: '/school'
@@ -164,6 +211,20 @@ declare module '@tanstack/react-router' {
       path: '/slides'
       fullPath: '/slides'
       preLoaderRoute: typeof SlidesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.well-known/oauth-protected-resource': {
+      id: '/.well-known/oauth-protected-resource'
+      path: '/.well-known/oauth-protected-resource'
+      fullPath: '/.well-known/oauth-protected-resource'
+      preLoaderRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.lovable/oauth/consent': {
+      id: '/.lovable/oauth/consent'
+      path: '/.lovable/oauth/consent'
+      fullPath: '/.lovable/oauth/consent'
+      preLoaderRoute: typeof DotlovableOauthConsentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/telegram/webhook': {
@@ -181,8 +242,12 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   DesignerRoute: DesignerRoute,
   IngestRoute: IngestRoute,
+  McpRoute: McpRoute,
   SchoolRoute: SchoolRoute,
   SlidesRoute: SlidesRoute,
+  Char91DotwellKnownChar93OauthProtectedResourceRoute:
+    Char91DotwellKnownChar93OauthProtectedResourceRoute,
+  DotlovableOauthConsentRoute: DotlovableOauthConsentRoute,
   ApiPublicTelegramWebhookRoute: ApiPublicTelegramWebhookRoute,
 }
 export const routeTree = rootRouteImport

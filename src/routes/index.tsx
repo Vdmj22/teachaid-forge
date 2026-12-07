@@ -1,3 +1,5 @@
+import { useWebMCP } from "use-webmcp-tool";
+import { runWebMCPTool } from "@/lib/webmcp-telemetry";
 import { yearList, matchesYear, NO_YEAR, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
 import { Button } from "@/components/ui/button";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -349,6 +351,13 @@ function BankPage() {
   }, [filtered.length, questions.length, f]);
 
   const shown = filtered.slice(0, page * PAGE_SIZE);
+  useWebMCP({
+    name: "read_visible_questions",
+    description: "Read questions currently displayed in the Question Bank, respecting its filters and displayed page.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    execute: () => runWebMCPTool("read_visible_questions", () => loading ? "Questions are loading." : shown.length ? shown.map(q => `${q.id}: ${q.content} (${q.subject}, ${q.classLevel}, ${q.marks} marks)`).join("\n") : "No questions are displayed."),
+  });
   const brMarkupCount = useMemo(() => questions.filter(hasRawBrMarkup).length, [questions]);
   const needsFigureCount = useMemo(() => questions.filter(needsFigureImage).length, [questions]);
   const noAnswerCount = useMemo(() => questions.filter(missingAnswer).length, [questions]);

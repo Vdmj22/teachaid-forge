@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "sdk_version": "3.6.2",
+  "path": "/mcp",
+  "auth": {
+    "type": "oauth",
+    "issuer": "https://uxbzzwlnlwqjjnamytoa.supabase.co/auth/v1",
+    "require_oauth_client_claim": true,
+    "accepted_audiences": [
+      "authenticated"
+    ]
+  },
+  "mcp": {
+    "server": {
+      "name": "exam-forge",
+      "version": "0.1.0",
+      "title": "Exam Forge"
+    },
+    "tools": [
+      {
+        "name": "search_questions",
+        "title": "Search question bank",
+        "description": "Find school questions by text, subject, class or board, respecting approved membership and assigned subjects.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Text to find in a question."
+            },
+            "subject": {
+              "type": "string",
+              "maxLength": 120,
+              "description": "Exact subject name."
+            },
+            "classLevel": {
+              "type": "string",
+              "maxLength": 60,
+              "description": "Exact class label."
+            },
+            "board": {
+              "type": "string",
+              "maxLength": 60,
+              "description": "Exact board or exam name; omit for all boards."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 25,
+              "default": 10,
+              "description": "Maximum results, up to 25."
+            }
+          },
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "list_saved_papers",
+        "title": "List saved papers",
+        "description": "List cloud-saved papers: teachers see their own papers, school admins see school papers; device-only guest drafts are excluded.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "description": "Maximum number of papers to return, up to 50."
+            }
+          },
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "get_saved_paper",
+        "title": "Read saved paper",
+        "description": "Read the full format and question references of an accessible cloud-saved paper without changing it.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Paper ID returned by list_saved_papers."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      }
+    ]
+  }
+}

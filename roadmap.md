@@ -1,5 +1,7 @@
 # Roadmap
 
+- [ ] Enable protected assistant access, consent/login return handling, read-only school tools and visible-page browser tools; verify manifest and permission tests.
+
 - [x] Add Telegram multi-image batches with explicit confirmation and verify upload limits; concurrent database queue checks and two-page import test pass.
 - [x] Explain practical PDF size and accuracy guidance without promising a guaranteed page count.
 
