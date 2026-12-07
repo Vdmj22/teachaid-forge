@@ -107,6 +107,22 @@ describe("question picker board visibility", () => {
   it("still limits results when a teacher chooses one board", () => {
     expect(eligiblePool(mixedBank, { ...criteria, board: "ICSE" }).map((item) => item.id)).toEqual(["icse"]);
   });
+
+  it("does not exclude other diagram-only questions when an excluded question has empty normalised text", () => {
+    const diagramBank = [
+      { ...q("img-1", "Matrices", 1), content: "???" },
+      { ...q("img-2", "Matrices", 1), content: "..." },
+      { ...q("img-3", "Matrices", 1), content: "   " },
+    ];
+    expect(
+      eligiblePool(diagramBank, { ...criteria, board: "All", excludeIds: ["img-1"] }).map((item) => item.id),
+    ).toEqual(["img-2", "img-3"]);
+    expect(
+      autoSelect(diagramBank, { ...criteria, board: "All", excludeIds: ["img-1"], distribution: { 1: 2 } })
+        .picked.map((item) => item.id)
+        .sort(),
+    ).toEqual(["img-2", "img-3"]);
+  });
 });
 
 describe("BR markup detection", () => {

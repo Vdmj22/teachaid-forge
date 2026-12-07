@@ -156,11 +156,15 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const excludeTexts = new Set<string>();
   if (exclude.size) {
     for (const q of bank) {
-      if (exclude.has(q.id)) excludeTexts.add(normaliseText(q.content));
+      if (exclude.has(q.id)) {
+        const norm = normaliseText(q.content);
+        if (norm) excludeTexts.add(norm);
+      }
     }
   }
   return bank.filter((q) => {
-    if (exclude.has(q.id) || (excludeTexts.size && excludeTexts.has(normaliseText(q.content)))) return false;
+    const norm = excludeTexts.size ? normaliseText(q.content) : "";
+    if (exclude.has(q.id) || (norm && excludeTexts.has(norm))) return false;
     if (!matchesBoardFilter(q.board, c.board)) return false;
     if (q.classLevel !== c.classLevel || q.subject !== c.subject) return false;
     if (!chapters.has(q.chapter)) return false;
@@ -224,9 +228,9 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
         while (queue.length) {
           const q = queue.shift()!;
           const t = normaliseText(q.content);
-          if (used.has(q.id) || usedText.has(t)) continue;
+          if (used.has(q.id) || (t && usedText.has(t))) continue;
           used.add(q.id);
-          usedText.add(t);
+          if (t) usedText.add(t);
           out.push(q);
           break;
         }

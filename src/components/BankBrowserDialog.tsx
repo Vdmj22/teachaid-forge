@@ -35,18 +35,29 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
   const inPaperTexts = useMemo(() => {
     const s = new Set<string>();
-    for (const q of all) if (inPaper.has(q.id)) s.add(normaliseText(q.content));
+    for (const q of all) {
+      if (!inPaper.has(q.id)) continue;
+      const norm = normaliseText(q.content);
+      if (norm) s.add(norm);
+    }
     return s;
   }, [all, inPaper]);
   const usedTexts = useMemo(() => {
     const s = new Set<string>();
-    for (const q of all) if (usedIds.has(q.id)) s.add(normaliseText(q.content));
+    for (const q of all) {
+      if (!usedIds.has(q.id)) continue;
+      const norm = normaliseText(q.content);
+      if (norm) s.add(norm);
+    }
     return s;
   }, [all, usedIds]);
 
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
   const classes = uniq(bank.map((q) => q.classLevel));
-  const scoped = bank.filter((q) => matchesBoardFilter(q.board, board) && (!cls || q.classLevel === cls) && (!subject || q.subject === subject));
+  const scoped = useMemo(
+    () => bank.filter((q) => matchesBoardFilter(q.board, board) && (!cls || q.classLevel === cls) && (!subject || q.subject === subject)),
+    [bank, board, cls, subject],
+  );
   const subjects = uniq(bank.filter((q) => !cls || q.classLevel === cls).map((q) => q.subject));
   const chapters = uniq(scoped.map((q) => q.chapter));
   const topics = uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic));
@@ -56,7 +67,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
     const t = text.trim().toLowerCase();
     return scoped.filter((q) => {
       const norm = normaliseText(q.content);
-      const isUsedBefore = usedIds.has(q.id) || (usedTexts.size > 0 && usedTexts.has(norm));
+      const isUsedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
       if (!allowUsed && isUsedBefore) return false;
       return (
         (!chapter || q.chapter === chapter) &&
@@ -104,7 +115,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         </header>
         <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search text…" className={`${sel} min-w-40 flex-1`} />
-          <select aria-label="Board / exam" value={board} onChange={(e) => { setBoard(e.target.value); setChapter(""); setTopic(""); }} className={sel}><option value={ALL_BOARDS}>All boards / exams</option>{[...new Set([...BOARDS, ...bank.map((q) => q.board)])].filter(Boolean).map((b) => <option key={b}>{b}</option>)}</select>
+          <select aria-label="Board / exam" value={board} onChange={(e) => { setBoard(e.target.value); setChapter(""); setTopic(""); }} className={sel}><option value={ALL_BOARDS}>All boards / exams</option>{[...new Set([...BOARDS, ...bank.map((q) => q.board)])].filter((b) => Boolean(b) && b !== ALL_BOARDS).map((b) => <option key={b}>{b}</option>)}</select>
           <select aria-label="Class" value={cls} onChange={(e) => { setCls(e.target.value); setChapter(""); setTopic(""); }} className={sel}>
             <option value="">All classes</option>{classes.map((c) => <option key={c}>{c}</option>)}
           </select>

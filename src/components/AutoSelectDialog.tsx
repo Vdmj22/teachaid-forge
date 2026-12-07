@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
 import { timeForMarks, titleFromChapters } from "@/lib/qbank";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
+import { ALL_BOARDS, autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
 import { useUsedQuestionIds } from "@/lib/used-questions";
@@ -73,6 +73,29 @@ export function AutoSelectDialog({
     () => (allowRepeats ? [] : Array.from(new Set([...inPaper, ...usedIds]))),
     [allowRepeats, inPaper, usedIds],
   );
+  const chapterCounts = useMemo(() => {
+    const excludedSet = new Set(excludedIds);
+    const excludedTexts = new Set<string>();
+    if (excludedSet.size) {
+      for (const q of bank) {
+        if (excludedSet.has(q.id)) {
+          const norm = normaliseText(q.content);
+          if (norm) excludedTexts.add(norm);
+        }
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const q of bank) {
+      if (q.classLevel !== classLevel || q.subject !== subject || !matchesBoardFilter(q.board, board)) continue;
+      if (excludedSet.has(q.id)) continue;
+      if (excludedTexts.size) {
+        const norm = normaliseText(q.content);
+        if (norm && excludedTexts.has(norm)) continue;
+      }
+      counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
+    }
+    return counts;
+  }, [bank, board, classLevel, subject, excludedIds]);
 
   const criteria: AutoSelectCriteria = {
     board,
@@ -162,7 +185,7 @@ export function AutoSelectDialog({
     // Every auto-selection starts a fresh paper with title/class/time taken from the choices.
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
-    setPaperConfig({ board: board === "All" ? [...new Set(picked.map((q) => q.board))].join(", ") : board, classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
+    setPaperConfig({ board: board === ALL_BOARDS ? [...new Set(picked.map((q) => q.board))].join(", ") : board, classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
     picked.forEach((q) => addToWorksheet(q));
     toast.success(`New paper created with ${picked.length} questions (${marks} marks).`);
     onClose();
@@ -191,7 +214,7 @@ export function AutoSelectDialog({
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-3 gap-2">
               <select aria-label="Board" className={field} value={board} onChange={(e) => { setBoard(e.target.value); setChapters([]); }}>
-                <option value="All">All boards</option>
+                <option value={ALL_BOARDS}>All boards</option>
                 {BOARDS.map((b) => <option key={b}>{b}</option>)}
               </select>
               <select aria-label="Class" className={field} value={classLevel} onChange={(e) => { setClassLevel(e.target.value); setChapters([]); }}>
@@ -212,19 +235,7 @@ export function AutoSelectDialog({
               <div className="max-h-44 space-y-0.5 overflow-auto">
                 {chapterOptions.length === 0 && <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>}
                 {chapterOptions.map((c) => {
-                  const excludedSet = new Set(excludedIds);
-                  const excludedTexts = new Set(
-                    excludedSet.size ? bank.filter((q) => excludedSet.has(q.id)).map((q) => normaliseText(q.content)) : [],
-                  );
-                  const n = bank.filter(
-                    (q) =>
-                      q.chapter === c &&
-                      q.classLevel === classLevel &&
-                      q.subject === subject &&
-                      matchesBoardFilter(q.board, board) &&
-                      !excludedSet.has(q.id) &&
-                      !(excludedTexts.size && excludedTexts.has(normaliseText(q.content))),
-                  ).length;
+                  const n = chapterCounts.get(c) ?? 0;
                   return (
                     <label key={c} className="flex items-center gap-2 text-xs">
                       <input type="checkbox" checked={chapters.includes(c)} onChange={(e) => setChapters(e.target.checked ? [...chapters, c] : chapters.filter((x) => x !== c))} />
