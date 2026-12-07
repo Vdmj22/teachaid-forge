@@ -52,7 +52,7 @@ export function AutoSelectDialog({
   const chapterOptions = useMemo(() => {
     const syl = chaptersFor(board, classLevel, subject, custom).map((c) => c.name);
     const inBank = bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
       .map((q) => q.chapter)
       .filter(Boolean);
     return [...new Set([...syl, ...inBank])];
@@ -61,7 +61,7 @@ export function AutoSelectDialog({
   const yearOptions = useMemo(() => {
     const ys = new Set<string>();
     bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
       .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
     return [...ys].sort();
   }, [bank, board, classLevel, subject]);
