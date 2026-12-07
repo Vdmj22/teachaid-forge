@@ -28,7 +28,7 @@ import {
   removeCustomChapter,
   useCustomChapters,
 } from "@/lib/syllabus";
-import { useSchool } from "@/lib/school";
+import { canDelete, useSchool } from "@/lib/school";
 import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
@@ -37,7 +37,7 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
+import { findDuplicateIds, hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
 import { figuresToMarkdown, parseFigureMarkdown, svgCodeToDataUrl } from "@/lib/figure-roundtrip";
 import {
   addQuestions,
@@ -529,6 +529,24 @@ function BankPage() {
           >
             {brCodeOnly ? "All questions" : `Find BR markup · ${brMarkupCount}`}
           </button>
+          {canDelete() && (() => {
+            const dupIds = findDuplicateIds(questions);
+            if (!dupIds.length) return null;
+            return (
+              <button
+                onClick={() => {
+                  if (!window.confirm(`Remove ${dupIds.length} duplicate question${dupIds.length === 1 ? "" : "s"} (including same questions repeated across 2-mark / 3-mark)? The richest copy of each question will be kept.`)) return;
+                  const removed = deleteQuestions(dupIds);
+                  toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
+                    action: { label: "Undo", onClick: () => restoreQuestions(removed) },
+                  });
+                }}
+                className="inline-flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive/15"
+              >
+                Remove duplicates · {dupIds.length}
+              </button>
+            );
+          })()}
           <button
             onClick={() => {
               setF(noAnswer ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, noAnswer: true });

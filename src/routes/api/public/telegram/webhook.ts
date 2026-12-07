@@ -389,6 +389,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
 
           const transition = advanceSessionStep(session.status, parsed.value, {
             expectedStep: parsed.step,
+            course: session.course,
             hasFile: Boolean(session.file_id),
           });
           if (!transition) {
@@ -484,6 +485,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const acceptsFileNow = session?.status === "awaiting_upload" || session?.status === "awaiting_mode";
           if (session && (!fileId || acceptsFileNow)) {
             const transition = advanceSessionStep(session.status, text, {
+              course: session.course,
               hasFile: Boolean(session.file_id),
               fileId,
               fileMime,

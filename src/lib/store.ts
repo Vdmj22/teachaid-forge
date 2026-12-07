@@ -1,5 +1,6 @@
 import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
+import { normaliseText } from "./qbank";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -455,7 +456,13 @@ export function getWorksheetSections(): Record<SectionKey, string[]> {
 
 export function addToWorksheet(question: Question) {
   const key = sectionForMarks(question.marks);
-  if (SECTION_KEYS.some((s) => worksheet.sections[s].includes(question.id))) return key;
+  const existingIds = new Set(SECTION_KEYS.flatMap((s) => worksheet.sections[s]));
+  if (existingIds.has(question.id)) return key;
+  const targetText = normaliseText(question.content);
+  if (targetText) {
+    const dupInPaper = questions.some((q) => existingIds.has(q.id) && normaliseText(q.content) === targetText);
+    if (dupInPaper) return key;
+  }
   worksheet = {
     ...worksheet,
     sections: { ...worksheet.sections, [key]: [...worksheet.sections[key], question.id] },

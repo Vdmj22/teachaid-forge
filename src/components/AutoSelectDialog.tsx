@@ -8,6 +8,7 @@ import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
 import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
+import { useUsedQuestionIds } from "@/lib/used-questions";
 import { BOARDS, CLASS_LEVELS, SECTION_KEYS, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -25,6 +26,7 @@ export function AutoSelectDialog({
   const worksheet = useWorksheet();
   const custom = useCustomChapters();
   const { perms } = useSchool();
+  const { usedIds } = useUsedQuestionIds();
   const subjectOptions = perms.subjects.length ? perms.subjects : SUBJECTS;
   const [board, setBoard] = useState(defaults.board || "All");
   const [classLevel, setClassLevel] = useState(defaults.classLevel || "Class 10");
@@ -67,6 +69,10 @@ export function AutoSelectDialog({
   const toIdx = yearTo && yearOptions.includes(yearTo) ? yearOptions.indexOf(yearTo) : yearOptions.length - 1;
 
   const inPaper = useMemo(() => SECTION_KEYS.flatMap((s) => worksheet.sections[s]), [worksheet.sections]);
+  const excludedIds = useMemo(
+    () => (allowRepeats ? [] : Array.from(new Set([...inPaper, ...usedIds]))),
+    [allowRepeats, inPaper, usedIds],
+  );
 
   const criteria: AutoSelectCriteria = {
     board,
@@ -79,10 +85,10 @@ export function AutoSelectDialog({
     yearTo,
     distribution: dist,
     difficulty: useDiff ? diff : null,
-    excludeIds: allowRepeats ? [] : inPaper,
+    excludeIds: excludedIds,
     seed,
   };
-  const pool = useMemo(() => eligiblePool(bank, criteria), [bank, board, classLevel, subject, chapters, types, yearFrom, yearTo, allowRepeats, inPaper]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = useMemo(() => eligiblePool(bank, criteria), [bank, board, classLevel, subject, chapters, types, yearFrom, yearTo, excludedIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const availability = useMemo(() => {
     const m: Record<number, number> = {};
     pool.forEach((q) => (m[q.marks] = (m[q.marks] ?? 0) + 1));
@@ -286,7 +292,13 @@ export function AutoSelectDialog({
                 )}
               </div>
               <label className="mt-2 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={allowRepeats} onChange={(e) => setAllowRepeats(e.target.checked)} /> Allow questions already in the paper
+                <input type="checkbox" checked={allowRepeats} onChange={(e) => setAllowRepeats(e.target.checked)} />
+                <span>
+                  Allow previously used questions (repeats)
+                  {usedIds.size > 0 && !allowRepeats && (
+                    <span className="ml-1 text-muted-foreground">· {usedIds.size} used excluded</span>
+                  )}
+                </span>
               </label>
               <label className="mt-2 flex items-center gap-2 text-xs">
                 Seed <input type="number" className={`${field} w-24`} value={seed} onChange={(e) => setSeed(Number(e.target.value))} />

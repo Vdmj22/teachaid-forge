@@ -8,22 +8,24 @@ import {
   MODE_GENERATE_LABEL,
   MODE_UPLOAD_LABEL,
   promptForStep,
+  requiresSemester,
 } from "./telegram-session";
 
 describe("Telegram guided session flow", () => {
-  it("asks Upload vs Generate after Semester when no file was uploaded upfront", () => {
+  it("skips semester for non-JEE courses and asks Upload vs Generate directly after Subject", () => {
+    expect(requiresSemester("CBSE")).toBe(false);
+    expect(requiresSemester("CUET")).toBe(false);
+    expect(requiresSemester("JEE")).toBe(true);
+
     const s1 = advanceSessionStep("awaiting_course", "cuet");
     expect(s1?.nextStatus).toBe("awaiting_class");
 
     const s2 = advanceSessionStep("awaiting_class", "12");
     expect(s2?.nextStatus).toBe("awaiting_subject");
 
-    const s3 = advanceSessionStep("awaiting_subject", "physics");
-    expect(s3?.nextStatus).toBe("awaiting_semester");
-
-    const s4 = advanceSessionStep("awaiting_semester", "Semester 2", { hasFile: false });
-    expect(s4).toEqual({
-      patch: { semester: "Semester 2", status: "awaiting_mode" },
+    const s3 = advanceSessionStep("awaiting_subject", "physics", { course: "CUET", hasFile: false });
+    expect(s3).toEqual({
+      patch: { subject: "Physics", semester: "", status: "awaiting_mode" },
       nextStatus: "awaiting_mode",
       readyToProcess: false,
     });
@@ -43,10 +45,21 @@ describe("Telegram guided session flow", () => {
     expect(topic?.patch.input_text).toContain("Electrostatics, 10 MCQs");
   });
 
-  it("proceeds straight to processing after Semester when a PDF/photo was already attached", () => {
-    const s4 = advanceSessionStep("awaiting_semester", "Term 1", { hasFile: true });
+  it("asks Session only for JEE", () => {
+    const s3 = advanceSessionStep("awaiting_subject", "Physics", { course: "JEE", hasFile: false });
+    expect(s3?.nextStatus).toBe("awaiting_semester");
+    const s4 = advanceSessionStep("awaiting_semester", "Session 1", { course: "JEE", hasFile: false });
     expect(s4).toEqual({
-      patch: { semester: "Term 1", status: "processing" },
+      patch: { semester: "Session 1", status: "awaiting_mode" },
+      nextStatus: "awaiting_mode",
+      readyToProcess: false,
+    });
+  });
+
+  it("proceeds straight to processing after Subject for non-JEE when a PDF/photo was already attached", () => {
+    const s3 = advanceSessionStep("awaiting_subject", "Mathematics", { course: "CBSE", hasFile: true });
+    expect(s3).toEqual({
+      patch: { subject: "Mathematics", semester: "", status: "processing" },
       nextStatus: "processing",
       readyToProcess: true,
     });
@@ -54,11 +67,11 @@ describe("Telegram guided session flow", () => {
 
   it("ignores stale callback taps for earlier steps", () => {
     expect(advanceSessionStep("awaiting_subject", "CBSE", { expectedStep: "course" })).toBeNull();
-    expect(advanceSessionStep("completed", "Semester 1")).toBeNull();
+    expect(advanceSessionStep("completed", "Session 1")).toBeNull();
   });
 
-  it("normalises N/A or skip semester to empty string", () => {
-    const s = advanceSessionStep("awaiting_semester", "N/A", { hasFile: true });
+  it("normalises Skip/N/A semester to empty string", () => {
+    const s = advanceSessionStep("awaiting_semester", "Skip", { course: "JEE", hasFile: true });
     expect(s?.patch.semester).toBe("");
     expect(s?.readyToProcess).toBe(true);
   });
@@ -75,10 +88,10 @@ describe("Telegram guided session flow", () => {
       promptForStep("awaiting_course"),
       promptForStep("awaiting_class", { course: "CBSE" }),
       promptForStep("awaiting_subject", { course: "CBSE", classLevel: "Class 10" }),
-      promptForStep("awaiting_semester", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics" }),
-      promptForStep("awaiting_mode", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics", semester: "Semester 1" }),
-      promptForStep("awaiting_upload", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics", semester: "Semester 1" }),
-      promptForStep("awaiting_topic", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics", semester: "Semester 1" }),
+      promptForStep("awaiting_semester", { course: "JEE", classLevel: "Class 12", subject: "Physics" }),
+      promptForStep("awaiting_mode", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics" }),
+      promptForStep("awaiting_upload", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics" }),
+      promptForStep("awaiting_topic", { course: "CBSE", classLevel: "Class 10", subject: "Mathematics" }),
     ];
     for (const p of prompts) {
       expect("keyboard" in p.replyMarkup).toBe(true);
@@ -89,24 +102,24 @@ describe("Telegram guided session flow", () => {
     }
   });
 
-  it("supports 1-click recent presets to skip Course/Class/Subject/Semester", () => {
+  it("supports 1-click recent presets without semester for non-JEE and with session for JEE", () => {
     const presets = extractRecentPresets([
       { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1" },
-      { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1" },
-      { course: "CBSE", class_level: "Class 10", subject: "Science", semester: "" },
+      { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "" },
+      { course: "JEE", class_level: "Class 12", subject: "Physics", semester: "Session 1" },
     ]);
     expect(presets).toHaveLength(2);
-    const label = formatPresetLabel(presets[0]!);
-    expect(label).toBe("⚡ CUET · Class 12 · Mathematics · Semester 1");
+    expect(formatPresetLabel(presets[0]!)).toBe("⚡ CUET · Class 12 · Mathematics");
+    expect(formatPresetLabel(presets[1]!)).toBe("⚡ JEE · Class 12 · Physics · Session 1");
 
-    const withoutFile = advanceSessionStep("awaiting_course", label, { hasFile: false });
+    const withoutFile = advanceSessionStep("awaiting_course", formatPresetLabel(presets[0]!), { hasFile: false });
     expect(withoutFile).toEqual({
-      patch: { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "Semester 1", status: "awaiting_mode" },
+      patch: { course: "CUET", class_level: "Class 12", subject: "Mathematics", semester: "", status: "awaiting_mode" },
       nextStatus: "awaiting_mode",
       readyToProcess: false,
     });
 
-    const withFile = advanceSessionStep("awaiting_course", label, { hasFile: true });
+    const withFile = advanceSessionStep("awaiting_course", formatPresetLabel(presets[1]!), { hasFile: true });
     expect(withFile?.readyToProcess).toBe(true);
     expect(withFile?.nextStatus).toBe("processing");
   });

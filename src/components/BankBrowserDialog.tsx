@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
+import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText } from "@/lib/qbank";
 import { addToWorksheet, getWorksheetSections, setWorksheetSections, useQuestions, useWorksheet } from "@/lib/store";
 import { BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
+import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
 const sel = "rounded-md border border-input bg-card px-2 py-1.5 text-sm";
@@ -14,6 +15,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const all = useQuestions();
   const worksheet = useWorksheet();
   const { perms } = useSchool();
+  const { usedIds } = useUsedQuestionIds();
   const bank = useMemo(
     () => (perms.subjects.length ? all.filter((q) => perms.subjects.includes(q.subject)) : all),
     [all, perms.subjects],
@@ -27,9 +29,21 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const [marks, setMarks] = useState(section ? String(MARKS_FOR[section][0]) : "");
   const [diff, setDiff] = useState("");
   const [year, setYear] = useState("");
+  const [allowUsed, setAllowUsed] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
+  const inPaperTexts = useMemo(() => {
+    const s = new Set<string>();
+    for (const q of all) if (inPaper.has(q.id)) s.add(normaliseText(q.content));
+    return s;
+  }, [all, inPaper]);
+  const usedTexts = useMemo(() => {
+    const s = new Set<string>();
+    for (const q of all) if (usedIds.has(q.id)) s.add(normaliseText(q.content));
+    return s;
+  }, [all, usedIds]);
+
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
   const classes = uniq(bank.map((q) => q.classLevel));
   const scoped = bank.filter((q) => (!board || q.board === board) && (!cls || q.classLevel === cls) && (!subject || q.subject === subject));
@@ -40,30 +54,39 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
 
   const shown = useMemo(() => {
     const t = text.trim().toLowerCase();
-    return scoped.filter(
-      (q) =>
+    return scoped.filter((q) => {
+      const norm = normaliseText(q.content);
+      const isUsedBefore = usedIds.has(q.id) || (usedTexts.size > 0 && usedTexts.has(norm));
+      if (!allowUsed && isUsedBefore) return false;
+      return (
         (!chapter || q.chapter === chapter) &&
         (!topic || q.topic === topic) &&
         (!marks || q.marks === Number(marks)) &&
         (!diff || q.difficulty === diff) &&
         (!year || matchesYear(q.year, year)) &&
-        (!t || q.content.toLowerCase().includes(t) || (q.chapter ?? "").toLowerCase().includes(t)),
-    );
-  }, [scoped, chapter, topic, marks, diff, year, text]);
+        (!t || q.content.toLowerCase().includes(t) || (q.chapter ?? "").toLowerCase().includes(t))
+      );
+    });
+  }, [scoped, chapter, topic, marks, diff, year, text, allowUsed, usedIds, usedTexts]);
   const visible = shown.slice(0, 200);
 
   function add(ids: string[]) {
     let n = 0;
+    const addedTexts = new Set(inPaperTexts);
+    const fresh: string[] = [];
     for (const id of ids) {
       const q = bank.find((b) => b.id === id);
       if (!q || inPaper.has(id)) continue;
+      const norm = normaliseText(q.content);
+      if (norm && addedTexts.has(norm)) continue;
+      addedTexts.add(norm);
       addToWorksheet(q);
+      fresh.push(id);
       n++;
     }
-    if (section) {
+    if (section && fresh.length) {
       // move freshly-added questions into the requested section
       const ws = { ...getWorksheetSections() };
-      const fresh = ids.filter((id) => !inPaper.has(id));
       for (const k of SECTION_KEYS) ws[k] = ws[k].filter((id) => !fresh.includes(id));
       ws[section] = [...ws[section], ...fresh];
       setWorksheetSections(ws);
@@ -104,13 +127,19 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             <option value="">Any year</option>{years.map((y) => <option key={y}>{y}</option>)}
           </select>
         </div>
-        <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground">
           <span>{shown.length} questions match{shown.length > 200 ? " (showing first 200)" : ""}</span>
-          <button className="underline" onClick={() => setPicked(new Set(visible.filter((q) => !inPaper.has(q.id)).map((q) => q.id)))}>Select all shown</button>
+          <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
+            <input type="checkbox" checked={allowUsed} onChange={(e) => setAllowUsed(e.target.checked)} />
+            Show previously used questions ({usedIds.size} used in saved papers)
+          </label>
+          <button className="underline" onClick={() => setPicked(new Set(visible.filter((q) => !inPaper.has(q.id) && !inPaperTexts.has(normaliseText(q.content))).map((q) => q.id)))}>Select all shown</button>
         </div>
         <ul className="flex-1 divide-y divide-border overflow-y-auto px-4">
           {visible.map((q) => {
-            const added = inPaper.has(q.id);
+            const norm = normaliseText(q.content);
+            const added = inPaper.has(q.id) || (norm.length > 0 && inPaperTexts.has(norm));
+            const usedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
             return (
               <li key={q.id} className="flex gap-3 py-3">
                 <input type="checkbox" disabled={added} checked={picked.has(q.id)} aria-label="Pick question"
@@ -128,6 +157,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                     <span className="rounded bg-muted px-1.5">{q.difficulty}</span>
                     {q.chapter && <span className="rounded bg-muted px-1.5">{q.chapter}</span>}
                     {q.year && <span className="rounded bg-muted px-1.5">{q.year}</span>}
+                    {usedBefore && <span className="rounded bg-amber-500/15 px-1.5 font-semibold text-amber-700 dark:text-amber-300">Used before</span>}
                     {added && <span className="rounded bg-primary/15 px-1.5 font-semibold text-primary">In paper</span>}
                   </div>
                 </div>

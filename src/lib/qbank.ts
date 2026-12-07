@@ -9,9 +9,65 @@ export function normaliseText(s: string) {
     .trim();
 }
 
-/** Duplicate key: normalised text + class + subject + chapter + marks. */
-export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject" | "chapter" | "marks">) {
-  return [normaliseText(q.content), q.classLevel, q.subject, q.chapter.toLowerCase(), q.marks].join("|");
+/**
+ * Duplicate key: normalised text + class + subject (ignores marks & chapter so the same
+ * question imported under 2 marks and 3 marks is still caught as a duplicate).
+ */
+export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject"> & { chapter?: string; marks?: number }) {
+  return [normaliseText(q.content), q.classLevel, q.subject].join("|");
+}
+
+function questionQualityScore(q: Question): number {
+  return (
+    (q.diagramDataUrl ? 8 : 0) +
+    (q.solution?.trim() ? 4 : 0) +
+    (q.answer?.trim() ? 2 : 0) +
+    (q.options.length ? 1 : 0) +
+    (q.chapter.trim() ? 1 : 0)
+  );
+}
+
+/**
+ * Finds redundant duplicate question IDs across the bank (including same-text copies saved
+ * under different marks like 2M vs 3M). Keeps the richest copy in each duplicate group.
+ */
+export function findDuplicateIds(bank: Question[]): string[] {
+  const groups = new Map<string, Question[]>();
+  for (const q of bank) {
+    const text = normaliseText(q.content);
+    if (!text) continue;
+    const key = dupKey(q);
+    const list = groups.get(key);
+    if (list) list.push(q);
+    else groups.set(key, [q]);
+  }
+  const redundant: string[] = [];
+  for (const list of groups.values()) {
+    if (list.length <= 1) continue;
+    const sorted = [...list].sort((a, b) => {
+      const diff = questionQualityScore(b) - questionQualityScore(a);
+      if (diff !== 0) return diff;
+      return a.createdAt - b.createdAt;
+    });
+    for (let i = 1; i < sorted.length; i++) redundant.push(sorted[i]!.id);
+  }
+  return redundant;
+}
+
+/** Collects every question ID used in any saved paper's sections. */
+export function collectUsedQuestionIds(
+  papers: Array<{ sections?: Record<string, string[]> | null | undefined }>,
+): Set<string> {
+  const used = new Set<string>();
+  for (const p of papers) {
+    const secs = p.sections;
+    if (!secs || typeof secs !== "object") continue;
+    for (const ids of Object.values(secs)) {
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) if (typeof id === "string" && id) used.add(id);
+    }
+  }
+  return used;
 }
 
 /** Detect raw HTML line-break markup that MathText displays as literal text. */
@@ -47,7 +103,7 @@ export interface AutoSelectCriteria {
   distribution: Record<number, number>;
   /** Easy/Medium/Hard percentages (sum 100) or null to ignore */
   difficulty: Record<Difficulty, number> | null;
-  excludeIds: string[]; // e.g. already in paper when repeats are not allowed
+  excludeIds: string[]; // e.g. already in paper or used in previous papers when repeats are not allowed
   seed: number;
 }
 
@@ -83,8 +139,14 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const topics = new Set(c.topics);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
+  const excludeTexts = new Set<string>();
+  if (exclude.size) {
+    for (const q of bank) {
+      if (exclude.has(q.id)) excludeTexts.add(normaliseText(q.content));
+    }
+  }
   return bank.filter((q) => {
-    if (exclude.has(q.id)) return false;
+    if (exclude.has(q.id) || (excludeTexts.size && excludeTexts.has(normaliseText(q.content)))) return false;
     if (c.board !== "All" && q.board !== c.board) return false;
     if (q.classLevel !== c.classLevel || q.subject !== c.subject) return false;
     if (!chapters.has(q.chapter)) return false;

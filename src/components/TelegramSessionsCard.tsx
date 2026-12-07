@@ -408,21 +408,23 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
                             ))}
                           </select>
                         </label>
-                        <label className="text-xs">
-                          Semester / Term
-                          <input
-                            className={`${inputCls} mt-1`}
-                            list="tg-semesters"
-                            value={metaDraft.semester}
-                            placeholder="e.g. Semester 1"
-                            onChange={(e) => setMetaDraft({ ...metaDraft, semester: e.target.value })}
-                          />
-                          <datalist id="tg-semesters">
-                            {SEMESTERS.filter((x) => x !== "N/A").map((sem) => (
-                              <option key={sem} value={sem} />
-                            ))}
-                          </datalist>
-                        </label>
+                        {metaDraft.course.toUpperCase() === "JEE" && (
+                          <label className="text-xs">
+                            JEE Session
+                            <input
+                              className={`${inputCls} mt-1`}
+                              list="tg-semesters"
+                              value={metaDraft.semester}
+                              placeholder="e.g. Session 1"
+                              onChange={(e) => setMetaDraft({ ...metaDraft, semester: e.target.value })}
+                            />
+                            <datalist id="tg-semesters">
+                              {SEMESTERS.filter((x) => x !== "Skip").map((sem) => (
+                                <option key={sem} value={sem} />
+                              ))}
+                            </datalist>
+                          </label>
+                        )}
                         <div className="flex gap-2 sm:col-span-2">
                           <button
                             disabled={saving}

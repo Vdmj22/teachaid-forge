@@ -28,13 +28,15 @@ export const PENDING_STATUSES: PendingSessionStatus[] = [
 ];
 
 export const SEMESTERS = [
-  "Semester 1",
-  "Semester 2",
-  "Term 1",
-  "Term 2",
-  "Annual",
-  "N/A",
+  "Session 1",
+  "Session 2",
+  "Skip",
 ] as const;
+
+/** Only JEE has multi-session/semester exams; all other courses skip this step. */
+export function requiresSemester(course: string): boolean {
+  return course.trim().toUpperCase() === "JEE";
+}
 
 export const CANCEL_LABEL = "❌ Cancel";
 export const MODE_UPLOAD_LABEL = "📎 Upload PDF / Image";
@@ -50,7 +52,7 @@ export interface SessionPreset {
 }
 
 export function formatPresetLabel(p: SessionPreset): string {
-  const parts = [p.course, p.classLevel, p.subject, p.semester].filter(Boolean);
+  const parts = [p.course, p.classLevel, p.subject, requiresSemester(p.course) ? p.semester : ""].filter(Boolean);
   return `${PRESET_PREFIX}${parts.join(" · ")}`;
 }
 
@@ -64,11 +66,12 @@ export function parsePresetLabel(text: string): SessionPreset | null {
     .filter(Boolean);
   if (parts.length < 3) return null;
   const [course, classLevel, subject, semester = ""] = parts;
+  const normCourse = normaliseBoard(course!, course!);
   return {
-    course: normaliseBoard(course!, course!),
+    course: normCourse,
     classLevel: normaliseClass(classLevel!),
     subject: SUBJECTS.find((s) => s.toLowerCase() === subject!.toLowerCase()) ?? subject!,
-    semester: /^n\/?a$|^none$|^skip$/i.test(semester) ? "" : semester,
+    semester: requiresSemester(normCourse) && !/^n\/?a$|^none$|^skip$/i.test(semester) ? semester : "",
   };
 }
 
@@ -82,7 +85,7 @@ export function extractRecentPresets(
     const course = (r.course ?? "").trim();
     const classLevel = (r.class_level ?? "").trim();
     const subject = (r.subject ?? "").trim();
-    const semester = (r.semester ?? "").trim();
+    const semester = requiresSemester(course) ? (r.semester ?? "").trim() : "";
     if (!course || !classLevel || !subject) continue;
     const key = `${course}|${classLevel}|${subject}|${semester}`.toLowerCase();
     if (seen.has(key)) continue;
@@ -130,8 +133,9 @@ export interface PromptContext {
 }
 
 export function promptForStep(status: PendingSessionStatus, ctx: PromptContext = {}): StepPrompt {
-  const total = ctx.hasFile ? 4 : 5;
-  const summary = [ctx.course, ctx.classLevel, ctx.subject, ctx.semester].filter(Boolean).join(" · ");
+  const hasSem = requiresSemester(ctx.course ?? "");
+  const total = (hasSem ? 4 : 3) + (ctx.hasFile ? 0 : 1);
+  const summary = [ctx.course, ctx.classLevel, ctx.subject, hasSem ? ctx.semester : ""].filter(Boolean).join(" · ");
 
   if (status === "awaiting_course") {
     const presetRows: ReplyKeyboardButton[][] = (ctx.presets ?? []).map((p) => [{ text: formatPresetLabel(p) }]);
@@ -172,12 +176,12 @@ export function promptForStep(status: PendingSessionStatus, ctx: PromptContext =
   }
   if (status === "awaiting_semester") {
     return {
-      text: `${summary}\n\n4️⃣ Step 4 of ${total} — Tap or type Semester / Term:`,
+      text: `${summary}\n\n4️⃣ Step 4 of ${total} — Tap JEE Session:`,
       replyMarkup: {
-        keyboard: [...chunk(SEMESTERS.map((text) => ({ text })), 2), CANCEL_ROW],
+        keyboard: [SEMESTERS.map((text) => ({ text })), CANCEL_ROW],
         resize_keyboard: true,
         one_time_keyboard: true,
-        input_field_placeholder: "Tap a semester or type one…",
+        input_field_placeholder: "Tap Session 1, Session 2, or Skip…",
       },
     };
   }
@@ -188,7 +192,7 @@ export function promptForStep(status: PendingSessionStatus, ctx: PromptContext =
     if (ctx.hasSubstantialText) rows.push([{ text: MODE_USE_TEXT_LABEL }]);
     rows.push(CANCEL_ROW);
     return {
-      text: `${summary}\n\n5️⃣ Step 5 of 5 — How would you like to add questions?`,
+      text: `${summary}\n\nHow would you like to add questions?`,
       replyMarkup: {
         keyboard: rows,
         resize_keyboard: true,
@@ -260,6 +264,7 @@ export function advanceSessionStep(
   rawAnswer: string,
   options: {
     expectedStep?: "course" | "class" | "subject" | "semester" | undefined;
+    course?: string | undefined;
     hasFile?: boolean | undefined;
     fileId?: string | undefined;
     fileMime?: string | null | undefined;
@@ -295,7 +300,15 @@ export function advanceSessionStep(
   if (currentStatus === "awaiting_subject") {
     if (!clean || (options.expectedStep && options.expectedStep !== "subject")) return null;
     const matched = SUBJECTS.find((s) => s.toLowerCase() === clean.toLowerCase()) ?? clean;
-    return { patch: { subject: matched, status: "awaiting_semester" }, nextStatus: "awaiting_semester", readyToProcess: false };
+    if (requiresSemester(options.course ?? "")) {
+      return { patch: { subject: matched, status: "awaiting_semester" }, nextStatus: "awaiting_semester", readyToProcess: false };
+    }
+    const nextStatus: TelegramSessionStatus = options.hasFile ? "processing" : "awaiting_mode";
+    return {
+      patch: { subject: matched, semester: "", status: nextStatus },
+      nextStatus,
+      readyToProcess: Boolean(options.hasFile),
+    };
   }
   if (currentStatus === "awaiting_semester") {
     if (!clean || (options.expectedStep && options.expectedStep !== "semester")) return null;

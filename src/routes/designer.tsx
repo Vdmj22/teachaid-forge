@@ -26,6 +26,7 @@ import {
 } from "@/lib/store";
 import { BOARDS, SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
+import { notifySavedPapersChanged } from "@/lib/used-questions";
 import { supabase } from "@/integrations/supabase/client";
 
 interface SavedPaper {
@@ -190,6 +191,7 @@ function DesignerPage() {
       .eq("school_id", school.school.id)
       .order("created_at", { ascending: false });
     setSavedPapers(mapRows(data));
+    notifySavedPapersChanged();
     if (!silent) toast.success(`"${title}" saved to your account.`);
   }
 
@@ -249,6 +251,7 @@ function DesignerPage() {
       localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
     }
     setSavedPapers((list) => list.filter((x) => x.id !== p.id));
+    notifySavedPapersChanged();
     toast.success("Paper deleted.");
   }
 

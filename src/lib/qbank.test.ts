@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
+import { autoSelect, collectUsedQuestionIds, dupKey, findDuplicateIds, hasRawBrMarkup, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
 import type { Question } from "./types";
@@ -225,5 +225,44 @@ describe("dominantClass", () => {
     const { dominantClass } = await import("./qbank");
     expect(dominantClass([{ classLevel: "Class 12" }, { classLevel: "Class 12" }, { classLevel: "Class 10" }])).toBe("Class 12");
     expect(dominantClass([])).toBe("");
+  });
+});
+
+describe("cross-mark deduplication and used-question exclusion", () => {
+  it("treats the same question in 2 marks and 3 marks as a duplicate", () => {
+    const q2 = { ...q("a", "Matrices", 2), content: "Find the inverse of matrix $A$." };
+    const q3 = { ...q("b", "Matrices", 3), content: "Find the inverse of matrix $A$", solution: "Step 1..." };
+    expect(dupKey(q2)).toBe(dupKey(q3));
+    // Keeps q3 (has solution) and marks q2 as redundant.
+    expect(findDuplicateIds([q2, q3])).toEqual(["a"]);
+  });
+
+  it("collects all used question IDs across saved papers", () => {
+    const used = collectUsedQuestionIds([
+      { sections: { A: ["q1", "q2"], B: ["q3"] } },
+      { sections: { C: ["q2", "q4"] } },
+    ]);
+    expect([...used].sort()).toEqual(["q1", "q2", "q3", "q4"]);
+  });
+
+  it("excludes both used IDs and their 2-mark/3-mark duplicate-text copies in autoSelect", () => {
+    const q2 = { ...q("used-2m", "Matrices", 2), content: "Prove that A is symmetric." };
+    const q3Dup = { ...q("dup-3m", "Matrices", 3), content: "Prove that A is symmetric." };
+    const q3Fresh = { ...q("fresh-3m", "Matrices", 3), content: "Find the determinant of B." };
+    const res = autoSelect([q2, q3Dup, q3Fresh], {
+      board: "All",
+      classLevel: "Class 12",
+      subject: "Mathematics",
+      chapters: ["Matrices"],
+      topics: [],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 3: 2 },
+      difficulty: null,
+      excludeIds: ["used-2m"],
+      seed: 1,
+    });
+    expect(res.picked.map((x) => x.id)).toEqual(["fresh-3m"]);
   });
 });
