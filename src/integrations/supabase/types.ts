@@ -383,7 +383,87 @@ export type Database = {
           school_id?: string
           telegram_username?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "telegram_links_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      telegram_sessions: {
+        Row: {
+          chat_id: number
+          class_level: string
+          course: string
+          created_at: string
+          error_message: string | null
+          file_id: string | null
+          file_mime: string | null
+          id: string
+          import_batch: string
+          input_text: string
+          saved_count: number
+          school_id: string
+          semester: string
+          skipped_count: number
+          status: string
+          subject: string
+          telegram_username: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          chat_id: number
+          class_level?: string
+          course?: string
+          created_at?: string
+          error_message?: string | null
+          file_id?: string | null
+          file_mime?: string | null
+          id?: string
+          import_batch?: string
+          input_text?: string
+          saved_count?: number
+          school_id: string
+          semester?: string
+          skipped_count?: number
+          status?: string
+          subject?: string
+          telegram_username?: string
+          updated_at?: string
+        }
+        Update: {
+          chat_id?: number
+          class_level?: string
+          course?: string
+          created_at?: string
+          error_message?: string | null
+          file_id?: string | null
+          file_mime?: string | null
+          id?: string
+          import_batch?: string
+          input_text?: string
+          saved_count?: number
+          school_id?: string
+          semester?: string
+          skipped_count?: number
+          status?: string
+          subject?: string
+          telegram_username?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "telegram_sessions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
@@ -395,7 +475,12 @@ export type Database = {
         Args: { _school: string; _subject: string }
         Returns: boolean
       }
+      can_write_questions: {
+        Args: { _school: string; _subject: string }
+        Returns: boolean
+      }
       create_school: { Args: { _name: string }; Returns: string }
+      get_school_telegram_code: { Args: { _school: string }; Returns: string }
       is_school_admin: { Args: { _school: string }; Returns: boolean }
       is_school_member: { Args: { _school: string }; Returns: boolean }
       join_school: { Args: { _code: string }; Returns: string }
