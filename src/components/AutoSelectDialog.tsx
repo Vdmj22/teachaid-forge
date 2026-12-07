@@ -52,7 +52,7 @@ export function AutoSelectDialog({
   const chapterOptions = useMemo(() => {
     const syl = chaptersFor(board, classLevel, subject, custom).map((c) => c.name);
     const inBank = bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
       .map((q) => q.chapter)
       .filter(Boolean);
     return [...new Set([...syl, ...inBank])];
@@ -61,7 +61,7 @@ export function AutoSelectDialog({
   const yearOptions = useMemo(() => {
     const ys = new Set<string>();
     bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && (board === "All" || q.board === board))
+      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
       .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
     return [...ys].sort();
   }, [bank, board, classLevel, subject]);
@@ -212,7 +212,19 @@ export function AutoSelectDialog({
               <div className="max-h-44 space-y-0.5 overflow-auto">
                 {chapterOptions.length === 0 && <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>}
                 {chapterOptions.map((c) => {
-                  const n = bank.filter((q) => q.chapter === c && q.classLevel === classLevel && q.subject === subject).length;
+                  const excludedSet = new Set(excludedIds);
+                  const excludedTexts = new Set(
+                    excludedSet.size ? bank.filter((q) => excludedSet.has(q.id)).map((q) => normaliseText(q.content)) : [],
+                  );
+                  const n = bank.filter(
+                    (q) =>
+                      q.chapter === c &&
+                      q.classLevel === classLevel &&
+                      q.subject === subject &&
+                      matchesBoardFilter(q.board, board) &&
+                      !excludedSet.has(q.id) &&
+                      !(excludedTexts.size && excludedTexts.has(normaliseText(q.content))),
+                  ).length;
                   return (
                     <label key={c} className="flex items-center gap-2 text-xs">
                       <input type="checkbox" checked={chapters.includes(c)} onChange={(e) => setChapters(e.target.checked ? [...chapters, c] : chapters.filter((x) => x !== c))} />

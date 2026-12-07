@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText, defaultQuestionPickerBoard, matchesBoardFilter } from "@/lib/qbank";
+import { ALL_BOARDS, matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText, defaultQuestionPickerBoard, matchesBoardFilter } from "@/lib/qbank";
 import { addToWorksheet, getWorksheetSections, setWorksheetSections, useQuestions, useWorksheet } from "@/lib/store";
 import { BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
@@ -46,7 +46,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
 
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
   const classes = uniq(bank.map((q) => q.classLevel));
-  const scoped = bank.filter((q) => (!board || q.board === board) && (!cls || q.classLevel === cls) && (!subject || q.subject === subject));
+  const scoped = bank.filter((q) => matchesBoardFilter(q.board, board) && (!cls || q.classLevel === cls) && (!subject || q.subject === subject));
   const subjects = uniq(bank.filter((q) => !cls || q.classLevel === cls).map((q) => q.subject));
   const chapters = uniq(scoped.map((q) => q.chapter));
   const topics = uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic));
@@ -104,7 +104,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         </header>
         <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search text…" className={`${sel} min-w-40 flex-1`} />
-          <select aria-label="Board / exam" value={board} onChange={(e) => { setBoard(e.target.value); setChapter(""); setTopic(""); }} className={sel}><option value="">All boards / exams</option>{[...new Set([...BOARDS, ...bank.map((q) => q.board)])].filter(Boolean).map((b) => <option key={b}>{b}</option>)}</select>
+          <select aria-label="Board / exam" value={board} onChange={(e) => { setBoard(e.target.value); setChapter(""); setTopic(""); }} className={sel}><option value={ALL_BOARDS}>All boards / exams</option>{[...new Set([...BOARDS, ...bank.map((q) => q.board)])].filter(Boolean).map((b) => <option key={b}>{b}</option>)}</select>
           <select aria-label="Class" value={cls} onChange={(e) => { setCls(e.target.value); setChapter(""); setTopic(""); }} className={sel}>
             <option value="">All classes</option>{classes.map((c) => <option key={c}>{c}</option>)}
           </select>

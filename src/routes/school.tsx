@@ -370,10 +370,7 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
   const [code, setCode] = useState("");
   const [links, setLinks] = useState<{ chat_id: number; telegram_username: string; created_at: string }[]>([]);
   const load = useCallback(async () => {
-    const rpc = (await supabase.rpc("get_school_telegram_code" as never, { _school: schoolId } as never)) as {
-      data?: string | null;
-      error?: unknown;
-    };
+    const rpc = await supabase.rpc("get_school_telegram_code", { _school: schoolId });
     if (!rpc.error && typeof rpc.data === "string") {
       setCode(rpc.data);
     } else {
