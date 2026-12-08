@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 activeProps={{ className: "bg-primary text-primary-foreground shadow-paper hover:bg-primary hover:text-primary-foreground" }}
               >
                 <Icon className="size-4 shrink-0" />
-                {label}
+                {to === "/designer" && role === "parent" ? "Practice Worksheet" : label}
               </Link>
             ))}
           </nav>
@@ -81,7 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="flex h-7 w-12 items-center justify-center rounded-full transition-colors group-aria-[current=page]:bg-secondary">
                 <Icon className="size-5" />
               </span>
-              <span className="truncate">{label.replace("Question ", "").replace("Paper ", "").replace("My ", "")}</span>
+              <span className="truncate">{to === "/designer" && role === "parent" ? "Worksheet" : label.replace("Question ", "").replace("Paper ", "").replace("My ", "")}</span>
             </Link>
           ))}
         </div>

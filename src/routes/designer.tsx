@@ -6,6 +6,7 @@ import { FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, Folder
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { BankBrowserDialog } from "@/components/BankBrowserDialog";
+import { ParentWorksheetBuilder } from "@/components/ParentWorksheetBuilder";
 import { Button } from "@/components/ui/button";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
@@ -90,13 +91,14 @@ function DesignerPage() {
   const [creatorLabels, setCreatorLabels] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!school.school) return;
+    if (!school.school || school.role === "parent") return;
     void supabase.from("school_members").select("user_id, display_name, email").eq("school_id", school.school.id).then(({ data }) => {
       setCreatorLabels(Object.fromEntries((data ?? []).map((m) => [m.user_id, m.display_name || m.email || "School member"])));
     });
-  }, [school.school?.id]);
+  }, [school.school?.id, school.role]);
 
   useEffect(() => {
+    if (school.role === "parent") return;
     if (school.school) {
       void supabase
         .from("saved_papers")
@@ -164,7 +166,7 @@ function DesignerPage() {
   }
 
   async function writePaper(silent: boolean): Promise<void> {
-    if (!school.school || !school.user) return;
+    if (!school.school || !school.user || school.role === "parent") return;
     const title = worksheet.config.examTitle || "Untitled paper";
     const summary = worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0);
     const payload = {
@@ -211,7 +213,7 @@ function DesignerPage() {
   const firstAuto = useRef(true);
   useEffect(() => {
     if (firstAuto.current) { firstAuto.current = false; return; }
-    if (!school.school || !school.user) return;
+    if (!school.school || !school.user || school.role === "parent") return;
     const hasQs = SECTION_KEYS.some((k) => worksheet.sections[k].length > 0);
     if (!hasQs && !activePaperId) return;
     const t = setTimeout(() => {
@@ -450,6 +452,14 @@ function DesignerPage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  if (school.role === "parent") {
+    return (
+      <AppShell>
+        <ParentWorksheetBuilder />
+      </AppShell>
+    );
   }
 
   return (

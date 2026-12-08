@@ -1,0 +1,593 @@
+import { useEffect, useMemo, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { BookOpenCheck, Download, FilePlus, KeyRound, Loader2, Printer, Sparkles } from "lucide-react";
+import { MathText } from "@/components/MathText";
+import { supabase } from "@/integrations/supabase/client";
+import { exportDocx } from "@/lib/export.functions";
+import {
+  bucketParentQuestions,
+  buildParentWorksheetConfig,
+  filterParentEligibleBank,
+  generateFreshParentSeed,
+  PARENT_DEFAULT_INSTITUTION,
+  PARENT_DEFAULT_WATERMARK,
+} from "@/lib/parent-portal";
+import { autoSelect, formatMcqOption, mcqAnswerIndex, orderSectionA, scaleDistribution } from "@/lib/qbank";
+import { useSchool } from "@/lib/school";
+import { clearWorksheet, useQuestions } from "@/lib/store";
+import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
+import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { notifySavedPapersChanged, useUsedQuestionIds } from "@/lib/used-questions";
+
+const MARK_PRESETS = [20, 25, 30, 40, 50];
+const MARK_VALUES = [1, 2, 3, 4, 5];
+
+interface GeneratedWorksheet {
+  config: PaperConfig;
+  sections: Record<SectionKey, Question[]>;
+  totalMarks: number;
+  totalQuestions: number;
+  saved: boolean;
+}
+
+/**
+ * Simplified, view-once Practice Worksheet generator for Parents.
+ * - Locked to admin-assigned class, board, child name, and branding.
+ * - Never displays teacher/admin saved papers or manual bank browsing.
+ * - Freshly randomized, immutable once generated, auto-saved, and cleared on refresh/login.
+ */
+export function ParentWorksheetBuilder() {
+  const { school, user, perms, parentProfile } = useSchool();
+  const allQuestions = useQuestions();
+  const customChapters = useCustomChapters();
+  const { usedIds: ownUsedIds } = useUsedQuestionIds();
+  const runDocx = useServerFn(exportDocx);
+
+  const assignedClass = parentProfile?.assignedClass ?? "";
+  const assignedBoard = parentProfile?.assignedBoard ?? "";
+  const childName = parentProfile?.childName || user?.email?.split("@")[0] || "Student";
+  const signedBy = parentProfile?.signedBy || PARENT_DEFAULT_INSTITUTION;
+  const excludeTeacherUsed = parentProfile?.excludeTeacherUsed ?? true;
+  const logoDataUrl = school?.logoDataUrl ?? null;
+
+  const subjectOptions = useMemo(
+    () => (perms.subjects.length ? perms.subjects : ["Mathematics"]),
+    [perms.subjects],
+  );
+  const [subject, setSubject] = useState(subjectOptions[0] ?? "Mathematics");
+  const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
+  const [dist, setDist] = useState<Record<number, number>>(() => scaleDistribution(30));
+  const [teacherUsedIds, setTeacherUsedIds] = useState<Set<string>>(new Set());
+  const [generated, setGenerated] = useState<GeneratedWorksheet | null>(null);
+  const [view, setView] = useState<"worksheet" | "key">("worksheet");
+  const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // Ensure parent sessions always open on a clean screen (never restoring previous worksheets from localStorage).
+  useEffect(() => {
+    clearWorksheet();
+  }, []);
+
+  useEffect(() => {
+    if (!subjectOptions.includes(subject)) setSubject(subjectOptions[0] ?? "Mathematics");
+  }, [subjectOptions, subject]);
+
+  // Load unordered teacher/admin-used question IDs only when admin enabled teacher-exclusion for this parent.
+  useEffect(() => {
+    if (!school?.id || !excludeTeacherUsed) {
+      setTeacherUsedIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    void supabase
+      .rpc("get_teacher_used_question_ids", { _school: school.id })
+      .then(({ data }) => {
+        if (!cancelled && Array.isArray(data)) setTeacherUsedIds(new Set(data));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [school?.id, excludeTeacherUsed]);
+
+  const scopedBank = useMemo(
+    () => filterParentEligibleBank(allQuestions, { assignedClass, assignedBoard, subjects: [subject] }),
+    [allQuestions, assignedClass, assignedBoard, subject],
+  );
+
+  const excludedIds = useMemo(() => {
+    const merged = new Set<string>(ownUsedIds);
+    if (excludeTeacherUsed) {
+      for (const id of teacherUsedIds) merged.add(id);
+    }
+    return Array.from(merged);
+  }, [ownUsedIds, teacherUsedIds, excludeTeacherUsed]);
+
+  const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds]);
+
+  const chapterOptions = useMemo(() => {
+    if (!assignedClass || !assignedBoard) return [];
+    const syl = chaptersFor(assignedBoard, assignedClass, subject, customChapters).map((c) => c.name);
+    const fromBank = scopedBank.map((q) => q.chapter).filter(Boolean);
+    return [...new Set([...syl, ...fromBank])];
+  }, [assignedBoard, assignedClass, subject, customChapters, scopedBank]);
+
+  const chapterCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const q of scopedBank) {
+      if (excludedSet.has(q.id)) continue;
+      map.set(q.chapter, (map.get(q.chapter) ?? 0) + 1);
+    }
+    return map;
+  }, [scopedBank, excludedSet]);
+
+  const targetMarks = MARK_VALUES.reduce((sum, m) => sum + m * (dist[m] ?? 0), 0);
+
+  async function handleGenerate() {
+    if (!assignedClass || !assignedBoard) {
+      toast.error("Your class and board have not been assigned yet. Please contact your school admin.");
+      return;
+    }
+    if (!selectedChapters.length) {
+      toast.error("Please select at least one chapter.");
+      return;
+    }
+    if (targetMarks <= 0) {
+      toast.error("Please select at least 1 question.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const seed = generateFreshParentSeed();
+      const res = autoSelect(scopedBank, {
+        board: assignedBoard,
+        classLevel: assignedClass,
+        subject,
+        chapters: selectedChapters,
+        topics: [],
+        types: [],
+        yearFrom: "",
+        yearTo: "",
+        distribution: dist,
+        difficulty: null,
+        excludeIds: excludedIds,
+        seed,
+      });
+
+      if (!res.picked.length) {
+        toast.error("No fresh questions are available for the selected chapters. Try selecting more chapters.");
+        return;
+      }
+
+      const sectionIds = bucketParentQuestions(res.picked);
+      const byId = new Map(res.picked.map((q) => [q.id, q]));
+      const sections: Record<SectionKey, Question[]> = {
+        A: orderSectionA(sectionIds.A.map((id) => byId.get(id)!).filter(Boolean)),
+        B: sectionIds.B.map((id) => byId.get(id)!).filter(Boolean),
+        C: sectionIds.C.map((id) => byId.get(id)!).filter(Boolean),
+        D: sectionIds.D.map((id) => byId.get(id)!).filter(Boolean),
+        E: sectionIds.E.map((id) => byId.get(id)!).filter(Boolean),
+      };
+
+      const totalMarks = res.picked.reduce((s, q) => s + q.marks, 0);
+      const config = buildParentWorksheetConfig({
+        childName,
+        classLevel: assignedClass,
+        board: assignedBoard,
+        subject,
+        chapters: selectedChapters,
+        totalMarks,
+        signedBy,
+        schoolName: PARENT_DEFAULT_INSTITUTION,
+      });
+
+      // Automatically save the generated worksheet (immutable by parent via RLS).
+      let saved = false;
+      if (school?.id && user?.id) {
+        const { error } = await supabase.from("saved_papers").insert({
+          school_id: school.id,
+          created_by: user.id,
+          title: `${childName} · ${config.examTitle}`,
+          config: config as never,
+          sections: {
+            A: sections.A.map((q) => q.id),
+            B: sections.B.map((q) => q.id),
+            C: sections.C.map((q) => q.id),
+            D: sections.D.map((q) => q.id),
+            E: sections.E.map((q) => q.id),
+          } as never,
+        });
+        if (error) {
+          toast.error(`Worksheet generated, but could not auto-save: ${error.message}`);
+        } else {
+          saved = true;
+          notifySavedPapersChanged();
+        }
+      }
+
+      setGenerated({
+        config,
+        sections,
+        totalMarks,
+        totalQuestions: res.picked.length,
+        saved,
+      });
+      setView("worksheet");
+      if (res.warnings.length) {
+        toast.info(`Generated ${res.picked.length} fresh questions (${totalMarks} marks).`);
+      } else {
+        toast.success(`Practice Worksheet ready (${res.picked.length} questions · ${totalMarks} marks) and saved.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadWord(answerKey: boolean) {
+    if (!generated) return;
+    setExporting(true);
+    try {
+      let num = 1;
+      const sections = SECTION_KEYS.map((k) => ({
+        heading: `${SECTION_META[k].title} (${SECTION_META[k].hint})`,
+        questions: generated.sections[k].map((q) => ({
+          number: num++,
+          content:
+            q.content +
+            (q.options.length ? "\n" + q.options.map((o, i) => formatMcqOption(o, i)).join("\n") : ""),
+          marks: q.marks,
+          ...(q.diagramDataUrl ? { diagramDataUrl: q.diagramDataUrl } : {}),
+          answer: q.answer ?? "",
+          solution: q.solution ?? "",
+        })),
+      })).filter((s) => s.questions.length > 0);
+
+      const { base64, filename } = await runDocx({
+        data: {
+          title: generated.config.examTitle,
+          school: generated.config.school,
+          subject: generated.config.subject,
+          classLevel: generated.config.classLevel,
+          time: generated.config.time,
+          maxMarks: generated.config.maxMarks,
+          answerKey,
+          showSections: true,
+          showMarks: true,
+          showTime: true,
+          fontFamily: "times",
+          fontSize: "standard",
+          pageMargin: "standard",
+          template: "clean",
+          academicYear: "",
+          qpCode: "",
+          showRollNo: false,
+          showPageNumbers: true,
+          footerText: generated.config.footerText ?? "",
+          instructions: generated.config.instructions,
+          sections,
+        },
+      });
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(
+        new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not export Word document.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (!assignedClass || !assignedBoard) {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-6 text-center shadow-paper">
+        <h1 className="font-display text-xl font-bold">Practice Worksheet Portal</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Your child&apos;s class and board have not been assigned yet. Please contact your school admin at{" "}
+          <strong>{PARENT_DEFAULT_INSTITUTION}</strong> to assign your grade.
+        </p>
+      </div>
+    );
+  }
+
+  if (!generated) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-5">
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <div className="flex flex-wrap items-center gap-3">
+            {logoDataUrl ? (
+              <img src={logoDataUrl} alt={PARENT_DEFAULT_INSTITUTION} className="h-12 max-w-36 rounded-md border border-border bg-white object-contain p-1" />
+            ) : (
+              <span className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <BookOpenCheck className="size-5" />
+              </span>
+            )}
+            <div>
+              <h1 className="font-display text-2xl font-bold">Create Practice Worksheet</h1>
+              <p className="text-xs text-muted-foreground">{PARENT_DEFAULT_INSTITUTION} · {PARENT_DEFAULT_WATERMARK}</p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2 text-xs">
+            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Student: {childName}</span>
+            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Class: {assignedClass}</span>
+            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Board: {assignedBoard}</span>
+            {subjectOptions.length === 1 ? (
+              <span className="rounded-full bg-secondary px-3 py-1 font-medium">Subject: {subject}</span>
+            ) : (
+              <select
+                aria-label="Subject"
+                value={subject}
+                onChange={(e) => { setSubject(e.target.value); setSelectedChapters([]); }}
+                className="rounded-full border border-input bg-background px-3 py-1 font-medium"
+              >
+                {subjectOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-display text-base font-bold">1. Choose chapters / topics ({selectedChapters.length} selected)</h2>
+            <span className="flex gap-3 text-xs">
+              <button type="button" className="text-primary hover:underline" onClick={() => setSelectedChapters(chapterOptions.filter((c) => (chapterCounts.get(c) ?? 0) > 0))}>
+                Select available
+              </button>
+              <button type="button" className="text-muted-foreground hover:underline" onClick={() => setSelectedChapters([])}>
+                Clear
+              </button>
+            </span>
+          </div>
+          <div className="max-h-60 space-y-1.5 overflow-auto pr-2">
+            {chapterOptions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No chapters available yet for {assignedClass} ({assignedBoard}).</p>
+            ) : (
+              chapterOptions.map((c) => {
+                const count = chapterCounts.get(c) ?? 0;
+                const checked = selectedChapters.includes(c);
+                return (
+                  <label
+                    key={c}
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 text-sm transition-colors ${
+                      checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setSelectedChapters(e.target.checked ? [...selectedChapters, c] : selectedChapters.filter((x) => x !== c))
+                      }
+                    />
+                    <span className="flex-1">{c}</span>
+                    <span className="text-xs text-muted-foreground">{count} fresh</span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <h2 className="mb-3 font-display text-base font-bold">2. Worksheet length ({targetMarks} marks)</h2>
+          <div className="mb-3 flex flex-wrap gap-2">
+            {MARK_PRESETS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setDist(scaleDistribution(m))}
+                className={`rounded-full border px-3.5 py-1.5 text-sm font-medium ${
+                  targetMarks === m ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"
+                }`}
+              >
+                {m} Marks
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-5 gap-2 text-xs">
+            {MARK_VALUES.map((m) => (
+              <label key={m} className="space-y-1">
+                <span className="text-muted-foreground">{m}-mark</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={dist[m] ?? 0}
+                  onChange={(e) => setDist({ ...dist, [m]: Math.max(0, Number(e.target.value) || 0) })}
+                  className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={busy || selectedChapters.length === 0 || targetMarks <= 0}
+          onClick={() => void handleGenerate()}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground shadow-paper transition-opacity hover:opacity-95 disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="size-5 animate-spin" /> : <Sparkles className="size-5" />}
+          {busy ? "Generating fresh worksheet…" : "Generate Practice Worksheet"}
+        </button>
+      </div>
+    );
+  }
+
+  // View-once, read-only generated Practice Worksheet + Answer Key
+  let qCounter = 1;
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3 shadow-paper">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setView("worksheet")}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium ${view === "worksheet" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"}`}
+          >
+            Practice Worksheet
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("key")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${view === "key" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"}`}
+          >
+            <KeyRound className="size-4" /> Answer Key
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+          >
+            <Printer className="size-4" /> Print / PDF
+          </button>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void downloadWord(view === "key")}
+            className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          >
+            <Download className="size-4" /> {view === "key" ? "Word Answer Key" : "Word (.docx)"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setGenerated(null);
+              setSelectedChapters([]);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            <FilePlus className="size-4" /> Next Worksheet
+          </button>
+        </div>
+      </div>
+
+      <p className="no-print rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+        This Practice Worksheet is <strong>view-once &amp; read-only</strong>
+        {generated.saved ? " and has been automatically saved" : ""}. Print or download it now — refreshing or logging in again opens a clean screen for your next worksheet.
+      </p>
+
+      <div className="print-sheet relative overflow-hidden rounded-xl border border-border bg-white p-8 text-slate-900 shadow-paper">
+        {/* Fixed non-removable watermark */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center opacity-[0.07] print:fixed"
+        >
+          <span className="-rotate-30 select-none whitespace-nowrap text-3xl font-bold tracking-wider text-slate-900 sm:text-4xl">
+            {PARENT_DEFAULT_WATERMARK}
+          </span>
+        </div>
+
+        <div className="relative z-10">
+          {/* Fixed Header: Logo + Mathematics by Ved Sir + Child Name + Locked Class/Board + Auto Title/Marks */}
+          <header className="border-b-2 border-slate-800 pb-4 text-center">
+            <div className="flex flex-col items-center justify-center gap-2 sm:flex-row">
+              {logoDataUrl && (
+                <img src={logoDataUrl} alt={PARENT_DEFAULT_INSTITUTION} className="h-12 max-w-36 object-contain" />
+              )}
+              <div>
+                <h1 className="font-display text-xl font-bold uppercase tracking-wide text-slate-900">
+                  {generated.config.school}
+                </h1>
+                <p className="text-sm font-semibold text-slate-700">
+                  {view === "key" ? `Answer Key — ${generated.config.examTitle}` : generated.config.examTitle}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-2 text-xs font-medium text-slate-800">
+              <span><strong>Student:</strong> {childName}</span>
+              <span><strong>Class:</strong> {generated.config.classLevel} ({generated.config.board})</span>
+              <span><strong>Subject:</strong> {generated.config.subject}</span>
+              <span><strong>Time:</strong> {generated.config.time}</span>
+              <span><strong>Max. Marks:</strong> {generated.config.maxMarks}</span>
+            </div>
+          </header>
+
+          {view === "worksheet" ? (
+            <div className="mt-5 space-y-6">
+              {SECTION_KEYS.map((k) => {
+                const items = generated.sections[k];
+                if (!items.length) return null;
+                return (
+                  <section key={k} className="space-y-3">
+                    <h2 className="border-b border-slate-300 pb-1 text-center text-sm font-bold uppercase tracking-wide text-slate-800">
+                      {SECTION_META[k].title} — {SECTION_META[k].hint}
+                    </h2>
+                    <ol className="space-y-4">
+                      {items.map((q) => {
+                        const n = qCounter++;
+                        return (
+                          <li key={q.id} className="print-question flex gap-2 text-sm">
+                            <span className="w-7 shrink-0 font-bold">{n}.</span>
+                            <div className="min-w-0 flex-1">
+                              <MathText>{q.content}</MathText>
+                              {q.options.length > 0 && (
+                                <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                                  {q.options.map((opt, idx) => (
+                                    <MathText key={idx}>{formatMcqOption(opt, idx)}</MathText>
+                                  ))}
+                                </div>
+                              )}
+                              {q.diagramDataUrl && (
+                                <img src={q.diagramDataUrl} alt="Diagram" className="mt-2 max-h-48 object-contain" />
+                              )}
+                            </div>
+                            <span className="shrink-0 font-semibold text-slate-700">[{q.marks}]</span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              {SECTION_KEYS.flatMap((k) => generated.sections[k]).map((q, idx) => {
+                const ansIdx = mcqAnswerIndex(q.answer, q.options);
+                const answerDisplay =
+                  ansIdx >= 0 ? formatMcqOption(q.options[ansIdx]!, ansIdx) : q.answer?.trim() || "";
+                return (
+                  <div key={q.id} className="print-question rounded-md border border-slate-200 p-3 text-sm">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-bold">Q{idx + 1}.</span>
+                      <span className="text-xs font-semibold text-slate-600">[{q.marks} {q.marks === 1 ? "mark" : "marks"}]</span>
+                    </div>
+                    {answerDisplay && (
+                      <div className="mt-1 font-semibold text-emerald-800">
+                        Answer: <MathText className="inline">{answerDisplay}</MathText>
+                      </div>
+                    )}
+                    {q.solution?.trim() ? (
+                      <div className="mt-1 text-slate-700">
+                        <MathText>{q.solution}</MathText>
+                      </div>
+                    ) : !answerDisplay ? (
+                      <p className="mt-1 text-xs italic text-slate-500">Solution not attached for this question.</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Fixed Footer: Child Name + Teacher Signature + Watermark URL */}
+          <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-3 text-xs text-slate-700">
+            <span><strong>Student:</strong> {childName}</span>
+            <span>{PARENT_DEFAULT_WATERMARK}</span>
+            <span><strong>Signed by:</strong> {signedBy}</span>
+          </footer>
+        </div>
+      </div>
+    </div>
+  );
+}

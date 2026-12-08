@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { notifyLogin } from "./login-alert.functions";
+import { PARENT_DEFAULT_SIGNATURE, type ParentProfile } from "./parent-portal";
 import { setCloudSchool } from "./store";
 import { setChapterSchool } from "./syllabus";
 
@@ -10,9 +11,10 @@ export type SchoolRole = "admin" | "teacher" | "parent";
 export interface SchoolSession {
   ready: boolean;
   user: User | null;
-  school: { id: string; name: string; joinCode: string } | null;
+  school: { id: string; name: string; joinCode: string; logoDataUrl?: string | null } | null;
   role: SchoolRole | null;
   perms: Perms;
+  parentProfile: ParentProfile | null;
   /** Join request that is not yet approved (pending / rejected). */
   request: { status: "pending" | "rejected"; schoolName: string; role: SchoolRole; subjects: string[] } | null;
 }
@@ -28,7 +30,7 @@ export interface Perms {
 const GUEST: Perms = { subjects: [], canIngest: true, canBank: false, canSlides: false, canDirectBank: false };
 const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
 
-let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL, request: null };
+let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL, parentProfile: null, request: null };
 const listeners = new Set<() => void>();
 let started = false;
 
@@ -41,31 +43,57 @@ export async function refreshSchool() {
   const { data } = await supabase.auth.getUser();
   const user = data.user ?? null;
   if (!user) {
-    set({ ready: true, user: null, school: null, role: null, perms: GUEST, request: null });
+    set({ ready: true, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null });
     setCloudSchool(null);
     void setChapterSchool(null);
     return;
   }
   await supabase.rpc("accept_invite");
-  const { data: member } = await supabase
+  const fullQuery = await supabase
     .from("school_members")
-    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
+    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used, schools(id, name, join_code, logo_data_url)")
     .eq("user_id", user.id)
     .maybeSingle();
-  const s = member?.schools as { id: string; name: string; join_code: string } | null | undefined;
+  const member = fullQuery.error
+    ? (
+        await supabase
+          .from("school_members")
+          .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
+          .eq("user_id", user.id)
+          .maybeSingle()
+      ).data
+    : fullQuery.data;
+  const s = member?.schools as { id: string; name: string; join_code: string; logo_data_url?: string | null } | null | undefined;
   const active = !!member && member.status === "active";
   const request = member && !active
     ? { status: (member.status === "rejected" ? "rejected" : "pending") as "pending" | "rejected", schoolName: s?.name ?? "your school", role: member.role as SchoolRole, subjects: member.subjects ?? [] }
     : null;
-  const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code } : null;
+  const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code, logoDataUrl: s.logo_data_url ?? null } : null;
   const role = school ? (member!.role as SchoolRole) : null;
+  const extended = member as {
+    assigned_class?: string;
+    assigned_board?: string;
+    child_name?: string;
+    signed_by?: string;
+    exclude_teacher_used?: boolean;
+  } | null;
+  const parentProfile: ParentProfile | null =
+    role === "parent"
+      ? {
+          childName: extended?.child_name ?? "",
+          assignedClass: extended?.assigned_class ?? "",
+          assignedBoard: extended?.assigned_board ?? "",
+          signedBy: extended?.signed_by || PARENT_DEFAULT_SIGNATURE,
+          excludeTeacherUsed: extended?.exclude_teacher_used ?? true,
+        }
+      : null;
   const perms: Perms =
     role === "admin"
       ? FULL
       : !school
       ? GUEST
       : role === "parent"
-      ? { subjects: [], canIngest: false, canBank: false, canSlides: false, canDirectBank: false }
+      ? { subjects: member!.subjects ?? [], canIngest: false, canBank: false, canSlides: false, canDirectBank: false }
       : {
           subjects: member!.subjects ?? [],
           canIngest: member!.can_ingest,
@@ -73,7 +101,7 @@ export async function refreshSchool() {
           canSlides: member!.can_slides,
           canDirectBank: false,
         };
-  set({ ready: true, user, school, role, perms, request });
+  set({ ready: true, user, school, role, perms, parentProfile, request });
   setCloudSchool(school?.id ?? null);
   void setChapterSchool(school?.id ?? null);
 }
@@ -120,7 +148,7 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
-const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST, request: null };
+const serverSnapshot: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null };
 
 export function useSchool(): SchoolSession {
   return useSyncExternalStore(subscribe, () => session, () => serverSnapshot);

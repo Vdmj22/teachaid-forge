@@ -1,12 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
 import { TelegramSessionsCard } from "@/components/TelegramSessionsCard";
+import { createParentAccount } from "@/lib/parent-accounts.functions";
+import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
-import { SUBJECTS } from "@/lib/types";
+import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
 export const Route = createFileRoute("/school")({
   head: () => ({
@@ -90,12 +93,28 @@ function Onboard({ email }: { email: string }) {
   );
 }
 
-type Member = { id: string; user_id: string; email: string | null; status: string; display_name: string; role: "admin" | "teacher" | "parent"; subjects: string[]; can_ingest: boolean; can_bank: boolean; can_slides: boolean };
+type Member = {
+  id: string;
+  user_id: string;
+  email: string | null;
+  status: string;
+  display_name: string;
+  role: "admin" | "teacher" | "parent";
+  subjects: string[];
+  can_ingest: boolean;
+  can_bank: boolean;
+  can_slides: boolean;
+  assigned_class?: string;
+  assigned_board?: string;
+  child_name?: string;
+  signed_by?: string;
+  exclude_teacher_used?: boolean;
+};
 type Invite = { id: string; email: string; role: "admin" | "teacher" | "parent" };
 type Role = "admin" | "teacher" | "parent";
 type Report = { id: string; email: string; category: string; message: string; status: string; created_at: string };
 
-function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string }; isAdmin: boolean }) {
+function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string; logoDataUrl?: string | null }; isAdmin: boolean }) {
   const { user } = useSchool();
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -106,7 +125,18 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
-    const m = await supabase.from("school_members").select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides").eq("school_id", school.id).order("created_at");
+    const full = await supabase
+      .from("school_members")
+      .select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used")
+      .eq("school_id", school.id)
+      .order("created_at");
+    const m = full.error
+      ? await supabase
+          .from("school_members")
+          .select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides")
+          .eq("school_id", school.id)
+          .order("created_at")
+      : full;
     setMembers((m.data ?? []) as Member[]);
     if (isAdmin) {
       const r = await supabase.from("school_reports").select("id, email, category, message, status, created_at").eq("school_id", school.id).order("created_at", { ascending: false });
@@ -186,6 +216,9 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
 
       <PasswordCard email={user?.email ?? ""} />
 
+      {isAdmin && <SchoolLogoCard schoolId={school.id} logoDataUrl={school.logoDataUrl ?? null} />}
+      {isAdmin && <CreateParentCard schoolId={school.id} onCreated={() => void load()} />}
+
       {isAdmin && <TelegramCard schoolId={school.id} />}
       {isAdmin && <TelegramSessionsCard schoolId={school.id} />}
 
@@ -264,6 +297,65 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                       })}
                     </div>
                   </div>
+                </div>
+              )}
+              {isAdmin && m.role === "parent" && (
+                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
+                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
+                    <label className="space-y-1">
+                      <span className="font-semibold">Child name</span>
+                      <input
+                        className={input}
+                        defaultValue={m.child_name ?? ""}
+                        placeholder="Student name"
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (v !== (m.child_name ?? "")) void setPerm(m, { child_name: v });
+                        }}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Assigned class</span>
+                      <select
+                        className={input}
+                        value={m.assigned_class ?? ""}
+                        onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
+                      >
+                        <option value="">Select class</option>
+                        {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Assigned board</span>
+                      <select
+                        className={input}
+                        value={m.assigned_board ?? ""}
+                        onChange={(e) => void setPerm(m, { assigned_board: e.target.value })}
+                      >
+                        <option value="">Select board</option>
+                        {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Signed by</span>
+                      <input
+                        className={input}
+                        defaultValue={m.signed_by ?? PARENT_DEFAULT_SIGNATURE}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim() || PARENT_DEFAULT_SIGNATURE;
+                          if (v !== (m.signed_by ?? "")) void setPerm(m, { signed_by: v });
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 pt-1">
+                    <input
+                      type="checkbox"
+                      checked={m.exclude_teacher_used ?? true}
+                      onChange={(e) => void setPerm(m, { exclude_teacher_used: e.target.checked })}
+                    />
+                    <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
+                  </label>
                 </div>
               )}
             </li>
@@ -410,6 +502,65 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
             <li key={l.chat_id} className="flex items-center justify-between py-2">
               <span>{l.telegram_username ? `@${l.telegram_username}` : `Chat ${l.chat_id}`} · linked {new Date(l.created_at).toLocaleDateString()}</span>
               <button className="text-xs text-destructive hover:underline" onClick={() => void unlink(l.chat_id)}>Unlink</button>
+              {isAdmin && m.role === "parent" && (
+                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
+                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
+                    <label className="space-y-1">
+                      <span className="font-semibold">Child name</span>
+                      <input
+                        className={input}
+                        defaultValue={m.child_name ?? ""}
+                        placeholder="Student name"
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (v !== (m.child_name ?? "")) void setPerm(m, { child_name: v });
+                        }}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Assigned class</span>
+                      <select
+                        className={input}
+                        value={m.assigned_class ?? ""}
+                        onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
+                      >
+                        <option value="">Select class</option>
+                        {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Assigned board</span>
+                      <select
+                        className={input}
+                        value={m.assigned_board ?? ""}
+                        onChange={(e) => void setPerm(m, { assigned_board: e.target.value })}
+                      >
+                        <option value="">Select board</option>
+                        {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Signed by</span>
+                      <input
+                        className={input}
+                        defaultValue={m.signed_by ?? PARENT_DEFAULT_SIGNATURE}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim() || PARENT_DEFAULT_SIGNATURE;
+                          if (v !== (m.signed_by ?? "")) void setPerm(m, { signed_by: v });
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 pt-1">
+                    <input
+                      type="checkbox"
+                      checked={m.exclude_teacher_used ?? true}
+                      onChange={(e) => void setPerm(m, { exclude_teacher_used: e.target.checked })}
+                    />
+                    <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
+                  </label>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -476,6 +627,174 @@ function PasswordCard({ email }: { email: string }) {
           {busy ? "Saving…" : "Save password"}
         </button>
       </form>
+    </div>
+  );
+}
+
+function SchoolLogoCard({ schoolId, logoDataUrl }: { schoolId: string; logoDataUrl: string | null }) {
+  const [busy, setBusy] = useState(false);
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please choose a PNG, JPG, or SVG logo image.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error("Logo image must be under 2 MB.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Failed to read logo file."));
+        reader.readAsDataURL(file);
+      });
+      const { error } = await supabase.from("schools").update({ logo_data_url: dataUrl }).eq("id", schoolId);
+      if (error) throw error;
+      toast.success("Logo saved — it will appear on parent worksheets.");
+      await refreshSchool();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save logo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeLogo() {
+    setBusy(true);
+    const { error } = await supabase.from("schools").update({ logo_data_url: null }).eq("id", schoolId);
+    setBusy(false);
+    if (error) { toast.error(error.message); return; }
+    toast.success("Logo removed.");
+    await refreshSchool();
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-card p-5">
+      <h2 className="font-display text-lg font-bold">School / Coaching Logo</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Shown by default at the top of every parent Practice Worksheet alongside <strong>Mathematics by Ved Sir</strong>.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        {logoDataUrl ? (
+          <img src={logoDataUrl} alt="School logo" className="h-14 max-w-44 rounded-md border border-border bg-white object-contain p-1.5" />
+        ) : (
+          <div className="flex h-14 items-center rounded-md border border-dashed border-border px-4 text-xs text-muted-foreground">
+            No logo uploaded yet
+          </div>
+        )}
+        <label className="cursor-pointer rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted">
+          {busy ? "Uploading…" : logoDataUrl ? "Change logo" : "Upload logo"}
+          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void onFile(e.target.files?.[0])} />
+        </label>
+        {logoDataUrl && (
+          <button type="button" disabled={busy} onClick={() => void removeLogo()} className="text-xs text-destructive hover:underline">
+            Remove
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CreateParentCard({ schoolId, onCreated }: { schoolId: string; onCreated: () => void }) {
+  const runCreate = useServerFn(createParentAccount);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [parentName, setParentName] = useState("");
+  const [childName, setChildName] = useState("");
+  const [assignedClass, setAssignedClass] = useState("Class 12");
+  const [assignedBoard, setAssignedBoard] = useState("CBSE");
+  const [subject, setSubject] = useState("Mathematics");
+  const [signedBy, setSignedBy] = useState(PARENT_DEFAULT_SIGNATURE);
+  const [excludeTeacherUsed, setExcludeTeacherUsed] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [lastCreated, setLastCreated] = useState<{ email: string; password: string; childName: string; assignedClass: string; assignedBoard: string } | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await runCreate({
+        data: {
+          schoolId,
+          email: email.trim(),
+          password,
+          parentName: parentName.trim(),
+          childName: childName.trim(),
+          assignedClass,
+          assignedBoard,
+          subjects: [subject],
+          signedBy: signedBy.trim() || PARENT_DEFAULT_SIGNATURE,
+          excludeTeacherUsed,
+        },
+      });
+      setLastCreated({ email: res.email, password, childName: childName.trim(), assignedClass, assignedBoard });
+      setEmail("");
+      setPassword("");
+      setParentName("");
+      setChildName("");
+      toast.success(`Parent account created for ${res.email}`);
+      onCreated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create parent account.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-card p-5">
+      <h2 className="font-display text-lg font-bold">Create Parent Account</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Create a Parent User ID &amp; Password locked to one class and board. Share the credentials directly with the parent.
+      </p>
+      <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2">
+        <input className={input} type="email" required placeholder="Parent Email / User ID" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className={input} type="text" required minLength={6} placeholder="Password (min 6 chars)" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input className={input} required placeholder="Child / Student Name" value={childName} onChange={(e) => setChildName(e.target.value)} />
+        <input className={input} placeholder="Parent Name (optional)" value={parentName} onChange={(e) => setParentName(e.target.value)} />
+        <select aria-label="Assigned class" className={input} value={assignedClass} onChange={(e) => setAssignedClass(e.target.value)}>
+          {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select aria-label="Assigned board" className={input} value={assignedBoard} onChange={(e) => setAssignedBoard(e.target.value)}>
+          {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+        <select aria-label="Assigned subject" className={input} value={subject} onChange={(e) => setSubject(e.target.value)}>
+          {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <input className={input} placeholder="Signed by (Teacher / Coaching)" value={signedBy} onChange={(e) => setSignedBy(e.target.value)} />
+        <label className="flex items-center gap-2 text-xs sm:col-span-2">
+          <input type="checkbox" checked={excludeTeacherUsed} onChange={(e) => setExcludeTeacherUsed(e.target.checked)} />
+          <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full question bank)</span>
+        </label>
+        <div className="sm:col-span-2">
+          <button disabled={busy} className={btn}>
+            {busy ? "Creating…" : "Create parent login"}
+          </button>
+        </div>
+      </form>
+      {lastCreated && (
+        <div className="mt-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-xs">
+          <p className="font-semibold">Ready to share with parent ({lastCreated.childName} · {lastCreated.assignedClass} · {lastCreated.assignedBoard}):</p>
+          <p className="mt-1 font-mono">Login URL: {window.location.origin}/auth?role=parent</p>
+          <p className="font-mono">User ID: {lastCreated.email} · Password: {lastCreated.password}</p>
+          <button
+            type="button"
+            onClick={() => {
+              const msg = `ExamForge Practice Worksheet Portal\nStudent: ${lastCreated.childName} (${lastCreated.assignedClass} ${lastCreated.assignedBoard})\nLogin: ${window.location.origin}/auth?role=parent\nUser ID: ${lastCreated.email}\nPassword: ${lastCreated.password}`;
+              void navigator.clipboard.writeText(msg);
+              toast.success("Parent credentials copied");
+            }}
+            className="mt-2 rounded border border-input bg-card px-2 py-1 font-medium hover:bg-muted"
+          >
+            Copy credentials
+          </button>
+        </div>
+      )}
     </div>
   );
 }
