@@ -51,10 +51,10 @@ function SchoolPage() {
         </div>
       </AppShell>
     );
-  return <AppShell>{school ? <SchoolAdmin school={school} isAdmin={role === "admin"} /> : <Onboard />}</AppShell>;
+  return <AppShell>{school ? <SchoolAdmin school={school} isAdmin={role === "admin"} /> : <Onboard email={user.email ?? ""} />}</AppShell>;
 }
 
-function Onboard() {
+function Onboard({ email }: { email: string }) {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,6 +83,9 @@ function Onboard() {
         <button disabled={busy} onClick={() => run("join_school")} className={`${btn} mt-3`}>Join school</button>
       </div>
       <p className="text-sm text-muted-foreground md:col-span-2">Invited by email? Sign in with that address and you'll be added automatically.</p>
+      <div className="md:col-span-2">
+        <PasswordCard email={email} />
+      </div>
     </div>
   );
 }
@@ -180,6 +183,8 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           <p className="mt-3 text-sm">Join code: <span className="rounded bg-muted px-2 py-1 font-mono font-bold tracking-widest">{school.joinCode}</span></p>
         )}
       </div>
+
+      <PasswordCard email={user?.email ?? ""} />
 
       {isAdmin && <TelegramCard schoolId={school.id} />}
       {isAdmin && <TelegramSessionsCard schoolId={school.id} />}
@@ -315,8 +320,6 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           )}
         </div>
       )}
-
-      <PasswordCard email={user?.email ?? ""} />
     </div>
   );
 }
