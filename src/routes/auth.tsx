@@ -32,9 +32,10 @@ function AuthPage() {
   const navigate = useNavigate();
   const { user } = useSchool();
   const [portal, setPortal] = useState<Portal>("teacher");
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const [mode, setMode] = useState<"in" | "up" | "reset">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -42,17 +43,23 @@ function AuthPage() {
     const q = new URLSearchParams(window.location.search);
     const c = q.get("code");
     const r = q.get("role");
-    if (r === "parent" || r === "teacher") setPortal(r);
-    if (c) { setCode(c.toUpperCase()); setMode("up"); }
+    const m = q.get("mode");
+    if (r === "parent" || r === "teacher" || r === "admin") setPortal(r);
+    if (m === "reset") setMode("reset");
+    else if (c) { setCode(c.toUpperCase()); setMode("up"); }
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setMode("reset");
+    });
+    return () => data.subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || mode === "reset") return;
     void (async () => {
       await refreshSchool();
       void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
     })();
-  }, [user, navigate, portal]);
+  }, [user, navigate, portal, mode]);
 
   function rememberCode() {
     if (portal !== "admin") localStorage.setItem(PENDING, JSON.stringify({ code: code.trim(), role: portal }));
@@ -63,7 +70,16 @@ function AuthPage() {
     setBusy(true);
     rememberCode();
     try {
-      if (mode === "up") {
+      if (mode === "reset") {
+        if (password.length < 6) throw new Error("Password must be at least 6 characters.");
+        if (password !== confirmPassword) throw new Error("Passwords do not match.");
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        toast.success("Password saved! You can now sign in with Email + Password or Google.");
+        setMode("in");
+        await refreshSchool();
+        void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
+      } else if (mode === "up") {
         const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
         if (error) throw error;
         if (!data.session) toast.success("Check your email to confirm your account, then sign in.");
@@ -73,6 +89,26 @@ function AuthPage() {
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendReset() {
+    const target = email.trim();
+    if (!target || !target.includes("@")) {
+      toast.error("Enter your email address first, then click Forgot / set password.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(target, {
+        redirectTo: `${window.location.origin}/auth?mode=reset`,
+      });
+      if (error) throw error;
+      toast.success(`Password reset link sent to ${target}. Check your inbox (and spam).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send password reset email.");
     } finally {
       setBusy(false);
     }
@@ -101,27 +137,53 @@ function AuthPage() {
           ))}
         </div>
         <div className="rounded-lg border border-border bg-card p-6">
-          <h1 className="font-display text-2xl font-bold">{active.label} {mode === "in" ? "sign in" : "sign up"}</h1>
-          <p className="mb-4 text-sm text-muted-foreground">{active.blurb}</p>
-          <button onClick={google} className="mb-4 w-full rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted">
-            Continue with Google
-          </button>
-          <form onSubmit={submit} className="space-y-3">
-            <input className={input} type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <input className={input} type="password" required minLength={6} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            {portal !== "admin" && (
-              <div>
-                <input className={`${input} font-mono uppercase tracking-widest`} placeholder="School join code (first time only)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-                <p className="mt-1 text-xs text-muted-foreground">Get this from your school admin. After sign-in you choose your subjects and wait for admin approval.</p>
+          {mode === "reset" ? (
+            <>
+              <h1 className="font-display text-2xl font-bold">Set new password</h1>
+              <p className="mb-4 text-sm text-muted-foreground">Choose a password so you can sign in with Email + Password as well as Google.</p>
+              <form onSubmit={submit} className="space-y-3">
+                <input className={input} type="password" required minLength={6} placeholder="New password (min 6 characters)" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <input className={input} type="password" required minLength={6} placeholder="Confirm new password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+                <button disabled={busy} className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
+                  {busy ? "Saving…" : "Save password"}
+                </button>
+              </form>
+              <button type="button" onClick={() => setMode("in")} className="mt-4 text-sm text-primary">
+                Back to sign in
+              </button>
+            </>
+          ) : (
+            <>
+              <h1 className="font-display text-2xl font-bold">{active.label} {mode === "in" ? "sign in" : "sign up"}</h1>
+              <p className="mb-4 text-sm text-muted-foreground">{active.blurb}</p>
+              <button onClick={google} className="mb-4 w-full rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted">
+                Continue with Google
+              </button>
+              <form onSubmit={submit} className="space-y-3">
+                <input className={input} type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input className={input} type="password" required minLength={6} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                {portal !== "admin" && (
+                  <div>
+                    <input className={`${input} font-mono uppercase tracking-widest`} placeholder="School join code (first time only)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+                    <p className="mt-1 text-xs text-muted-foreground">Get this from your school admin. After sign-in you choose your subjects and wait for admin approval.</p>
+                  </div>
+                )}
+                <button disabled={busy} className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
+                  {busy ? "Please wait…" : mode === "in" ? "Sign in" : "Create account"}
+                </button>
+              </form>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <button type="button" onClick={() => setMode(mode === "in" ? "up" : "in")} className="text-primary">
+                  {mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}
+                </button>
+                {mode === "in" && (
+                  <button type="button" disabled={busy} onClick={() => void sendReset()} className="text-muted-foreground underline hover:text-foreground">
+                    Forgot / set password?
+                  </button>
+                )}
               </div>
-            )}
-            <button disabled={busy} className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
-              {busy ? "Please wait…" : mode === "in" ? "Sign in" : "Create account"}
-            </button>
-          </form>
-          <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="mt-4 text-sm text-primary">
-            {mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}
-          </button>
+            </>
+          )}
         </div>
       </div>
     </AppShell>

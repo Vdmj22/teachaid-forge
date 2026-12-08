@@ -41,10 +41,13 @@ function SchoolPage() {
   if (school && role !== "admin")
     return (
       <AppShell>
-        <div className="mx-auto max-w-md rounded-lg border border-border bg-card p-6 text-center">
-          <h1 className="font-display text-xl font-bold">Admins only</h1>
-          <p className="my-3 text-sm text-muted-foreground">Only your school admin can manage the school.</p>
-          <Link to="/designer" className={btn}>Open Paper Designer</Link>
+        <div className="mx-auto max-w-md space-y-4">
+          <div className="rounded-lg border border-border bg-card p-6 text-center">
+            <h1 className="font-display text-xl font-bold">Admins only</h1>
+            <p className="my-3 text-sm text-muted-foreground">Only your school admin can manage the school.</p>
+            <Link to="/designer" className={btn}>Open Paper Designer</Link>
+          </div>
+          <PasswordCard email={user.email ?? ""} />
         </div>
       </AppShell>
     );
@@ -312,6 +315,8 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           )}
         </div>
       )}
+
+      <PasswordCard email={user?.email ?? ""} />
     </div>
   );
 }
@@ -406,6 +411,68 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+function PasswordCard({ email }: { email: string }) {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (password.length < 6) {
+      toast.error("Password must be at least 6 characters.");
+      return;
+    }
+    if (password !== confirm) {
+      toast.error("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      setPassword("");
+      setConfirm("");
+      toast.success("Password saved! You can now sign in with Email + Password or Google.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-card p-5">
+      <h2 className="font-display text-lg font-bold">Account password</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Set or update a password for <span className="font-medium text-foreground">{email || "your account"}</span> so you can sign in with both Google and Email + Password.
+      </p>
+      <form onSubmit={save} className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <input
+          className={input}
+          type="password"
+          required
+          minLength={6}
+          placeholder="New password (min 6 chars)"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <input
+          className={input}
+          type="password"
+          required
+          minLength={6}
+          placeholder="Confirm password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+        <button disabled={busy} className={btn}>
+          {busy ? "Saving…" : "Save password"}
+        </button>
+      </form>
     </div>
   );
 }
