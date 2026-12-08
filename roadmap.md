@@ -1,6 +1,7 @@
 # Roadmap
 
-- [ ] Enable protected assistant access, consent/login return handling, read-only school tools and visible-page browser tools; verify manifest and permission tests.
+- [x] Enable protected assistant access, consent/login return handling, read-only school tools and visible-page browser tools; manifest generated, 83 tests pass, anonymous MCP blocked, consent UI approve/deny/error paths tested with provider fixtures.
+- [ ] Verify hosted OAuth consent → assistant tool calls after republishing. Blocked: managed OAuth rejects localhost as an unauthorized request origin; current published revision does not contain the new consent page.
 
 - [x] Add Telegram multi-image batches with explicit confirmation and verify upload limits; concurrent database queue checks and two-page import test pass.
 - [x] Explain practical PDF size and accuracy guidance without promising a guaranteed page count.
