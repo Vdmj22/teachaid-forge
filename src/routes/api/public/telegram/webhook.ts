@@ -1,9 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createHash, timingSafeEqual } from "crypto";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
-import { normaliseMcqAnswer, normaliseText } from "@/lib/qbank";
-import { BOARDS, normaliseBoard } from "@/lib/types";
-import { similarity } from "@/lib/similarity";
+import { normaliseMcqAnswer, dupKey } from "@/lib/qbank";
+import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
 import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/syllabus";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
@@ -220,7 +219,7 @@ async function executeSession(
     const [{ data: existing }, { data: customRows }] = await Promise.all([
       supabaseAdmin
         .from("questions")
-        .select("content")
+        .select("content,options,class_level,subject,board,chapter,marks,question_type,figure_description,diagram_data_url")
         .eq("school_id", session.school_id)
         .eq("subject", lockedSubject)
         .limit(5000),
@@ -239,37 +238,8 @@ async function executeSession(
       custom: true,
     }));
 
-    const pool = ((existing ?? []) as { content: string }[]).map((e) => e.content);
-    const seen = new Set(pool.map((c) => normaliseText(c)));
-    let skipped = 0;
-    const skippedTitles: string[] = [];
-    const fresh = out.questions.filter((q) => {
-      if (!q.content?.trim()) return false;
-      const k = normaliseText(q.content);
-      if (seen.has(k) || pool.some((c) => similarity(c, q.content) >= 0.7)) {
-        skipped++;
-        skippedTitles.push(q.content.slice(0, 60));
-        return false;
-      }
-      seen.add(k);
-      pool.push(q.content);
-      return true;
-    });
-
-    if (!fresh.length && skipped) {
-      await supabaseAdmin
-        .from("telegram_sessions")
-        .update({ status: "completed", import_batch: batch, saved_count: 0, skipped_count: skipped, error_message: null })
-        .eq("id", session.id);
-      await reply(
-        session.chat_id,
-        `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`,
-      );
-      return;
-    }
-
     const chapterList = chaptersFor(lockedBoard, lockedClass, lockedSubject, customChapters);
-    const rows = fresh.map((q) => {
+    const candidates = out.questions.filter((q) => q.content?.trim()).map((q) => {
       const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
       const okSvg = svg.startsWith("<svg") && svg.length < 60000;
       const matched = matchChapter(q.chapter ?? "", null, chapterList);
@@ -300,6 +270,38 @@ async function executeSession(
         tags,
       };
     });
+
+    const keyForRow = (q: { content: string; options: unknown; class_level: string; subject: string; board: string; chapter: string; marks: number; question_type: string; figure_description: string | null; diagram_data_url: string | null }) => dupKey({
+      content: q.content, options: Array.isArray(q.options) ? q.options.map(String) : [],
+      classLevel: q.class_level, subject: q.subject, board: q.board, chapter: q.chapter,
+      marks: q.marks, questionType: q.question_type as QuestionType,
+      figureDescription: q.figure_description ?? "", diagramDataUrl: q.diagram_data_url ?? undefined,
+    });
+    const seen = new Set((existing ?? []).map(keyForRow));
+    let skipped = 0;
+    const skippedTitles: string[] = [];
+    const rows = candidates.filter((q) => {
+      const key = keyForRow(q);
+      if (seen.has(key)) {
+        skipped++;
+        skippedTitles.push(q.content.slice(0, 60));
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+
+    if (!rows.length && skipped) {
+      await supabaseAdmin
+        .from("telegram_sessions")
+        .update({ status: "completed", import_batch: batch, saved_count: 0, skipped_count: skipped, error_message: null })
+        .eq("id", session.id);
+      await reply(
+        session.chat_id,
+        `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`,
+      );
+      return;
+    }
 
     if (!rows.length) throw new Error("No questions could be created from this message.");
     const { error } = await supabaseAdmin.from("questions").insert(rows as never);

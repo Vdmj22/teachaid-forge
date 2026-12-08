@@ -39,7 +39,8 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { findDuplicateIds, hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
+import { collectUsedQuestionIds, findDuplicateIds, hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
+import { loadUsedQuestionIds } from "@/lib/used-questions";
 import { figuresToMarkdown, parseFigureMarkdown, svgCodeToDataUrl } from "@/lib/figure-roundtrip";
 import {
   addQuestions,
@@ -494,6 +495,29 @@ function BankPage() {
 
   const { school, role } = useSchool();
   const allowDelete = !school || role === "admin";
+  const [dedupBusy, setDedupBusy] = useState(false);
+  async function handleRemoveDuplicates() {
+    if (dedupBusy) return;
+    setDedupBusy(true);
+    try {
+      const protectedIds = await loadUsedQuestionIds(school?.id ?? null);
+      for (const id of collectUsedQuestionIds([{ sections: worksheet.sections }])) protectedIds.add(id);
+      const ids = findDuplicateIds(questions, protectedIds);
+      if (!ids.length) {
+        toast.info("No removable duplicates. Questions used in saved papers or the current draft are kept.");
+        return;
+      }
+      if (!window.confirm(`Remove ${ids.length} exact duplicate question${ids.length === 1 ? "" : "s"}? Questions used in saved papers or the current draft will be kept.`)) return;
+      const removed = deleteQuestions(ids);
+      toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
+        action: { label: "Undo", onClick: () => restoreQuestions(removed) },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not check saved papers. Nothing was deleted.");
+    } finally {
+      setDedupBusy(false);
+    }
+  }
   function handleBulkDelete() {
     if (!window.confirm(`Delete ${selected.length} questions? This can be undone from the toast.`))
       return;
@@ -542,18 +566,13 @@ function BankPage() {
             const dupIds = findDuplicateIds(questions);
             if (!dupIds.length) return null;
             return (
-              <button
-                onClick={() => {
-                  if (!window.confirm(`Remove ${dupIds.length} duplicate question${dupIds.length === 1 ? "" : "s"} (including same questions repeated across 2-mark / 3-mark)? The richest copy of each question will be kept.`)) return;
-                  const removed = deleteQuestions(dupIds);
-                  toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
-                    action: { label: "Undo", onClick: () => restoreQuestions(removed) },
-                  });
-                }}
+              <Button
+                disabled={dedupBusy}
+                onClick={() => void handleRemoveDuplicates()}
                 className="inline-flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive/15"
               >
                 Remove duplicates · {dupIds.length}
-              </button>
+              </Button>
             );
           })()}
           <button

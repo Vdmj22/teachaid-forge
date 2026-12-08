@@ -34,3 +34,5 @@
 - [x] Add worksheet print/export controls for section headings, marks and time visibility.
 - [x] Separate Question paper / Answer key downloads (PDF + Word), auto class, board-style Word layout, AI solve in Designer, Telegram auto-solve
 - [ ] Backfill remaining ~22 Telegram questions without solutions — blocked: Gemini free daily limit (use "Solve missing" tomorrow)
+
+- [ ] Verify and fix same-stem MCQ duplicate checks across import, cleanup and paper selection; protect saved-paper and draft references.

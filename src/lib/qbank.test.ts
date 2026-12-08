@@ -258,13 +258,12 @@ describe("dominantClass", () => {
   });
 });
 
-describe("cross-mark deduplication and used-question exclusion", () => {
-  it("treats the same question in 2 marks and 3 marks as a duplicate", () => {
+describe("conservative deduplication and used-question exclusion", () => {
+  it("keeps copies with different marks", () => {
     const q2 = { ...q("a", "Matrices", 2), content: "Find the inverse of matrix $A$." };
     const q3 = { ...q("b", "Matrices", 3), content: "Find the inverse of matrix $A$", solution: "Step 1..." };
-    expect(dupKey(q2)).toBe(dupKey(q3));
-    // Keeps q3 (has solution) and marks q2 as redundant.
-    expect(findDuplicateIds([q2, q3])).toEqual(["a"]);
+    expect(dupKey(q2)).not.toBe(dupKey(q3));
+    expect(findDuplicateIds([q2, q3])).toEqual([]);
   });
 
   it("collects all used question IDs across saved papers", () => {
@@ -275,7 +274,7 @@ describe("cross-mark deduplication and used-question exclusion", () => {
     expect([...used].sort()).toEqual(["q1", "q2", "q3", "q4"]);
   });
 
-  it("excludes both used IDs and their 2-mark/3-mark duplicate-text copies in autoSelect", () => {
+  it("excludes used IDs but allows a distinct 3-mark version", () => {
     const q2 = { ...q("used-2m", "Matrices", 2), content: "Prove that A is symmetric." };
     const q3Dup = { ...q("dup-3m", "Matrices", 3), content: "Prove that A is symmetric." };
     const q3Fresh = { ...q("fresh-3m", "Matrices", 3), content: "Find the determinant of B." };
@@ -293,6 +292,45 @@ describe("cross-mark deduplication and used-question exclusion", () => {
       excludeIds: ["used-2m"],
       seed: 1,
     });
-    expect(res.picked.map((x) => x.id)).toEqual(["fresh-3m"]);
+    expect(res.picked.map((x) => x.id).sort()).toEqual(["dup-3m", "fresh-3m"]);
+  });
+
+  const mcq: Question = { ...q("mcq-a", "Matrices", 1), content: "Which of the following is correct?", questionType: "MCQ", options: ["A + B", "A - B"] };
+  const other: Question = { ...mcq, id: "mcq-b", options: ["A × B", "A ÷ B"] };
+  const criteria = { board: "All", classLevel: "Class 12", subject: "Mathematics", chapters: ["Matrices"], topics: [], types: [], yearFrom: "", yearTo: "", distribution: { 1: 2 }, difficulty: null, excludeIds: [], seed: 1 };
+
+  it("never deletes same-stem MCQs with different options", () => {
+    expect(findDuplicateIds([mcq, other])).toEqual([]);
+    expect(dupKey(mcq)).not.toBe(dupKey(other));
+  });
+  it.each([
+    ["board", { board: "ICSE" }], ["chapter", { chapter: "Determinants" }],
+    ["class", { classLevel: "Class 11" }], ["subject", { subject: "Physics" }],
+    ["type", { questionType: "Assertion-Reasoning" as const }],
+    ["figure", { figureDescription: "Triangle ABC" }],
+    ["diagram", { diagramDataUrl: "data:image/png;base64,AAAA" }],
+  ])("keeps questions with different %s", (_name, patch) => {
+    expect(findDuplicateIds([mcq, { ...mcq, ...patch, id: "variant" }])).toEqual([]);
+  });
+  it("preserves plus/minus maths differences and Hindi text", () => {
+    expect(dupKey(mcq)).not.toBe(dupKey({ ...mcq, options: ["A - B", "A - B"] }));
+    expect(dupKey({ ...mcq, content: "मान ज्ञात करें x + 1" })).not.toBe(dupKey({ ...mcq, content: "मान ज्ञात करें x - 1" }));
+  });
+  it("normalizes option labels for true duplicate imports", () => {
+    expect(dupKey(mcq)).toBe(dupKey({ ...mcq, options: ["(a) A + B", "(b) A - B"] }));
+  });
+  it("keeps the richest exact copy without deleting saved-paper references", () => {
+    const rich = { ...mcq, id: "rich", solution: "Working" };
+    const spare = { ...mcq, id: "spare" };
+    const used = collectUsedQuestionIds([{ sections: { A: [mcq.id] } }]);
+    expect(findDuplicateIds([mcq, rich, spare], used)).toEqual(["spare"]);
+    expect(findDuplicateIds([mcq, rich])).toEqual([mcq.id]);
+    expect(findDuplicateIds([mcq, rich], new Set([mcq.id, rich.id]))).toEqual([]);
+  });
+  it("allows same-stem MCQs through exclusions and auto-selection, but excludes exact copies", () => {
+    const copy = { ...mcq, id: "copy" };
+    expect(eligiblePool([mcq, other, copy], { ...criteria, excludeIds: [mcq.id] }).map((x) => x.id)).toEqual([other.id]);
+    expect(autoSelect([mcq, other, copy], criteria).picked).toHaveLength(2);
+    expect(autoSelect([mcq, other], criteria).picked.map((x) => x.id).sort()).toEqual([mcq.id, other.id]);
   });
 });

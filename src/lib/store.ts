@@ -1,6 +1,6 @@
 import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
-import { normaliseText } from "./qbank";
+import { dupKey } from "./qbank";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -458,11 +458,8 @@ export function addToWorksheet(question: Question) {
   const key = sectionForMarks(question.marks);
   const existingIds = new Set(SECTION_KEYS.flatMap((s) => worksheet.sections[s]));
   if (existingIds.has(question.id)) return key;
-  const targetText = normaliseText(question.content);
-  if (targetText) {
-    const dupInPaper = questions.some((q) => existingIds.has(q.id) && normaliseText(q.content) === targetText);
-    if (dupInPaper) return key;
-  }
+  const targetKey = dupKey(question);
+  if (questions.some((q) => existingIds.has(q.id) && dupKey(q) === targetKey)) return key;
   worksheet = {
     ...worksheet,
     sections: { ...worksheet.sections, [key]: [...worksheet.sections[key], question.id] },

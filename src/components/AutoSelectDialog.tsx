@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
 import { timeForMarks, titleFromChapters } from "@/lib/qbank";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
+import { autoSelect, eligiblePool, scaleDistribution, dupKey, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
 import { useUsedQuestionIds } from "@/lib/used-questions";
@@ -129,9 +129,9 @@ export function AutoSelectDialog({
     if (!picked) return;
     const cur = picked[i]!;
     const used = new Set(picked.map((q) => q.id));
-    const usedText = new Set(picked.map((q) => normaliseText(q.content)));
+    const usedText = new Set(picked.map((q) => dupKey(q)));
     const alt = pool.filter(
-      (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(normaliseText(q.content)),
+      (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(dupKey(q)),
     );
     const sameDiff = alt.filter((q) => q.difficulty === cur.difficulty);
     const choice = (sameDiff.length ? sameDiff : alt)[Math.floor(Math.random() * (sameDiff.length || alt.length))];

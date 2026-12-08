@@ -26,3 +26,5 @@
 - Keep remote assistant tools read-only in src/lib/mcp with verified OAuth caller-scoped clients and explicit active-school/subject/owner checks; this preserves school permissions without widening RLS.
 - Canonicalize login return paths through oauth-return-path and preserve them through every login method so assistant consent survives sign-in.
 - Register browser tools only in their owning screen and wrap execution in webmcp-telemetry; this keeps results scoped to visible content.
+
+- Use qbank.dupKey for destructive deduplication, import skipping and paper selection; include options and classification metadata, and freshly check every saved-paper page plus the current draft before duplicate cleanup so distinct questions and referenced IDs survive.
