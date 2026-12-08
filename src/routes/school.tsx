@@ -502,65 +502,6 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
             <li key={l.chat_id} className="flex items-center justify-between py-2">
               <span>{l.telegram_username ? `@${l.telegram_username}` : `Chat ${l.chat_id}`} · linked {new Date(l.created_at).toLocaleDateString()}</span>
               <button className="text-xs text-destructive hover:underline" onClick={() => void unlink(l.chat_id)}>Unlink</button>
-              {isAdmin && m.role === "parent" && (
-                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
-                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
-                    <label className="space-y-1">
-                      <span className="font-semibold">Child name</span>
-                      <input
-                        className={input}
-                        defaultValue={m.child_name ?? ""}
-                        placeholder="Student name"
-                        onBlur={(e) => {
-                          const v = e.target.value.trim();
-                          if (v !== (m.child_name ?? "")) void setPerm(m, { child_name: v });
-                        }}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Assigned class</span>
-                      <select
-                        className={input}
-                        value={m.assigned_class ?? ""}
-                        onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
-                      >
-                        <option value="">Select class</option>
-                        {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Assigned board</span>
-                      <select
-                        className={input}
-                        value={m.assigned_board ?? ""}
-                        onChange={(e) => void setPerm(m, { assigned_board: e.target.value })}
-                      >
-                        <option value="">Select board</option>
-                        {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Signed by</span>
-                      <input
-                        className={input}
-                        defaultValue={m.signed_by ?? PARENT_DEFAULT_SIGNATURE}
-                        onBlur={(e) => {
-                          const v = e.target.value.trim() || PARENT_DEFAULT_SIGNATURE;
-                          if (v !== (m.signed_by ?? "")) void setPerm(m, { signed_by: v });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <label className="flex items-center gap-2 pt-1">
-                    <input
-                      type="checkbox"
-                      checked={m.exclude_teacher_used ?? true}
-                      onChange={(e) => void setPerm(m, { exclude_teacher_used: e.target.checked })}
-                    />
-                    <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
-                  </label>
-                </div>
-              )}
             </li>
           ))}
         </ul>
