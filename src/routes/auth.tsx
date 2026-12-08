@@ -116,11 +116,24 @@ function AuthPage() {
 
   async function google() {
     rememberCode();
-    const result = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin + "/auth",
-      extraParams: { prompt: "select_account" },
+    const host = window.location.hostname;
+    const isLovableHost = host.endsWith(".lovable.app") || host.endsWith(".lovableproject.com");
+    if (isLovableHost) {
+      const result = await lovable.auth.signInWithOAuth("google", {
+        redirect_uri: window.location.origin + "/auth",
+        extraParams: { prompt: "select_account" },
+      });
+      if (result.error) toast.error(result.error.message ?? "Google sign-in failed.");
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: window.location.origin + "/auth",
+        queryParams: { prompt: "select_account" },
+      },
     });
-    if (result.error) toast.error(result.error.message ?? "Google sign-in failed.");
+    if (error) toast.error(error.message ?? "Google sign-in failed.");
   }
 
   const input = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
