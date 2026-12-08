@@ -179,7 +179,7 @@ function IngestPage() {
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_320px]">
         <section className="rounded-xl border border-border bg-card p-4 shadow-paper">
           <label className="mb-2 block text-sm font-semibold">Paste question paper text</label>
           <textarea

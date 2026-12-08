@@ -48,6 +48,7 @@ import {
   updateMany,
   updateQuestion,
   useQuestions,
+  useQuestionsLoading,
   useWorksheet,
 } from "@/lib/store";
 import {
@@ -259,7 +260,8 @@ function BankPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
-  const loading = !filtersLoaded;
+  const questionsLoading = useQuestionsLoading();
+  const loading = !filtersLoaded || questionsLoading;
 
   const years = useMemo(
     () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
@@ -499,10 +501,12 @@ function BankPage() {
     <AppShell>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-foreground/70">Library</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Library</p>
           <h1 className="font-display text-2xl font-bold md:text-3xl">Question Bank</h1>
           <p className="text-sm text-muted-foreground">
-            {questions.length} questions stored · {filtered.length} matching your filters
+            {loading
+              ? "Loading question bank…"
+              : `${questions.length} questions stored · ${filtered.length} matching your filters`}
           </p>
         </div>
         <div className="-mx-4 flex w-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 pb-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
@@ -887,7 +891,7 @@ function BankPage() {
                 <img
                   src={item.diagramDataUrl}
                   alt={item.figureDescription || "Generated question diagram"}
-                  className="mt-3 max-h-64 w-full rounded-md border border-border bg-card object-contain p-2"
+                  className="mt-3 max-h-64 w-full rounded-md border border-border bg-white object-contain p-2"
                 />
               )}
               {(item.figureDescription || item.diagramDataUrl) && (

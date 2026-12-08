@@ -184,16 +184,21 @@ function cloudError(error: { message: string } | null, what: string) {
   if (error) toast.error(`Could not ${what}: ${error.message}`);
 }
 
+let questionsLoading = false;
+
 /** Switches the bank between this device (null) and a school's shared bank. */
 export async function setCloudSchool(schoolId: string | null) {
   if (typeof window === "undefined") return;
   hydrate();
   cloudSchoolId = schoolId;
   if (!schoolId) {
+    questionsLoading = false;
     questions = readLocal();
     emit();
     return;
   }
+  questionsLoading = true;
+  emit();
   const PAGE = 1000;
   const all: Row[] = [];
   for (let from = 0; ; from += PAGE) {
@@ -204,12 +209,17 @@ export async function setCloudSchool(schoolId: string | null) {
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
-    if (error) return cloudError(error, "load the school bank");
+    if (error) {
+      questionsLoading = false;
+      emit();
+      return cloudError(error, "load the school bank");
+    }
     if (cloudSchoolId !== schoolId) return;
     all.push(...((data ?? []) as unknown as Row[]));
     if (!data || data.length < PAGE) break;
   }
   questions = all.map((r) => fromRow({ ...r, diagram_data_url: null }));
+  questionsLoading = false;
   emit();
   void loadDiagrams(schoolId);
 }
@@ -270,6 +280,14 @@ export function useQuestions(): Question[] {
     subscribe,
     () => questions,
     () => questions,
+  );
+}
+
+export function useQuestionsLoading(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => questionsLoading,
+    () => false,
   );
 }
 

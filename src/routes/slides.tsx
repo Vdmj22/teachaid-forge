@@ -412,7 +412,12 @@ function SlidesPage() {
         <select className={fieldClass} value={classLevel} onChange={(e) => setClassLevel(e.target.value)}>
           {CLASS_LEVELS.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <button onClick={() => void generate()} disabled={loading} className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60">
+        <button
+          onClick={() => void generate()}
+          disabled={loading || files.length === 0}
+          title={files.length === 0 ? "Upload a PDF or image first" : undefined}
+          className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+        >
           {loading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Generate slides
         </button>
       </div>
@@ -698,7 +703,7 @@ const PickerRow = memo(function PickerRow({ b, checked, onToggle }: { b: ReturnT
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2"><MathText>{b.content}</MathText></div>
         <div className="mt-1 text-xs text-muted-foreground">
-          {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} marks{b.year ? ` · ${b.year}` : ""}{b.diagramDataUrl ? " · has diagram" : ""}
+          {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} {b.marks === 1 ? "mark" : "marks"}{b.year ? ` · ${b.year}` : ""}{b.diagramDataUrl ? " · has diagram" : ""}
         </div>
       </div>
     </label>

@@ -107,7 +107,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" role="dialog" aria-modal="true" aria-label="Add from Question Bank" onClick={onClose}>
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-xl" onClick={(e) => e.stopPropagation()}>
         <header className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="font-display text-lg font-bold">Add from Question Bank{section ? ` → Section ${section}` : ""}</h2>
@@ -129,7 +129,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             <option value="">All topics</option>{topics.map((c) => <option key={c}>{c}</option>)}
           </select>
           <select aria-label="Marks" value={marks} onChange={(e) => setMarks(e.target.value)} className={sel}>
-            <option value="">Any marks</option>{[1, 2, 3, 4, 5].map((m) => <option key={m} value={m}>{m} mark{m > 1 ? "s" : ""}</option>)}
+            <option value="">Any marks</option>{[1, 2, 3, 4, 5].map((m) => <option key={m} value={m}>{`${m} ${m === 1 ? "mark" : "marks"}`}</option>)}
           </select>
           <select aria-label="Difficulty" value={diff} onChange={(e) => setDiff(e.target.value)} className={sel}>
             <option value="">Any difficulty</option>{["Easy", "Medium", "Hard"].map((d) => <option key={d}>{d}</option>)}
@@ -162,7 +162,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                       {q.options.map((o, i) => <MathText key={i} className={i === mcqAnswerIndex(q.answer, q.options) ? "rounded bg-success/15 px-1 font-semibold text-success" : ""}>{formatMcqOption(o, i)}</MathText>)}
                     </div>
                   )}
-                  {q.diagramDataUrl && <img src={q.diagramDataUrl} alt="Diagram" className="mt-1 max-h-24" />}
+                  {q.diagramDataUrl && <img src={q.diagramDataUrl} alt="Diagram" className="mt-1 max-h-24 rounded border border-border bg-white p-1.5" />}
                   <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-muted-foreground">
                     <span className="rounded bg-muted px-1.5">{q.marks}M</span>
                     <span className="rounded bg-muted px-1.5">{q.difficulty}</span>

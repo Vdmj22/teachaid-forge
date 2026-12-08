@@ -232,7 +232,7 @@ export function AutoSelectDialog({
                   <button className="text-muted-foreground" onClick={() => setChapters([])}>None</button>
                 </span>
               </div>
-              <div className="max-h-44 space-y-0.5 overflow-auto">
+              <div className="max-h-44 space-y-0.5 overflow-auto pr-2">
                 {chapterOptions.length === 0 && <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>}
                 {chapterOptions.map((c) => {
                   const n = chapterCounts.get(c) ?? 0;

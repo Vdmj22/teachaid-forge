@@ -30,25 +30,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-0">
       <header className="no-print sticky top-0 z-40 border-b border-border/70 bg-card/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-2.5 md:gap-4 md:px-6 md:py-3">
-          <Link to={perms.canDirectBank ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2.5">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-paper">
-              <BookOpenCheck className="size-5" />
+        <div className="mx-auto flex max-w-[1400px] items-center gap-2 px-3 py-2.5 md:gap-3 md:px-6 md:py-3">
+          <Link to={perms.canDirectBank ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-paper md:size-9">
+              <BookOpenCheck className="size-4 md:size-5" />
             </span>
-            <span className="font-display text-base font-bold tracking-tight md:text-lg">
+            <span className="whitespace-nowrap font-display text-sm font-bold tracking-tight sm:text-base md:text-lg">
               ExamForge <span className="text-primary">Studio</span>
             </span>
           </Link>
-          <nav className="hidden flex-1 flex-wrap items-center gap-1 md:flex">
+          <nav className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto md:flex">
             {nav.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
                 activeOptions={{ exact: to === "/" }}
-                className="flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
                 activeProps={{ className: "bg-primary text-primary-foreground shadow-paper hover:bg-primary hover:text-primary-foreground" }}
               >
-                <Icon className="size-4" />
+                <Icon className="size-4 shrink-0" />
                 {label}
               </Link>
             ))}
@@ -101,7 +101,7 @@ function AccountArea() {
         <span className="hidden rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground lg:inline">
           Guest · saved on this device
         </span>
-        <Link to="/auth" className="whitespace-nowrap rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-paper">
+        <Link to="/auth" className="shrink-0 whitespace-nowrap rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-paper sm:px-4 sm:py-2 sm:text-sm">
           School sign in
         </Link>
       </div>
@@ -109,9 +109,9 @@ function AccountArea() {
   return (
     <div className="flex items-center gap-2">
       {role === "teacher" || role === "parent" ? (
-        <span className="hidden max-w-48 truncate rounded-full border border-border bg-muted px-3 py-1 text-xs lg:inline">{school?.name} · {role}</span>
+        <span className="hidden max-w-40 truncate rounded-full border border-border bg-muted px-2.5 py-1 text-xs xl:inline">{school?.name} · {role}</span>
       ) : (
-        <Link to="/school" className="hidden max-w-48 truncate rounded-full border border-border bg-muted px-3 py-1 text-xs hover:bg-secondary lg:inline">
+        <Link to="/school" className="hidden max-w-40 truncate rounded-full border border-border bg-muted px-2.5 py-1 text-xs hover:bg-secondary xl:inline">
           {school ? `${school.name} · ${role}` : "Set up your school"}
         </Link>
       )}
