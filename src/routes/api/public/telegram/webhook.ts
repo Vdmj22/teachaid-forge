@@ -21,7 +21,8 @@ import {
 const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
 const MAX_DOWNLOAD_BYTES = MAX_TELEGRAM_UPLOAD_BYTES;
-const GEMINI_TOTAL_BUDGET_MS = 50_000;
+const GEMINI_TOTAL_BUDGET_MS = 55_000;
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"];
 
 interface TelegramSessionRow {
   id: string;
@@ -129,12 +130,15 @@ async function gemini(
 - Semester/Term: ${meta.semester || "Not specified"}`;
   const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nAttached files: ${images.length}. Treat every attached image as a page of the same upload, in attachment order. Count and extract questions across ALL pages.\n\nTeacher content:\n${text || "(see attached files)"}` }];
   for (const img of images) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
-  const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: TELEGRAM_GENERATION_CONFIG });
   let lastErr = "Gemini request failed.";
   const deadline = Date.now() + GEMINI_TOTAL_BUDGET_MS;
-  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]) {
+  for (const model of GEMINI_MODELS) {
     const remaining = deadline - Date.now();
     if (remaining < 5_000) break;
+    const generationConfig = model.startsWith("gemini-2.5-")
+      ? { ...TELEGRAM_GENERATION_CONFIG, thinkingConfig: { thinkingBudget: 0 } }
+      : TELEGRAM_GENERATION_CONFIG;
+    const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig });
     let r: Response;
     try {
       // Bound total wait inside the webhook so Telegram does not time out and retry.
@@ -142,7 +146,7 @@ async function gemini(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.timeout(Math.min(35_000, remaining)),
+        signal: AbortSignal.timeout(Math.min(45_000, remaining)),
       });
     } catch {
       lastErr = "Gemini took too long to reply. Please try again.";

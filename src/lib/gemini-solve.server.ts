@@ -1,5 +1,5 @@
 // Solves questions with the school's own free Gemini key, so no Lovable AI credits are used.
-const MODELS = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"];
 
 export async function geminiSolve(q: { content: string; options?: string[]; subject: string; classLevel: string; marks: number }) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
@@ -11,10 +11,13 @@ Question:
 ${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
   let lastErr = "Gemini request failed.";
   for (const model of MODELS) {
+    const generationConfig = model.startsWith("gemini-2.5-")
+      ? { temperature: 0.2, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 0 } }
+      : { temperature: 0.2, maxOutputTokens: 4096 };
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 4096 } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig }),
     });
     if (!r.ok) {
       lastErr = r.status === 429 ? "Gemini free daily limit reached. Try again tomorrow." : `Gemini request failed (${r.status}).`;

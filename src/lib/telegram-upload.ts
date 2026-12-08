@@ -17,7 +17,8 @@ export const TelegramUploadUpdate = z.object({
 });
 
 export function isUploadDone(text: string) {
-  return text.trim() === UPLOAD_DONE_LABEL || /^\/done(?:\s|$)/i.test(text.trim());
+  const trimmed = text.trim();
+  return trimmed === UPLOAD_DONE_LABEL || /^\/done(?:\s|$)/i.test(trimmed) || /^done$/i.test(trimmed);
 }
 
 export function validateUploadBatch(files: ReadonlyArray<{ mime: string; bytes: number }>) {
