@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { notifyLogin } from "./login-alert.functions";
 import { setCloudSchool } from "./store";
 import { setChapterSchool } from "./syllabus";
 
@@ -77,13 +78,38 @@ export async function refreshSchool() {
   void setChapterSchool(school?.id ?? null);
 }
 
+const NOTIFIED_SIGN_IN_KEY = "examforge.notifiedSignIn.v1";
+
+function triggerLoginAlert(userId: string, signInMarker: string) {
+  const key = `${userId}:${signInMarker}`;
+  try {
+    if (localStorage.getItem(NOTIFIED_SIGN_IN_KEY) === key) return;
+    localStorage.setItem(NOTIFIED_SIGN_IN_KEY, key);
+  } catch {
+    // ignore storage errors in private browsing modes
+  }
+  void notifyLogin().catch(() => {
+    // login alerts are best-effort and must never interrupt sign-in
+  });
+}
+
 function start() {
   if (started || typeof window === "undefined") return;
   started = true;
   void refreshSchool();
-  supabase.auth.onAuthStateChange((event) => {
+  supabase.auth.onAuthStateChange((event, authSession) => {
     if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
-      setTimeout(() => void refreshSchool(), 0);
+      setTimeout(() => {
+        void refreshSchool().then(() => {
+          if (event === "SIGNED_IN" && authSession?.user?.id) {
+            const marker =
+              authSession.user.last_sign_in_at ||
+              authSession.refresh_token ||
+              String(authSession.expires_at ?? "");
+            if (marker) triggerLoginAlert(authSession.user.id, marker);
+          }
+        });
+      }, 0);
     }
   });
 }
