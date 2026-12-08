@@ -11,6 +11,11 @@ ALTER TABLE public.school_members
 ALTER TABLE public.schools
   ADD COLUMN IF NOT EXISTS logo_data_url text;
 
+-- 0008_harden_rls_and_telegram.sql uses column-level SELECT grants on public.schools
+-- to hide telegram_code, so explicitly grant SELECT/UPDATE on logo_data_url.
+GRANT SELECT (logo_data_url) ON public.schools TO authenticated;
+GRANT UPDATE (logo_data_url) ON public.schools TO authenticated;
+
 -- Tighten saved_papers UPDATE policy: parents can INSERT (auto-save) and SELECT their own
 -- worksheets, but cannot modify or delete them once generated.
 DROP POLICY IF EXISTS "Authors or admins update papers" ON public.saved_papers;
