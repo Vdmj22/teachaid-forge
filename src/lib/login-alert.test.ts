@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildLoginAlertEmail,
+  buildMimeMessage,
   collectLoginRecipients,
+  DEFAULT_GMAIL_USER,
+  resolveEmailProviders,
   sendResendEmail,
 } from "./login-alert.server";
 
@@ -40,6 +43,47 @@ describe("login alert email", () => {
     expect(email.html).toContain("Priya &lt;Admin&gt;");
     expect(email.html).toContain("Ved &amp; Co Academy");
     expect(email.html).not.toContain("<Admin>");
+  });
+
+  it("resolves Gmail SMTP (defaulting to mathbyved@gmail.com) and Resend independently or together", () => {
+    expect(resolveEmailProviders({})).toEqual({});
+
+    const gmailOnly = resolveEmailProviders({ GMAIL_APP_PASSWORD: "abcd efgh ijkl mnop" });
+    expect(gmailOnly.gmail).toEqual({
+      user: DEFAULT_GMAIL_USER,
+      pass: "abcdefghijklmnop",
+      from: `ExamForge Studio <${DEFAULT_GMAIL_USER}>`,
+    });
+    expect(gmailOnly.resend).toBeUndefined();
+
+    const both = resolveEmailProviders({
+      GMAIL_APP_PASSWORD: "secret",
+      RESEND_API_KEY: "re_123",
+      LOGIN_ALERT_FROM: "ExamForge <alerts@example.com>",
+    });
+    expect(both.gmail?.user).toBe(DEFAULT_GMAIL_USER);
+    expect(both.resend).toEqual({ apiKey: "re_123", from: "ExamForge <alerts@example.com>" });
+  });
+
+  it("builds a valid multipart MIME message with UTF-8 subject", () => {
+    const email = buildLoginAlertEmail({
+      displayName: "Ved",
+      userEmail: "ved@school.edu",
+      role: "admin",
+      schoolName: "Test School",
+      timestamp: new Date("2026-12-08T02:15:00.000Z"),
+      userAgent: "Chrome",
+    });
+    const mime = buildMimeMessage({
+      from: `ExamForge Studio <${DEFAULT_GMAIL_USER}>`,
+      to: "ved@school.edu",
+      email,
+      boundary: "test_boundary",
+    });
+    expect(mime).toContain(`From: ExamForge Studio <${DEFAULT_GMAIL_USER}>`);
+    expect(mime).toContain("To: ved@school.edu");
+    expect(mime).toContain("Subject: =?UTF-8?B?");
+    expect(mime).toContain("--test_boundary--");
   });
 
   it("posts JSON payload to Resend API", async () => {

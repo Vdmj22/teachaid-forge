@@ -13,6 +13,8 @@ export interface LoginAlertEmail {
   html: string;
 }
 
+export const DEFAULT_GMAIL_USER = "mathbyved@gmail.com";
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -102,6 +104,73 @@ export function buildLoginAlertEmail(details: LoginAlertDetails): LoginAlertEmai
   return { subject, text, html };
 }
 
+function encodeHeaderUtf8(value: string): string {
+  const clean = value.replace(/[\r\n]+/g, " ");
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+function sanitiseHeaderAddress(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+export function buildMimeMessage(params: {
+  from: string;
+  to: string;
+  email: LoginAlertEmail;
+  boundary?: string;
+}): string {
+  const boundary = params.boundary ?? `examforge_${Date.now().toString(36)}`;
+  const raw = [
+    `From: ${sanitiseHeaderAddress(params.from)}`,
+    `To: ${sanitiseHeaderAddress(params.to)}`,
+    `Subject: ${encodeHeaderUtf8(params.email.subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(params.email.text, "utf8").toString("base64"),
+    "",
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(params.email.html, "utf8").toString("base64"),
+    "",
+    `--${boundary}--`,
+  ].join("\r\n");
+
+  // RFC 5321 dot-stuffing for lines beginning with "."
+  return raw.replace(/(^|\r\n)\./g, "$1..");
+}
+
+export interface EmailProviderConfig {
+  gmail?: { user: string; pass: string; from: string };
+  resend?: { apiKey: string; from: string };
+}
+
+export function resolveEmailProviders(env: Record<string, string | undefined>): EmailProviderConfig {
+  const config: EmailProviderConfig = {};
+  const gmailPass = (env["GMAIL_APP_PASSWORD"] || env["SMTP_PASS"] || "").replace(/\s+/g, "").trim();
+  const gmailUser = (env["GMAIL_USER"] || env["SMTP_USER"] || DEFAULT_GMAIL_USER).trim();
+  if (gmailPass && gmailUser) {
+    config.gmail = {
+      user: gmailUser,
+      pass: gmailPass,
+      from: (env["GMAIL_FROM"] || `ExamForge Studio <${gmailUser}>`).trim(),
+    };
+  }
+  const resendKey = (env["RESEND_API_KEY"] || "").trim();
+  const resendFrom = (env["LOGIN_ALERT_FROM"] || "").trim();
+  if (resendKey && resendFrom) {
+    config.resend = { apiKey: resendKey, from: resendFrom };
+  }
+  return config;
+}
+
 export async function sendResendEmail(
   params: { apiKey: string; from: string; to: string; email: LoginAlertEmail },
   fetchImpl: typeof fetch = fetch,
@@ -127,15 +196,134 @@ export async function sendResendEmail(
   return { ok: true };
 }
 
+export async function sendGmailSmtpEmail(params: {
+  user: string;
+  pass: string;
+  from: string;
+  to: string;
+  email: LoginAlertEmail;
+}): Promise<{ ok: boolean; error?: string }> {
+  const tls = await import("node:tls");
+  return new Promise((resolve) => {
+    const socket = tls.connect({
+      host: "smtp.gmail.com",
+      port: 465,
+      servername: "smtp.gmail.com",
+      timeout: 10_000,
+    });
+
+    let settled = false;
+    const finish = (result: { ok: boolean; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore close errors
+      }
+      resolve(result);
+    };
+
+    let buffer = "";
+    let waiting: { resolve: (line: string) => void; reject: (err: Error) => void } | null = null;
+
+    const readResponse = () =>
+      new Promise<string>((res, rej) => {
+        waiting = { resolve: res, reject: rej };
+        drain();
+      });
+
+    const drain = () => {
+      if (!waiting) return;
+      const lines = buffer.split("\r\n");
+      // SMTP multi-line responses have a dash after the 3-digit code; final line has a space.
+      for (let i = 0; i < lines.length - 1; i++) {
+        const line = lines[i]!;
+        if (/^\d{3} /.test(line)) {
+          const full = lines.slice(0, i + 1).join("\r\n");
+          buffer = lines.slice(i + 1).join("\r\n");
+          const w = waiting;
+          waiting = null;
+          w.resolve(full);
+          return;
+        }
+      }
+    };
+
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      drain();
+    });
+    socket.on("timeout", () => {
+      waiting?.reject(new Error("Gmail SMTP timed out"));
+      finish({ ok: false, error: "Gmail SMTP timed out" });
+    });
+    socket.on("error", (err: Error) => {
+      waiting?.reject(err);
+      finish({ ok: false, error: `Gmail SMTP error: ${err.message}` });
+    });
+
+    const sendCmd = async (cmd: string, expectedCode: string) => {
+      socket.write(`${cmd}\r\n`);
+      const resp = await readResponse();
+      if (!resp.split("\r\n").pop()?.startsWith(expectedCode)) {
+        throw new Error(`SMTP expected ${expectedCode}, got: ${resp.slice(0, 160)}`);
+      }
+    };
+
+    void (async () => {
+      try {
+        const greet = await readResponse();
+        if (!greet.startsWith("220")) throw new Error(`SMTP greeting failed: ${greet.slice(0, 120)}`);
+        await sendCmd("EHLO examforge.local", "250");
+        await sendCmd("AUTH LOGIN", "334");
+        await sendCmd(Buffer.from(params.user, "utf8").toString("base64"), "334");
+        await sendCmd(Buffer.from(params.pass, "utf8").toString("base64"), "235");
+        await sendCmd(`MAIL FROM:<${params.user}>`, "250");
+        await sendCmd(`RCPT TO:<${params.to}>`, "250");
+        await sendCmd("DATA", "354");
+        const mime = buildMimeMessage({ from: params.from, to: params.to, email: params.email });
+        await sendCmd(`${mime}\r\n.`, "250");
+        socket.write("QUIT\r\n");
+        finish({ ok: true });
+      } catch (err) {
+        finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+  });
+}
+
+async function deliverOne(
+  providers: EmailProviderConfig,
+  to: string,
+  email: LoginAlertEmail,
+): Promise<{ ok: boolean; error?: string }> {
+  let lastError: string | undefined;
+  if (providers.gmail) {
+    const res = await sendGmailSmtpEmail({ ...providers.gmail, to, email });
+    if (res.ok) return res;
+    lastError = res.error;
+    console.error("[login-alert] Gmail SMTP failed, trying fallback:", res.error);
+  }
+  if (providers.resend) {
+    const res = await sendResendEmail({ ...providers.resend, to, email });
+    if (res.ok) return res;
+    lastError = res.error;
+    console.error("[login-alert] Resend failed:", res.error);
+  }
+  return { ok: false, error: lastError ?? "No email provider succeeded" };
+}
+
 export async function notifyLoginViaEmail(params: {
   userId: string;
   claimEmail?: string | null | undefined;
   userAgent: string;
 }): Promise<{ sent: number; skipped?: string }> {
-  const apiKey = process.env["RESEND_API_KEY"]?.trim();
-  const from = process.env["LOGIN_ALERT_FROM"]?.trim();
-  if (!apiKey || !from) {
-    console.warn("[login-alert] Skipping email: RESEND_API_KEY or LOGIN_ALERT_FROM is not configured.");
+  const providers = resolveEmailProviders(process.env);
+  if (!providers.gmail && !providers.resend) {
+    console.warn(
+      "[login-alert] Skipping email: set GMAIL_APP_PASSWORD (for mathbyved@gmail.com) or RESEND_API_KEY + LOGIN_ALERT_FROM.",
+    );
     return { sent: 0, skipped: "not_configured" };
   }
 
@@ -179,17 +367,13 @@ export async function notifyLoginViaEmail(params: {
     userAgent: params.userAgent,
   });
 
-  const results = await Promise.allSettled(
-    recipients.map((to) => sendResendEmail({ apiKey, from, to, email })),
-  );
+  const results = await Promise.allSettled(recipients.map((to) => deliverOne(providers, to, email)));
 
   let sent = 0;
   for (const r of results) {
     if (r.status === "fulfilled" && r.value.ok) {
       sent++;
-    } else if (r.status === "fulfilled") {
-      console.error("[login-alert]", r.value.error);
-    } else {
+    } else if (r.status === "rejected") {
       console.error("[login-alert]", r.reason);
     }
   }
