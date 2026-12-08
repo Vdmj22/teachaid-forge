@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
 import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
-import { dupKey, normaliseText, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
+import { dupKey, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
 import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -78,11 +78,6 @@ export function MarkdownImportDialog({
     bank.forEach((q) => m.set(dupKey(q), q));
     return m;
   }, [bank]);
-  const bankByText = useMemo(() => {
-    const m = new Map<string, Question>();
-    bank.forEach((q) => m.set(normaliseText(q.content), q));
-    return m;
-  }, [bank]);
 
   function dupOf(r: Row) {
     return bankByKey.get(dupKey(r)) ?? null;
@@ -144,7 +139,7 @@ export function MarkdownImportDialog({
           continue;
         }
         const { rowId: _r, include: _i, dupAction, number: _n, chapterNumber: _c, issues: _x, ...q } = r;
-        const existing = dupOf(r) ?? bankByText.get(normaliseText(r.content)) ?? null;
+        const existing = dupOf(r);
         const item = { ...q, importBatch: batch, tags: q.tags ?? [] };
         if (existing && dupKey(existing) === dupKey(r)) {
           duplicates++;

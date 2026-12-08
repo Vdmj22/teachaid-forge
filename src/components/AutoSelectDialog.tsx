@@ -5,7 +5,7 @@ import { MathText } from "@/components/MathText";
 import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
 import { timeForMarks, titleFromChapters } from "@/lib/qbank";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { ALL_BOARDS, autoSelect, eligiblePool, scaleDistribution, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
+import { ALL_BOARDS, autoSelect, eligiblePool, scaleDistribution, dupKey, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import { useSchool } from "@/lib/school";
 import { useUsedQuestionIds } from "@/lib/used-questions";
@@ -75,23 +75,17 @@ export function AutoSelectDialog({
   );
   const chapterCounts = useMemo(() => {
     const excludedSet = new Set(excludedIds);
-    const excludedTexts = new Set<string>();
+    const excludedKeys = new Set<string>();
     if (excludedSet.size) {
       for (const q of bank) {
-        if (excludedSet.has(q.id)) {
-          const norm = normaliseText(q.content);
-          if (norm) excludedTexts.add(norm);
-        }
+        if (excludedSet.has(q.id) && normaliseText(q.content)) excludedKeys.add(dupKey(q));
       }
     }
     const counts = new Map<string, number>();
     for (const q of bank) {
       if (q.classLevel !== classLevel || q.subject !== subject || !matchesBoardFilter(q.board, board)) continue;
       if (excludedSet.has(q.id)) continue;
-      if (excludedTexts.size) {
-        const norm = normaliseText(q.content);
-        if (norm && excludedTexts.has(norm)) continue;
-      }
+      if (excludedKeys.size && normaliseText(q.content) && excludedKeys.has(dupKey(q))) continue;
       counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
     }
     return counts;
@@ -152,9 +146,9 @@ export function AutoSelectDialog({
     if (!picked) return;
     const cur = picked[i]!;
     const used = new Set(picked.map((q) => q.id));
-    const usedText = new Set(picked.map((q) => normaliseText(q.content)));
+    const usedText = new Set(picked.map((q) => dupKey(q)));
     const alt = pool.filter(
-      (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(normaliseText(q.content)),
+      (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(dupKey(q)),
     );
     const sameDiff = alt.filter((q) => q.difficulty === cur.difficulty);
     const choice = (sameDiff.length ? sameDiff : alt)[Math.floor(Math.random() * (sameDiff.length || alt.length))];

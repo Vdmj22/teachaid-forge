@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { ALL_BOARDS, matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, normaliseText, defaultQuestionPickerBoard, matchesBoardFilter } from "@/lib/qbank";
+import { ALL_BOARDS, matchesYear, yearList, NO_YEAR, mcqAnswerIndex, formatMcqOption, dupKey, normaliseText, defaultQuestionPickerBoard, matchesBoardFilter } from "@/lib/qbank";
 import { addToWorksheet, getWorksheetSections, setWorksheetSections, useQuestions, useWorksheet } from "@/lib/store";
 import { BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
@@ -35,20 +35,12 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
   const inPaperTexts = useMemo(() => {
     const s = new Set<string>();
-    for (const q of all) {
-      if (!inPaper.has(q.id)) continue;
-      const norm = normaliseText(q.content);
-      if (norm) s.add(norm);
-    }
+    for (const q of all) if (inPaper.has(q.id) && normaliseText(q.content)) s.add(dupKey(q));
     return s;
   }, [all, inPaper]);
   const usedTexts = useMemo(() => {
     const s = new Set<string>();
-    for (const q of all) {
-      if (!usedIds.has(q.id)) continue;
-      const norm = normaliseText(q.content);
-      if (norm) s.add(norm);
-    }
+    for (const q of all) if (usedIds.has(q.id) && normaliseText(q.content)) s.add(dupKey(q));
     return s;
   }, [all, usedIds]);
 
@@ -66,7 +58,8 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const shown = useMemo(() => {
     const t = text.trim().toLowerCase();
     return scoped.filter((q) => {
-      const norm = normaliseText(q.content);
+      const hasText = Boolean(normaliseText(q.content));
+      const norm = hasText ? dupKey(q) : "";
       const isUsedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
       if (!allowUsed && isUsedBefore) return false;
       return (
@@ -88,7 +81,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
     for (const id of ids) {
       const q = bank.find((b) => b.id === id);
       if (!q || inPaper.has(id)) continue;
-      const norm = normaliseText(q.content);
+      const norm = dupKey(q);
       if (norm && addedTexts.has(norm)) continue;
       addedTexts.add(norm);
       addToWorksheet(q);
@@ -144,11 +137,11 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             <input type="checkbox" checked={allowUsed} onChange={(e) => setAllowUsed(e.target.checked)} />
             Show previously used questions ({usedIds.size} used in saved papers)
           </label>
-          <button className="underline" onClick={() => setPicked(new Set(visible.filter((q) => !inPaper.has(q.id) && !inPaperTexts.has(normaliseText(q.content))).map((q) => q.id)))}>Select all shown</button>
+          <button className="underline" onClick={() => setPicked(new Set(visible.filter((q) => !inPaper.has(q.id) && !inPaperTexts.has(dupKey(q))).map((q) => q.id)))}>Select all shown</button>
         </div>
         <ul className="flex-1 divide-y divide-border overflow-y-auto px-4">
           {visible.map((q) => {
-            const norm = normaliseText(q.content);
+            const norm = dupKey(q);
             const added = inPaper.has(q.id) || (norm.length > 0 && inPaperTexts.has(norm));
             const usedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
             return (

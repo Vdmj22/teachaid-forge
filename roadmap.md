@@ -1,5 +1,11 @@
 # Roadmap
 
+- [x] Enable protected assistant access, consent/login return handling, read-only school tools and visible-page browser tools; manifest generated, 83 tests pass, anonymous MCP blocked, consent UI approve/deny/error paths tested with provider fixtures.
+- [ ] Verify hosted OAuth consent → assistant tool calls after republishing. Blocked: managed OAuth rejects localhost as an unauthorized request origin; current published revision does not contain the new consent page.
+
+- [x] Add Telegram multi-image batches with explicit confirmation and verify upload limits; concurrent database queue checks and two-page import test pass.
+- [x] Explain practical PDF size and accuracy guidance without promising a guaranteed page count.
+
 - [x] Add CUET across uploads, imports, bank/paper/slide filters; retain source metadata.
 - [x] Fix MCQ option labels consistently in preview and exports.
 - [x] Add saved-paper Board/Exam, Class, Subject, creator and search filters; verified on 40 real saved papers.
@@ -28,3 +34,5 @@
 - [x] Add worksheet print/export controls for section headings, marks and time visibility.
 - [x] Separate Question paper / Answer key downloads (PDF + Word), auto class, board-style Word layout, AI solve in Designer, Telegram auto-solve
 - [ ] Backfill remaining ~22 Telegram questions without solutions — blocked: Gemini free daily limit (use "Solve missing" tomorrow)
+
+- [x] Fix same-stem MCQ duplicate checks across import, cleanup and paper selection; 65 tests pass and signed-in import → paper → exact-copy cleanup → saved-paper reload preserves both distinct MCQs.

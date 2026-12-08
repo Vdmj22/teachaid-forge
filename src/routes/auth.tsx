@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable";
 import { AppShell } from "@/components/AppShell";
+import { oauthReturnPath } from "@/lib/oauth-return-path";
 import { useSchool, refreshSchool } from "@/lib/school";
 
 export const Route = createFileRoute("/auth")({
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/auth")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
+  validateSearch: (search: Record<string, unknown>): { next?: string } => ({ next: oauthReturnPath(search["next"]) }),
   component: AuthPage,
 });
 
@@ -30,6 +32,7 @@ const PORTALS: { id: Portal; label: string; blurb: string }[] = [
 
 function AuthPage() {
   const navigate = useNavigate();
+  const next = oauthReturnPath(Route.useSearch().next);
   const { user } = useSchool();
   const [portal, setPortal] = useState<Portal>("teacher");
   const [mode, setMode] = useState<"in" | "up" | "reset">("in");
@@ -57,9 +60,10 @@ function AuthPage() {
     if (!user || mode === "reset") return;
     void (async () => {
       await refreshSchool();
-      void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
+      if (next !== "/") window.location.replace(next);
+      else void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
     })();
-  }, [user, navigate, portal, mode]);
+  }, [user, navigate, portal, mode, next]);
 
   function rememberCode() {
     if (portal !== "admin") localStorage.setItem(PENDING, JSON.stringify({ code: code.trim(), role: portal }));
@@ -78,9 +82,10 @@ function AuthPage() {
         toast.success("Password saved! You can now sign in with Email + Password or Google.");
         setMode("in");
         await refreshSchool();
-        void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
+        if (next !== "/") window.location.replace(next);
+        else void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
       } else if (mode === "up") {
-        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
+        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL(next !== "/" ? next : "/auth", window.location.origin).href } });
         if (error) throw error;
         if (!data.session) toast.success("Check your email to confirm your account, then sign in.");
       } else {
@@ -116,28 +121,16 @@ function AuthPage() {
 
   async function google() {
     rememberCode();
-    const host = window.location.hostname;
-    const isLovableHost = host.endsWith(".lovable.app") || host.endsWith(".lovableproject.com");
-    if (isLovableHost) {
-      const result = await lovable.auth.signInWithOAuth("google", {
-        redirect_uri: window.location.origin + "/auth",
-        extraParams: { prompt: "select_account" },
-      });
-      if (result.error) toast.error(result.error.message ?? "Google sign-in failed.");
-      return;
-    }
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: window.location.origin + "/auth",
-        queryParams: { prompt: "select_account" },
-      },
+    const result = await lovable.auth.signInWithOAuth("google", {
+      redirect_uri: new URL(next !== "/" ? `/auth?next=${encodeURIComponent(next)}` : "/auth", window.location.origin).href,
+      extraParams: { prompt: "select_account" },
     });
-    if (error) toast.error(error.message ?? "Google sign-in failed.");
+    if (result.error) toast.error(result.error.message ?? "Google sign-in failed.");
   }
 
   const input = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
-  const active = PORTALS.find((p) => p.id === portal)!;
+  const active = PORTALS.find((p) => p.id === portal) ?? PORTALS[0];
+  if (!active) return null;
   return (
     <AppShell>
       <div className="mx-auto max-w-md">

@@ -9,12 +9,14 @@ export function normaliseText(s: string) {
     .trim();
 }
 
-/**
- * Duplicate key: normalised text + class + subject (ignores marks & chapter so the same
- * question imported under 2 marks and 3 marks is still caught as a duplicate).
- */
-export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject"> & { chapter?: string; marks?: number }) {
-  return [normaliseText(q.content), q.classLevel, q.subject].join("|");
+/** Conservative identity: never discard options, maths symbols or classification metadata. */
+export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject" | "board" | "chapter" | "marks" | "options" | "questionType" | "figureDescription"> & Pick<Partial<Question>, "diagramDataUrl">) {
+  const text = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\$+/g, "").replace(/\s+/g, " ").trim();
+  return JSON.stringify([
+    text(q.content), q.classLevel, q.subject, q.board, q.chapter, q.marks, q.questionType,
+    q.options.map((option) => text(option.replace(/^\s*(?:\([a-d]\)|[a-d][.)])\s*/i, ""))),
+    text(q.figureDescription), q.diagramDataUrl ?? "",
+  ]);
 }
 
 function questionQualityScore(q: Question): number {
@@ -28,10 +30,9 @@ function questionQualityScore(q: Question): number {
 }
 
 /**
- * Finds redundant duplicate question IDs across the bank (including same-text copies saved
- * under different marks like 2M vs 3M). Keeps the richest copy in each duplicate group.
+ * Keeps the richest exact copy and every copy referenced by a saved paper or current draft.
  */
-export function findDuplicateIds(bank: Question[]): string[] {
+export function findDuplicateIds(bank: Question[], protectedIds: ReadonlySet<string> = new Set()): string[] {
   const groups = new Map<string, Question[]>();
   for (const q of bank) {
     const text = normaliseText(q.content);
@@ -49,14 +50,16 @@ export function findDuplicateIds(bank: Question[]): string[] {
       if (diff !== 0) return diff;
       return a.createdAt - b.createdAt;
     });
-    for (let i = 1; i < sorted.length; i++) redundant.push(sorted[i]!.id);
+    for (const question of sorted.slice(1)) {
+      if (!protectedIds.has(question.id)) redundant.push(question.id);
+    }
   }
   return redundant;
 }
 
 /** Collects every question ID used in any saved paper's sections. */
 export function collectUsedQuestionIds(
-  papers: Array<{ sections?: Record<string, string[]> | null | undefined }>,
+  papers: Array<{ sections?: unknown }>,
 ): Set<string> {
   const used = new Set<string>();
   for (const p of papers) {
@@ -153,18 +156,14 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const topics = new Set(c.topics);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
-  const excludeTexts = new Set<string>();
+  const excludeKeys = new Set<string>();
   if (exclude.size) {
     for (const q of bank) {
-      if (exclude.has(q.id)) {
-        const norm = normaliseText(q.content);
-        if (norm) excludeTexts.add(norm);
-      }
+      if (exclude.has(q.id) && normaliseText(q.content)) excludeKeys.add(dupKey(q));
     }
   }
   return bank.filter((q) => {
-    const norm = excludeTexts.size ? normaliseText(q.content) : "";
-    if (exclude.has(q.id) || (norm && excludeTexts.has(norm))) return false;
+    if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
     if (!matchesBoardFilter(q.board, c.board)) return false;
     if (q.classLevel !== c.classLevel || q.subject !== c.subject) return false;
     if (!chapters.has(q.chapter)) return false;
@@ -214,7 +213,7 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
   const warnings: string[] = [];
   const picked: Question[] = [];
   const used = new Set<string>();
-  const usedText = new Set<string>();
+  const usedKeys = new Set<string>();
 
   const take = (cands: Question[], n: number) => {
     // Round-robin across chapters for spread.
@@ -226,11 +225,13 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
       for (const queue of queues) {
         if (out.length >= n) break;
         while (queue.length) {
-          const q = queue.shift()!;
-          const t = normaliseText(q.content);
-          if (used.has(q.id) || (t && usedText.has(t))) continue;
+          const q = queue.shift();
+          if (!q) break;
+          const hasText = Boolean(normaliseText(q.content));
+          const t = hasText ? dupKey(q) : "";
+          if (used.has(q.id) || (t && usedKeys.has(t))) continue;
           used.add(q.id);
-          if (t) usedText.add(t);
+          if (t) usedKeys.add(t);
           out.push(q);
           break;
         }

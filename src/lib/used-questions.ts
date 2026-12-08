@@ -22,6 +22,27 @@ function readGuestUsedIds(): Set<string> {
   }
 }
 
+/** Fresh, complete read before destructive cleanup; failures must stop deletion. */
+export async function loadUsedQuestionIds(schoolId: string | null): Promise<Set<string>> {
+  if (!schoolId) {
+    if (typeof window === "undefined") throw new Error("Saved papers are unavailable.");
+    const raw = window.localStorage.getItem(PAPERS_KEY);
+    const papers: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(papers)) throw new Error("Could not check saved papers. Nothing was deleted.");
+    return collectUsedQuestionIds(papers);
+  }
+  const used = new Set<string>();
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from("saved_papers").select("id,sections")
+      .eq("school_id", schoolId).order("id").range(offset, offset + pageSize - 1);
+    if (error) throw new Error("Could not check saved papers. Nothing was deleted.");
+    if (!data) throw new Error("Could not check saved papers. Nothing was deleted.");
+    for (const id of collectUsedQuestionIds(data)) used.add(id);
+    if (data.length < pageSize) return used;
+  }
+}
+
 /**
  * Tracks all question IDs previously used in saved papers (Supabase `saved_papers` for
  * school accounts, `examforge.papers.v1` in localStorage for guests) so teachers never

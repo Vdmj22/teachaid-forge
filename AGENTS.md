@@ -21,3 +21,10 @@
 - Validate Telegram extraction counts and completion in the shared telegram-extraction module before inserting questions; use qbank's MCQ matcher for both import normalization and answer highlighting so legacy text answers remain usable.
 - Word export is built in src/lib/export-docx.server.ts (pure, unit-tested) as a borderless 3-column grid with a board-style meta box; the server function only validates and delegates, so layout can be tested without the server-fn transform.
 - Designer "AI Solve"/"Solve missing" and Telegram solutions use the school's Gemini key (gemini-solve.server.ts), not Lovable AI, so solving costs no Lovable credits.
+- Telegram files are collected durably with chat-locked queue/claim functions and processed only after explicit upload confirmation; this prevents concurrent album deliveries or webhook retries from replacing pages or starting duplicate imports. Shared upload limits live in telegram-upload.ts and are enforced again on downloaded bytes.
+
+- Keep remote assistant tools read-only in src/lib/mcp with verified OAuth caller-scoped clients and explicit active-school/subject/owner checks; this preserves school permissions without widening RLS.
+- Canonicalize login return paths through oauth-return-path and preserve them through every login method so assistant consent survives sign-in.
+- Register browser tools only in their owning screen and wrap execution in webmcp-telemetry; this keeps results scoped to visible content.
+
+- Use qbank.dupKey for destructive deduplication, import skipping and paper selection; include options and classification metadata, and freshly check every saved-paper page plus the current draft before duplicate cleanup so distinct questions and referenced IDs survive.
