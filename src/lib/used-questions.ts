@@ -49,13 +49,15 @@ export async function loadUsedQuestionIds(schoolId: string | null): Promise<Set<
  * accidentally repeat questions unless they opt in.
  */
 export function useUsedQuestionIds(): { usedIds: Set<string>; loading: boolean } {
-  const { school } = useSchool();
+  const { ready, school } = useSchool();
+  const schoolId = school?.id ?? null;
   const [usedIds, setUsedIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
+    if (!ready) return;
     setLoading(true);
-    if (!school) {
+    if (!schoolId) {
       setUsedIds(readGuestUsedIds());
       setLoading(false);
       return;
@@ -63,13 +65,13 @@ export function useUsedQuestionIds(): { usedIds: Set<string>; loading: boolean }
     const { data, error } = await supabase
       .from("saved_papers")
       .select("sections")
-      .eq("school_id", school.id)
+      .eq("school_id", schoolId)
       .limit(500);
     if (!error) {
       setUsedIds(collectUsedQuestionIds((data ?? []) as Array<{ sections?: Record<string, string[]> }>));
     }
     setLoading(false);
-  }, [school]);
+  }, [ready, schoolId]);
 
   useEffect(() => {
     void load();

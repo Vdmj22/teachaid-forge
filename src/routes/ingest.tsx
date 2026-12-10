@@ -1,13 +1,14 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { AlertCircle, Check, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import { AlertCircle, Check, Columns2, Loader2, Send, Sparkles, Trash2, Upload } from "lucide-react";
 import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
 import { dupKey, formatMcqOption, normaliseMcqAnswer } from "@/lib/qbank";
 import { classify, similarity } from "@/lib/similarity";
+import { useSchool } from "@/lib/school";
 import { addQuestionsAsync, getQuestions } from "@/lib/store";
 import { chaptersFor, matchChapter, normaliseClass, useCustomChapters } from "@/lib/syllabus";
 import {
@@ -17,6 +18,7 @@ import {
   SUBJECTS,
   normaliseBoard,
   type Difficulty,
+  type Question,
   type ReviewItem,
 } from "@/lib/types";
 
@@ -58,7 +60,14 @@ const statusStyles: Record<string, string> = {
 const fieldClass =
   "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
+const EXTRACTION_STAGES = [
+  "Uploading text & files to parser…",
+  "Reading equations, MCQ options & figure descriptions…",
+  "Matching syllabus chapters & checking bank for duplicates…",
+] as const;
+
 function IngestPage() {
+  const { role } = useSchool();
   const runExtract = useServerFn(extractQuestions);
   const custom = useCustomChapters();
   const [text, setText] = useState("");
@@ -68,9 +77,25 @@ function IngestPage() {
   const [board, setBoard] = useState("CBSE");
   const [year, setYear] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stage, setStage] = useState(0);
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<ReviewItem[]>([]);
+  const [matchesByTempId, setMatchesByTempId] = useState<Record<string, { existing: Question; score: number }>>({});
+  const [comparingIds, setComparingIds] = useState<Set<string>>(new Set());
   const [extractionError, setExtractionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loading) {
+      setStage(0);
+      return;
+    }
+    const t1 = window.setTimeout(() => setStage(1), 2200);
+    const t2 = window.setTimeout(() => setStage(2), 6500);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [loading]);
 
   async function onFiles(list: FileList | null) {
     if (!list) return;
@@ -135,6 +160,7 @@ function IngestPage() {
 
       const existing = getQuestions();
       const existingKeys = new Set(existing.map((e) => dupKey(e)));
+      const nextMatches: Record<string, { existing: Question; score: number }> = {};
       const reviewed: ReviewItem[] = extracted.map((q, i) => {
         const normBoard = normaliseBoard(q.board || board) || board;
         const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
@@ -172,6 +198,10 @@ function IngestPage() {
           match = existing.find((e) => dupKey(e) === candidateKey);
         }
         const status = classify(best);
+        const tempId = `t-${Date.now()}-${i}`;
+        if (match && status !== "UNIQUE") {
+          nextMatches[tempId] = { existing: match, score: best };
+        }
         return {
           ...q,
           board: normBoard,
@@ -183,13 +213,15 @@ function IngestPage() {
           marks: Math.max(1, Number(q.marks) || 1),
           options,
           figureDescription: q.figureDescription ?? "",
-          tempId: `t-${Date.now()}-${i}`,
+          tempId,
           selected: status !== "EXACT",
           status,
           matchId: match?.id,
           matchPreview: status === "UNIQUE" ? undefined : match?.content.slice(0, 120),
         };
       });
+      setMatchesByTempId(nextMatches);
+      setComparingIds(new Set());
       setItems(reviewed);
       const exactCount = reviewed.filter((r) => r.status === "EXACT").length;
       toast.success(
@@ -277,11 +309,30 @@ function IngestPage() {
 
   return (
     <AppShell>
-      <div className="mb-6">
-        <h1 className="font-display text-2xl font-bold">Ingestion Terminal</h1>
-        <p className="text-sm text-muted-foreground">
-          Paste a paper or upload scans and PDFs. Questions come back structured, LaTeX-formatted and duplicate-checked.
-        </p>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold">Ingestion Terminal</h1>
+          <p className="text-sm text-muted-foreground">
+            Paste a paper or upload scans and PDFs. Questions come back structured, LaTeX-formatted and duplicate-checked.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-paper">
+          <Send className="size-3.5 shrink-0 text-primary" />
+          <span>
+            On mobile? Snap photos directly via{" "}
+            <a href="https://t.me/VedSirExamBot" target="_blank" rel="noreferrer" className="font-medium text-foreground underline">
+              @VedSirExamBot
+            </a>
+            {role === "admin" ? (
+              <>
+                {" "}·{" "}
+                <Link to="/school" className="font-medium text-primary hover:underline">
+                  Manage link
+                </Link>
+              </>
+            ) : null}
+          </span>
+        </div>
       </div>
 
       <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -349,6 +400,32 @@ function IngestPage() {
           </p>
         </aside>
       </div>
+
+      {loading && (
+        <div className="mt-4 rounded-xl border border-primary/30 bg-card p-4 shadow-paper" aria-live="polite">
+          <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
+            <Loader2 className="size-4 animate-spin text-primary" />
+            <span>{EXTRACTION_STAGES[stage]}</span>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            {EXTRACTION_STAGES.map((label, idx) => (
+              <div
+                key={label}
+                className={`rounded-md border px-3 py-2 text-xs transition-colors ${
+                  idx < stage
+                    ? "border-success/40 bg-success/10 text-success"
+                    : idx === stage
+                      ? "border-primary/50 bg-primary/5 font-medium text-foreground"
+                      : "border-border bg-muted/30 text-muted-foreground"
+                }`}
+              >
+                <span className="font-mono tabular-nums">{idx + 1}. </span>
+                {label.replace("…", "")}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {extractionError && (
         <div
@@ -456,11 +533,68 @@ function IngestPage() {
                       Figure: {item.figureDescription}
                     </p>
                   )}
-                  {item.matchPreview && (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Closest existing question: “{item.matchPreview}…”
-                    </p>
-                  )}
+                  {item.matchPreview && (() => {
+                    const matchInfo = matchesByTempId[item.tempId];
+                    const isComparing = comparingIds.has(item.tempId);
+                    const pct = matchInfo ? Math.round(matchInfo.score * 100) : null;
+                    return (
+                      <div className="mt-2 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <span>
+                            Closest existing{pct !== null ? ` (${pct}% match)` : ""}: “{item.matchPreview}…”
+                          </span>
+                          {matchInfo && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setComparingIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.tempId)) next.delete(item.tempId);
+                                  else next.add(item.tempId);
+                                  return next;
+                                })
+                              }
+                              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                            >
+                              <Columns2 className="size-3.5" />
+                              {isComparing ? "Hide comparison" : "Compare side-by-side"}
+                            </button>
+                          )}
+                        </div>
+                        {isComparing && matchInfo && (
+                          <div className="grid gap-3 rounded-lg border border-border bg-muted/30 p-3 md:grid-cols-2">
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-primary">
+                                New extracted · {item.chapter || "No chapter"} · {item.marks}m
+                              </p>
+                              <MathText className="text-sm">{item.content}</MathText>
+                              {item.options.length > 0 && (
+                                <div className="space-y-0.5 pl-1 text-xs">
+                                  {item.options.map((opt, idx) => (
+                                    <MathText key={idx}>{formatMcqOption(opt, idx)}</MathText>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <div className="space-y-1.5 border-t border-border pt-3 md:border-l md:border-t-0 md:pl-3 md:pt-0">
+                              <p className="text-xs font-semibold text-muted-foreground">
+                                Already in bank · {matchInfo.existing.chapter || "No chapter"} · {matchInfo.existing.marks}m
+                                {matchInfo.existing.year ? ` · ${matchInfo.existing.year}` : ""}
+                              </p>
+                              <MathText className="text-sm">{matchInfo.existing.content}</MathText>
+                              {matchInfo.existing.options.length > 0 && (
+                                <div className="space-y-0.5 pl-1 text-xs">
+                                  {matchInfo.existing.options.map((opt, idx) => (
+                                    <MathText key={idx}>{formatMcqOption(opt, idx)}</MathText>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <details className="mt-2">
                     <summary className="cursor-pointer text-xs text-primary">Quick edit</summary>
                     <textarea

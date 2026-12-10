@@ -147,11 +147,24 @@ export function latexToUnicode(src: string): string {
   return out.replace(/ {3,}/g, "  ");
 }
 
-/** Replace every $...$ / $$...$$ segment in mixed text with Unicode math. */
+const BARE_LATEX_RE =
+  /(^|[\s([={+\-*/,;:])\\(alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega|times|div|cdot|pm|mp|leq|le|geq|ge|neq|ne|approx|equiv|sim|cong|propto|infty|to|rightarrow|leftarrow|Rightarrow|Leftarrow|Leftrightarrow|iff|implies|in|notin|subseteq|subset|supset|cup|cap|emptyset|varnothing|forall|exists|angle|triangle|perp|parallel|degree|circ|therefore|because|sum|prod|int|partial|nabla|ldots|cdots|dots|prime)\b/g;
+
+/** Replace common bare LaTeX symbols that appear outside $...$ delimiters. */
+export function replaceBareLatex(text: string): string {
+  return text.replace(BARE_LATEX_RE, (_, prefix: string, name: string) => `${prefix}${SYMBOLS[name] ?? name}`);
+}
+
+/** Replace every $...$ / $$...$$ segment in mixed text with Unicode math, plus stray bare LaTeX symbols. */
 export function mixedToPlain(text: string): string {
-  return text
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_, m: string) => latexToUnicode(m))
-    .replace(/\\\[([\s\S]+?)\\\]/g, (_, m: string) => latexToUnicode(m))
-    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => latexToUnicode(m))
-    .replace(/\$([^$]+?)\$/g, (_, m: string) => latexToUnicode(m));
+  const parts = text.split(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$]+?\$)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) return latexToUnicode(part.slice(2, -2));
+      if (part.startsWith("\\[") && part.endsWith("\\]") && part.length > 4) return latexToUnicode(part.slice(2, -2));
+      if (part.startsWith("\\(") && part.endsWith("\\)") && part.length > 4) return latexToUnicode(part.slice(2, -2));
+      if (part.startsWith("$") && part.endsWith("$") && part.length > 2) return latexToUnicode(part.slice(1, -1));
+      return replaceBareLatex(part);
+    })
+    .join("");
 }

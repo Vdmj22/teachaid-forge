@@ -3,7 +3,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, PageSkeleton } from "@/components/AppShell";
+import { BankInsightsPanel } from "@/components/BankInsightsPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TelegramSessionsCard } from "@/components/TelegramSessionsCard";
 import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
@@ -32,7 +33,7 @@ const btn = "rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-fo
 
 function SchoolPage() {
   const { ready, user, school, role } = useSchool();
-  if (!ready) return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
+  if (!ready) return <AppShell><PageSkeleton /></AppShell>;
   if (!user)
     return (
       <AppShell>
@@ -116,6 +117,8 @@ type Invite = { id: string; email: string; role: "admin" | "teacher" | "parent" 
 type Role = "admin" | "teacher" | "parent";
 type Report = { id: string; email: string; category: string; message: string; status: string; created_at: string };
 
+type AdminTab = "overview" | "insights" | "staff" | "parents" | "integrations" | "reports";
+
 function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string; logoDataUrl?: string | null }; isAdmin: boolean }) {
   const { user } = useSchool();
   const [members, setMembers] = useState<Member[]>([]);
@@ -125,6 +128,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const [importing, setImporting] = useState(false);
   const [reports, setReports] = useState<Report[]>([]);
   const [pendingRemove, setPendingRemove] = useState<Member | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
@@ -208,6 +212,10 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   }
   const pending = members.filter((m) => m.status === "pending");
   const activeMembers = members.filter((m) => m.status === "active");
+  const staffMembers = activeMembers.filter((m) => m.role !== "parent");
+  const parentMembers = activeMembers.filter((m) => m.role === "parent");
+  const openReportCount = reports.filter((r) => r.status === "open").length;
+
   async function cancelInvite(id: string) {
     await supabase.from("school_invites").delete().eq("id", id);
     void load();
@@ -219,177 +227,332 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
     if (n) toast.success(`${n} questions copied into ${school.name}'s bank.`);
   }
 
+  const tabs: { id: AdminTab; label: string; count?: number; highlight?: boolean }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "insights", label: "Bank Insights" },
+    { id: "staff", label: "Teachers & Staff", count: pending.length > 0 ? pending.length : staffMembers.length, highlight: pending.length > 0 },
+    ...(isAdmin
+      ? [
+          { id: "parents" as const, label: "Parents & Students", count: parentMembers.length },
+          { id: "integrations" as const, label: "Integrations" },
+          { id: "reports" as const, label: "Reports", count: openReportCount, highlight: openReportCount > 0 },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <div className="rounded-lg border border-border bg-card p-5">
-        <h1 className="font-display text-2xl font-bold">{school.name}</h1>
-        <p className="text-sm text-muted-foreground">You are signed in as {isAdmin ? "an admin" : "a teacher"}.</p>
-        {isAdmin && (
-          <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {(["teacher", "parent"] as const).map((r) => (
-              <button key={r} onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=${r}`); toast.success(`${r === "teacher" ? "Teacher" : "Parent"} sign-up link copied`); }} className="rounded-md border border-input px-2 py-1 hover:bg-muted">Copy {r} sign-up link</button>
-            ))}
+    <div className="mx-auto max-w-4xl space-y-5">
+      <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="font-display text-2xl font-bold">{school.name}</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
+              Signed in as {isAdmin ? "school admin" : "teacher"} · {staffMembers.length} staff · {parentMembers.length} parents
+            </p>
           </div>
-        )}
-        {isAdmin && (
-          <p className="mt-3 text-sm">Join code: <span className="rounded bg-muted px-2 py-1 font-mono font-bold tracking-widest">{school.joinCode}</span></p>
-        )}
-      </div>
-
-      <PasswordCard email={user?.email ?? ""} />
-
-      {isAdmin && <SchoolLogoCard schoolId={school.id} logoDataUrl={school.logoDataUrl ?? null} />}
-      {isAdmin && <CreateParentCard schoolId={school.id} onCreated={() => void load()} />}
-
-      {isAdmin && <TelegramCard schoolId={school.id} />}
-      {isAdmin && <TelegramSessionsCard schoolId={school.id} />}
-
-      {localCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
-          <p className="text-sm">{localCount} questions are saved on this device. Copy them into the school bank?</p>
-          <button disabled={importing} onClick={doImport} className={btn}>{importing ? "Copying…" : "Import to school bank"}</button>
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+                Join code: <strong className="font-mono tracking-widest text-foreground">{school.joinCode}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=teacher`);
+                  toast.success("Teacher sign-up link copied");
+                }}
+                className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Copy teacher link
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(`${window.location.origin}/auth?role=parent`);
+                  toast.success("Parent portal login link copied");
+                }}
+                className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Copy parent login link
+              </button>
+            </div>
+          )}
         </div>
-      )}
 
-      {isAdmin && pending.length > 0 && (
-        <div className="rounded-lg border-2 border-accent bg-card p-5">
-          <h2 className="mb-3 font-display text-lg font-bold">Waiting for approval ({pending.length})</h2>
-          <ul className="divide-y divide-border">
-            {pending.map((m) => (
-              <li key={m.id} className="space-y-2 py-3 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="flex-1"><strong>{m.display_name || "—"}</strong> · {m.email}</span>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
-                </div>
-                {m.role === "teacher" && (
-                  <div className="flex flex-wrap gap-1">
-                    {SUBJECTS.map((s) => {
-                      const on = m.subjects.includes(s);
-                      return (
-                        <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
-                          className={`rounded-full border px-2 py-0.5 text-xs ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  <button onClick={() => void decide(m, "active")} className={btn}>Approve</button>
-                  <button onClick={() => void decide(m, "rejected")} className="rounded-md border border-input px-3 py-2 text-sm text-destructive hover:bg-muted">Decline</button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="rounded-lg border border-border bg-card p-5">
-        <h2 className="mb-3 font-display text-lg font-bold">Staff</h2>
-        <ul className="divide-y divide-border">
-          {activeMembers.map((m) => (
-            <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-              <span className="flex-1">{m.display_name ? `${m.display_name} · ` : ""}{m.email ?? "Member"}{m.user_id === user?.id ? " (you)" : ""}</span>
-              {isAdmin && m.user_id !== user?.id ? (
-                <>
-                  <select value={m.role} onChange={(e) => setRole(m, e.target.value as Role)} className="rounded-md border border-input bg-background px-2 py-1">
-                    <option value="teacher">Teacher</option>
-                    <option value="parent">Parent</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                  <button onClick={() => setPendingRemove(m)} className="text-destructive">Remove</button>
-                </>
-              ) : (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
+        <div className="mt-4 flex gap-1 overflow-x-auto border-t border-border pt-3" role="tablist" aria-label="School administration sections">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors tabular-nums ${
+                activeTab === t.id
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <span>{t.label}</span>
+              {typeof t.count === "number" && t.count > 0 && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                    activeTab === t.id
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : t.highlight
+                        ? "bg-accent/25 text-accent-foreground"
+                        : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {t.count}
+                </span>
               )}
-              {isAdmin && m.role === "teacher" && (
-                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
-                  <div className="flex flex-wrap gap-3">
-                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_bank} onChange={(e) => setPerm(m, { can_bank: e.target.checked })} /> Question bank in Paper Designer</label>
-                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_ingest} onChange={(e) => setPerm(m, { can_ingest: e.target.checked })} /> Import via Ingestion Terminal</label>
-                    <label className="flex items-center gap-1"><input type="checkbox" checked={m.can_slides} onChange={(e) => setPerm(m, { can_slides: e.target.checked })} /> Slides</label>
-                  </div>
-                  <div>
-                    <p className="mb-1 font-semibold">Subjects {m.subjects.length ? `(${m.subjects.length})` : "(none picked = all subjects)"}</p>
-                    <div className="flex flex-wrap gap-1">
-                      {SUBJECTS.map((s) => {
-                        const on = m.subjects.includes(s);
-                        return (
-                          <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
-                            className={`rounded-full border px-2 py-0.5 ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-              {isAdmin && m.role === "parent" && (
-                <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
-                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
-                    <label className="space-y-1">
-                      <span className="font-semibold">Child name</span>
-                      <input
-                        className={input}
-                        defaultValue={m.child_name ?? ""}
-                        placeholder="Student name"
-                        onBlur={(e) => {
-                          const v = e.target.value.trim();
-                          if (v !== (m.child_name ?? "")) void setPerm(m, { child_name: v });
-                        }}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Assigned class</span>
-                      <select
-                        className={input}
-                        value={m.assigned_class ?? ""}
-                        onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
-                      >
-                        <option value="">Select class</option>
-                        {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Assigned board</span>
-                      <select
-                        className={input}
-                        value={m.assigned_board ?? ""}
-                        onChange={(e) => void setPerm(m, { assigned_board: e.target.value })}
-                      >
-                        <option value="">Select board</option>
-                        {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Signed by</span>
-                      <input
-                        className={input}
-                        defaultValue={m.signed_by ?? PARENT_DEFAULT_SIGNATURE}
-                        onBlur={(e) => {
-                          const v = e.target.value.trim() || PARENT_DEFAULT_SIGNATURE;
-                          if (v !== (m.signed_by ?? "")) void setPerm(m, { signed_by: v });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <label className="flex items-center gap-2 pt-1">
-                    <input
-                      type="checkbox"
-                      checked={m.exclude_teacher_used ?? true}
-                      onChange={(e) => void setPerm(m, { exclude_teacher_used: e.target.checked })}
-                    />
-                    <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
-                  </label>
-                </div>
-              )}
-            </li>
+            </button>
           ))}
-        </ul>
+        </div>
       </div>
 
-      {isAdmin && <TeacherActivity schoolId={school.id} members={activeMembers} />}
+      {isAdmin && pending.length > 0 && activeTab !== "staff" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent bg-card px-5 py-3 text-sm shadow-paper">
+          <span>
+            <strong>{pending.length}</strong> teacher join request{pending.length === 1 ? "" : "s"} waiting for approval.
+          </span>
+          <button type="button" onClick={() => setActiveTab("staff")} className={btn}>
+            Review requests
+          </button>
+        </div>
+      )}
 
-      {isAdmin && (
-        <div className="rounded-lg border border-border bg-card p-5">
-          <h2 className="mb-3 font-display text-lg font-bold">Reports from teachers & parents ({reports.filter((r) => r.status === "open").length} open)</h2>
+      {activeTab === "overview" && (
+        <div className="space-y-4">
+          {localCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 shadow-paper">
+              <p className="text-sm">{localCount} questions are saved locally on this device. Copy them into {school.name}’s shared bank?</p>
+              <button disabled={importing} onClick={doImport} className={btn}>{importing ? "Copying…" : "Import to school bank"}</button>
+            </div>
+          )}
+          {isAdmin && <SchoolLogoCard schoolId={school.id} logoDataUrl={school.logoDataUrl ?? null} />}
+          <PasswordCard email={user?.email ?? ""} />
+        </div>
+      )}
+
+      {activeTab === "insights" && <BankInsightsPanel />}
+
+      {activeTab === "staff" && (
+        <div className="space-y-4">
+          {isAdmin && pending.length > 0 && (
+            <div className="rounded-xl border-2 border-accent bg-card p-5 shadow-paper">
+              <h2 className="mb-3 font-display text-lg font-bold">Waiting for approval ({pending.length})</h2>
+              <ul className="divide-y divide-border">
+                {pending.map((m) => (
+                  <li key={m.id} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="flex-1"><strong>{m.display_name || "—"}</strong> · {m.email}</span>
+                      <span className="text-xs capitalize text-muted-foreground">{m.role}</span>
+                    </div>
+                    {m.role === "teacher" && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {SUBJECTS.map((s) => {
+                          const on = m.subjects.includes(s);
+                          return (
+                            <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
+                              className={`rounded-md border px-2 py-0.5 text-xs ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <button onClick={() => void decide(m, "active")} className={btn}>Approve</button>
+                      <button onClick={() => void decide(m, "rejected")} className="rounded-md border border-input px-3 py-2 text-sm text-destructive hover:bg-muted">Decline</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+            <h2 className="mb-3 font-display text-lg font-bold">Teachers &amp; Admins ({staffMembers.length})</h2>
+            <ul className="divide-y divide-border">
+              {staffMembers.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+                  <span className="flex-1">
+                    <strong>{m.display_name || m.email || "Member"}</strong>
+                    {m.display_name && m.email ? <span className="text-muted-foreground"> · {m.email}</span> : null}
+                    {m.user_id === user?.id ? <span className="text-muted-foreground"> (you)</span> : null}
+                  </span>
+                  {isAdmin && m.user_id !== user?.id ? (
+                    <>
+                      <select value={m.role} onChange={(e) => setRole(m, e.target.value as Role)} className="rounded-md border border-input bg-background px-2 py-1 text-xs">
+                        <option value="teacher">Teacher</option>
+                        <option value="parent">Parent</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                      <button onClick={() => setPendingRemove(m)} className="text-xs font-medium text-destructive hover:underline">Remove</button>
+                    </>
+                  ) : (
+                    <span className="text-xs capitalize text-muted-foreground">{m.role}</span>
+                  )}
+                  {isAdmin && m.role === "teacher" && (
+                    <div className="w-full space-y-2 rounded-md bg-muted/50 p-3 text-xs">
+                      <div className="flex flex-wrap gap-3">
+                        <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.can_bank} onChange={(e) => setPerm(m, { can_bank: e.target.checked })} /> Question bank in Paper Designer</label>
+                        <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.can_ingest} onChange={(e) => setPerm(m, { can_ingest: e.target.checked })} /> Import via Ingestion Terminal</label>
+                        <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.can_slides} onChange={(e) => setPerm(m, { can_slides: e.target.checked })} /> Slides</label>
+                      </div>
+                      <div>
+                        <p className="mb-1 font-semibold">Subjects {m.subjects.length ? `(${m.subjects.length})` : "(none picked = all subjects)"}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SUBJECTS.map((s) => {
+                            const on = m.subjects.includes(s);
+                            return (
+                              <button key={s} onClick={() => setPerm(m, { subjects: on ? m.subjects.filter((x) => x !== s) : [...m.subjects, s] })}
+                                className={`rounded-md border px-2 py-0.5 ${on ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{s}</button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {isAdmin && (
+            <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+              <h2 className="font-display text-lg font-bold">Invite teacher or admin by email</h2>
+              <p className="mb-3 mt-1 text-xs text-muted-foreground">
+                For parent practice accounts, switch to the{" "}
+                <button type="button" onClick={() => setActiveTab("parents")} className="font-medium text-primary underline">
+                  Parents &amp; Students
+                </button>{" "}
+                tab to create a class-locked User ID and password.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input className={`${input} flex-1`} type="email" placeholder="teacher@school.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)} className="rounded-md border border-input bg-background px-3 py-2 text-sm">
+                  <option value="teacher">Teacher</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <button disabled={!email.includes("@")} onClick={invite} className={btn}>Send invite</button>
+              </div>
+              {invites.length > 0 && (
+                <ul className="mt-3 divide-y divide-border text-sm text-muted-foreground">
+                  {invites.map((i) => (
+                    <li key={i.id} className="flex items-center justify-between py-2">
+                      <span>{i.email} · {i.role} · pending</span>
+                      <div className="flex items-center gap-3 text-xs">
+                        <button onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=teacher`); toast.success("Invite link copied"); }} className="text-primary hover:underline">Copy link</button>
+                        <button onClick={() => cancelInvite(i.id)} className="text-destructive hover:underline">Cancel</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {isAdmin && <TeacherActivity schoolId={school.id} members={activeMembers} />}
+        </div>
+      )}
+
+      {isAdmin && activeTab === "parents" && (
+        <div className="space-y-4">
+          <CreateParentCard schoolId={school.id} onCreated={() => void load()} />
+          <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+            <h2 className="mb-3 font-display text-lg font-bold">Active Parent Accounts ({parentMembers.length})</h2>
+            {parentMembers.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No parent accounts yet. Create one above and share the User ID &amp; Password with the parent.</p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {parentMembers.map((m) => (
+                  <li key={m.id} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="flex-1">
+                        <strong>{m.child_name || m.display_name || "Student"}</strong>
+                        <span className="text-muted-foreground"> · {m.email ?? "Parent"}</span>
+                        {m.assigned_class && m.assigned_board ? (
+                          <span className="text-muted-foreground"> · {m.assigned_board} {m.assigned_class}</span>
+                        ) : null}
+                      </span>
+                      <button onClick={() => setPendingRemove(m)} className="text-xs font-medium text-destructive hover:underline">Remove</button>
+                    </div>
+                    <div className="space-y-2 rounded-md bg-muted/50 p-3 text-xs">
+                      <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
+                        <label className="space-y-1">
+                          <span className="font-semibold">Child name</span>
+                          <input
+                            className={input}
+                            defaultValue={m.child_name ?? ""}
+                            placeholder="Student name"
+                            onBlur={(e) => {
+                              const v = e.target.value.trim();
+                              if (v !== (m.child_name ?? "")) void setPerm(m, { child_name: v });
+                            }}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-semibold">Assigned class</span>
+                          <select
+                            className={input}
+                            value={m.assigned_class ?? ""}
+                            onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
+                          >
+                            <option value="">Select class</option>
+                            {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-semibold">Assigned board</span>
+                          <select
+                            className={input}
+                            value={m.assigned_board ?? ""}
+                            onChange={(e) => void setPerm(m, { assigned_board: e.target.value })}
+                          >
+                            <option value="">Select board</option>
+                            {BOARDS.map((b) => <option key={b} value={b}>{b}</option>)}
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-semibold">Signed by</span>
+                          <input
+                            className={input}
+                            defaultValue={m.signed_by ?? PARENT_DEFAULT_SIGNATURE}
+                            onBlur={(e) => {
+                              const v = e.target.value.trim() || PARENT_DEFAULT_SIGNATURE;
+                              if (v !== (m.signed_by ?? "")) void setPerm(m, { signed_by: v });
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <label className="flex items-center gap-2 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={m.exclude_teacher_used ?? true}
+                          onChange={(e) => void setPerm(m, { exclude_teacher_used: e.target.checked })}
+                        />
+                        <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
+                      </label>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isAdmin && activeTab === "integrations" && (
+        <div className="space-y-4">
+          <TelegramCard schoolId={school.id} />
+          <TelegramSessionsCard schoolId={school.id} />
+        </div>
+      )}
+
+      {isAdmin && activeTab === "reports" && (
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <h2 className="mb-3 font-display text-lg font-bold">Reports from teachers &amp; parents ({openReportCount} open)</h2>
           {reports.length === 0 ? (
             <p className="text-sm text-muted-foreground">No reports yet.</p>
           ) : (
@@ -397,9 +560,9 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
               {reports.map((r) => (
                 <li key={r.id} className={`py-3 text-sm ${r.status === "resolved" ? "opacity-60" : ""}`}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{r.category}</span>
-                    <span className="flex-1 text-xs text-muted-foreground">{r.email} · {new Date(r.created_at).toLocaleString()}</span>
-                    <button onClick={() => void resolveReport(r)} className="text-xs text-primary">{r.status === "open" ? "Mark resolved" : "Reopen"}</button>
+                    <span className="font-medium text-foreground">{r.category}</span>
+                    <span className="flex-1 text-xs text-muted-foreground">· {r.email} · {new Date(r.created_at).toLocaleString()}</span>
+                    <button onClick={() => void resolveReport(r)} className="text-xs font-medium text-primary hover:underline">{r.status === "open" ? "Mark resolved" : "Reopen"}</button>
                   </div>
                   <p className="mt-1 whitespace-pre-wrap">{r.message}</p>
                 </li>
@@ -409,31 +572,6 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         </div>
       )}
 
-      {isAdmin && (
-        <div className="rounded-lg border border-border bg-card p-5">
-          <h2 className="mb-3 font-display text-lg font-bold">Invite by email</h2>
-          <div className="flex flex-wrap gap-2">
-            <input className={`${input} flex-1`} type="email" placeholder="teacher@school.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)} className="rounded-md border border-input bg-background px-2">
-              <option value="teacher">Teacher</option>
-              <option value="parent">Parent</option>
-                    <option value="admin">Admin</option>
-            </select>
-            <button disabled={!email.includes("@")} onClick={invite} className={btn}>Invite</button>
-          </div>
-          {invites.length > 0 && (
-            <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
-              {invites.map((i) => (
-                <li key={i.id} className="flex justify-between">
-                  <span>{i.email} · {i.role} · pending</span>
-                  <button onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/auth?code=${school.joinCode}&role=${i.role === "parent" ? "parent" : "teacher"}`); toast.success("Invite link copied"); }} className="ml-auto mr-3 text-primary">Copy link</button>
-                  <button onClick={() => cancelInvite(i.id)} className="text-destructive">Cancel</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
       <ConfirmDialog
         open={pendingRemove !== null}
         title="Remove school member?"

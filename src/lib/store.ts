@@ -294,7 +294,7 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
   questionsLoading = true;
   emit();
   const PAGE = 1000;
-  const all: Row[] = [];
+  let loadedFirstPage = false;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("questions")
@@ -312,16 +312,35 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
       return;
     }
     if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
-    all.push(...((data ?? []) as unknown as Row[]));
-    if (!data || data.length < PAGE) break;
+    const rows = (data ?? []) as unknown as Row[];
+    const mapped = rows.map((r) => fromRow({ ...r, diagram_data_url: null }));
+    if (!loadedFirstPage) {
+      loadedFirstPage = true;
+      questions = mapped;
+      questionsLoading = false;
+      emit();
+    } else if (mapped.length > 0) {
+      const existing = new Set(questions.map((q) => q.id));
+      const fresh = mapped.filter((q) => !existing.has(q.id));
+      if (fresh.length > 0) {
+        questions = [...questions, ...fresh];
+        emit();
+      }
+    }
+    if (rows.length < PAGE) break;
   }
   if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
-  questions = all.map((r) => fromRow({ ...r, diagram_data_url: null }));
-  questionsLoading = false;
-  emit();
-  // Lightweight ID-only check so any legacy rows with diagram_data_url but null diagram_mime_type
-  // still know hasDiagram = true without downloading multi-MB images up front.
-  void markLegacyDiagramIds(schoolId, seq);
+  if (!loadedFirstPage) {
+    questions = [];
+    questionsLoading = false;
+    emit();
+  }
+  // Defer lightweight ID-only legacy diagram check so it never competes with initial rendering or visible diagram fetches.
+  window.setTimeout(() => {
+    if (seq === loadSeq && cloudSchoolId === schoolId) {
+      void markLegacyDiagramIds(schoolId, seq);
+    }
+  }, 1500);
 }
 
 // Diagrams can be multi-MB images; load metadata first and fetch image payloads lazily on demand.

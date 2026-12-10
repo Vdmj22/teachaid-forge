@@ -1,15 +1,33 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
-import { FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
+import { ChevronDown, Code2, FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { AutoSelectDialog } from "@/components/AutoSelectDialog";
-import { BankBrowserDialog } from "@/components/BankBrowserDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { ParentWorksheetBuilder } from "@/components/ParentWorksheetBuilder";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { MathText } from "@/components/MathText";
+
+const AutoSelectDialog = lazy(() =>
+  import("@/components/AutoSelectDialog").then((m) => ({ default: m.AutoSelectDialog })),
+);
+const BankBrowserDialog = lazy(() =>
+  import("@/components/BankBrowserDialog").then((m) => ({ default: m.BankBrowserDialog })),
+);
+const LatexExportDialog = lazy(() =>
+  import("@/components/LatexExportDialog").then((m) => ({ default: m.LatexExportDialog })),
+);
+const ParentWorksheetBuilder = lazy(() =>
+  import("@/components/ParentWorksheetBuilder").then((m) => ({ default: m.ParentWorksheetBuilder })),
+);
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import {
@@ -103,10 +121,18 @@ function DesignerPage() {
   const [savingPaper, setSavingPaper] = useState(false);
   const [creatorLabels, setCreatorLabels] = useState<Record<string, string>>({});
   const [pendingDeletePaper, setPendingDeletePaper] = useState<SavedPaper | null>(null);
+  const [latexModal, setLatexModal] = useState<{ answerKey: boolean } | null>(null);
+  const [targetMarks, setTargetMarks] = useState<number>(() => {
+    const parsed = Number(worksheet.config.maxMarks);
+    return parsed > 0 ? parsed : 80;
+  });
   const schoolId = school.school?.id ?? null;
 
+  const loadedCreatorSchoolRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!schoolId || school.role === "parent") return;
+    if (!papersOpen || !schoolId || school.role === "parent") return;
+    if (loadedCreatorSchoolRef.current === schoolId) return;
+    loadedCreatorSchoolRef.current = schoolId;
     void supabase
       .from("school_members")
       .select("user_id, display_name, email")
@@ -116,10 +142,10 @@ function DesignerPage() {
           Object.fromEntries((data ?? []).map((m) => [m.user_id, m.display_name || m.email || "School member"])),
         );
       });
-  }, [schoolId, school.role]);
+  }, [papersOpen, schoolId, school.role]);
 
   useEffect(() => {
-    if (school.role === "parent") return;
+    if (!school.ready || school.role === "parent") return;
     if (school.school) {
       void supabase
         .from("saved_papers")
@@ -575,123 +601,172 @@ function DesignerPage() {
   if (school.role === "parent") {
     return (
       <AppShell>
-        <ParentWorksheetBuilder />
+        <Suspense fallback={<p className="text-sm text-muted-foreground">Loading worksheet builder…</p>}>
+          <ParentWorksheetBuilder />
+        </Suspense>
       </AppShell>
     );
   }
 
   return (
     <AppShell>
-      <div className="no-print mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold">Paper Designer</h1>
-          <p className="text-sm text-muted-foreground">
-            {totalQuestions} questions · {totalMarks} marks · about {estimatedMinutes} minutes
+      <div className="no-print mb-5 flex flex-col gap-3 border-b border-border pb-4 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <h1 className="font-display text-2xl font-bold">Paper Designer</h1>
+            {school.user && autoState !== "idle" && (
+              <span className={`text-xs ${autoState === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+                {autoState === "saving" ? "Saving…" : autoState === "saved" ? "Saved" : "Save failed"}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
+            {totalQuestions} questions · {totalMarks} marks · ~{estimatedMinutes} min
+            {school.school && school.role !== "admin" ? ` · ${myPaperCount} saved` : ""}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        <div className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-muted p-1" role="tablist" aria-label="Paper view">
           {(["build", "preview", "sheet", "key"] as const).map((t) => (
             <button
               key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
               onClick={() => setTab(t)}
-              className={`rounded-md px-3 py-2 text-sm font-medium ${
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                 tab === t
-                  ? "bg-primary text-primary-foreground"
-                  : "border border-input hover:bg-muted"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              {t === "build" ? "Build" : t === "preview" ? "Print preview" : t === "sheet" ? "A4 sheet" : "Answer key"}
+              {t === "build" ? "Build" : t === "preview" ? "Preview" : t === "sheet" ? "A4 sheet" : "Answer key"}
             </button>
           ))}
-          {perms.canBank && <button
-            onClick={() => setBrowse({})}
-            className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground"
-          >
-            <Library className="size-4" /> Add from Question Bank
-          </button>}
-          {perms.canBank && <button
-            onClick={() => setAutoOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
-          >
-            <Wand2 className="size-4" /> Auto-Select Questions
-          </button>}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={newPaper}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+            type="button"
+            onClick={() => setPapersOpen(true)}
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted tabular-nums"
           >
-            <FilePlus className="size-4" /> New paper
+            <FolderOpen className="size-4" />
+            Saved{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
           </button>
           <button
+            type="button"
             onClick={() => void savePaper()}
             disabled={savingPaper}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted disabled:opacity-60"
           >
-            {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save paper
+            {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
           </button>
-          {school.user && (
-            <span className="self-center text-xs text-muted-foreground">
-              {autoState === "saving"
-                ? "Auto-saving…"
-                : autoState === "saved"
-                  ? "All changes saved"
-                  : autoState === "error"
-                    ? "Auto-save failed"
-                    : ""}
-              {school.school && school.role !== "admin" ? ` · My papers: ${myPaperCount}` : ""}
-            </span>
-          )}
-          <button
-            onClick={() => setPapersOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
-          >
-            <FolderOpen className="size-4" /> Saved papers{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
-          </button>
-          {missingFigures > 0 && (
-            <button
-              onClick={() => void drawAllDiagrams()}
-              disabled={drawing}
-              className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
-            >
-              {drawing ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              AI-draw {missingFigures} missing figure{missingFigures === 1 ? "" : "s"}
-            </button>
-          )}
-          {missingSolutions.length > 0 && totalQuestions > 0 && (
-            <button
-              onClick={() => void solveAllMissing()}
-              disabled={solving.size > 0}
-              className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
-            >
-              {solving.size > 0 ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              Solve {missingSolutions.length} missing
-            </button>
-          )}
-          <div className="flex items-center gap-1 rounded-md border border-input p-1">
-            <span className="px-1 text-xs font-semibold text-muted-foreground">Question paper</span>
-            <button onClick={() => printAs(false)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-muted"><Printer className="size-4" /> PDF</button>
-            <button onClick={() => void handleDocx(false)} disabled={exporting} className="inline-flex items-center gap-1 rounded bg-accent px-2 py-1 text-sm font-semibold text-accent-foreground disabled:opacity-60">
-              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} Word
-            </button>
-          </div>
-          <div className="flex items-center gap-1 rounded-md border border-input p-1">
-            <span className="px-1 text-xs font-semibold text-muted-foreground">Answer key</span>
-            <button onClick={() => printAs(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-muted"><Printer className="size-4" /> PDF</button>
-            <button onClick={() => void handleDocx(true)} disabled={exporting} className="inline-flex items-center gap-1 rounded bg-accent px-2 py-1 text-sm font-semibold text-accent-foreground disabled:opacity-60">
-              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />} Word
-            </button>
-          </div>
-          {(!school.school || school.role === "admin") && <button
-            onClick={handleMarkdown}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
-          >
-            <Download className="size-4" /> Markdown (.md)
-          </button>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                disabled={exporting}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-sm font-semibold text-primary-foreground shadow-paper hover:opacity-90 disabled:opacity-60"
+              >
+                {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                Export
+                <ChevronDown className="size-3.5 opacity-80" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel>Question Paper</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => printAs(false)}>
+                <Printer className="size-4" /> Print / Save as PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={exporting} onSelect={() => void handleDocx(false)}>
+                <FileDown className="size-4" /> Word (.docx)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (totalQuestions === 0) {
+                    toast.error("Add some questions to the paper first.");
+                    return;
+                  }
+                  setLatexModal({ answerKey: false });
+                }}
+              >
+                <Code2 className="size-4" /> LaTeX source (.tex)
+              </DropdownMenuItem>
+              {(!school.school || school.role === "admin") && (
+                <DropdownMenuItem onSelect={handleMarkdown}>
+                  <Download className="size-4" /> Markdown (.md)
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Answer Key &amp; Marking Scheme</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => printAs(true)}>
+                <Printer className="size-4" /> Answer key PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={exporting} onSelect={() => void handleDocx(true)}>
+                <FileDown className="size-4" /> Answer key Word (.docx)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (totalQuestions === 0) {
+                    toast.error("Add some questions to the paper first.");
+                    return;
+                  }
+                  setLatexModal({ answerKey: true });
+                }}
+              >
+                <Code2 className="size-4" /> Answer key LaTeX (.tex)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={newPaper}>
+                <FilePlus className="size-4" /> Start new blank paper
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
+      {(missingFigures > 0 || (missingSolutions.length > 0 && totalQuestions > 0)) && (
+        <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm shadow-paper">
+          <span className="text-muted-foreground tabular-nums">
+            Paper readiness:{" "}
+            {[
+              missingFigures > 0 ? `${missingFigures} missing figure${missingFigures === 1 ? "" : "s"}` : "",
+              missingSolutions.length > 0 ? `${missingSolutions.length} missing solution${missingSolutions.length === 1 ? "" : "s"}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {missingFigures > 0 && (
+              <button
+                type="button"
+                onClick={() => void drawAllDiagrams()}
+                disabled={drawing}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-60"
+              >
+                {drawing ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-primary" />}
+                AI-draw figures ({missingFigures})
+              </button>
+            )}
+            {missingSolutions.length > 0 && totalQuestions > 0 && (
+              <button
+                type="button"
+                onClick={() => void solveAllMissing()}
+                disabled={solving.size > 0}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-60"
+              >
+                {solving.size > 0 ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-primary" />}
+                Solve missing ({missingSolutions.length})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {tab === "build" && (
         <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <aside className="no-print space-y-3 rounded-xl border border-border bg-card p-4 shadow-paper">
+          <aside className="no-print space-y-3 rounded-xl border border-border bg-card p-4 shadow-paper lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto">
             <h2 className="font-display text-base font-bold">Paper configuration</h2>
             <Field
               label="School / institution"
@@ -835,15 +910,112 @@ function DesignerPage() {
           </aside>
 
           <div className="space-y-4">
+            <div className="rounded-xl border border-border bg-card p-4 shadow-paper">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Marks target
+                  </span>
+                  <div className="inline-flex items-center gap-1">
+                    {[20, 30, 40, 50, 80].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setTargetMarks(preset)}
+                        className={`rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors ${
+                          targetMarks === preset
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={5}
+                      max={300}
+                      aria-label="Custom marks target"
+                      value={targetMarks}
+                      onChange={(e) => setTargetMarks(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-16 rounded-md border border-input bg-background px-2 py-0.5 text-xs font-medium tabular-nums"
+                    />
+                  </div>
+                </div>
+                {perms.canBank && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBrowse({})}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-paper hover:opacity-90"
+                    >
+                      <Library className="size-3.5" /> Add from Bank
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAutoOpen(true)}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-xs font-semibold text-accent-foreground hover:opacity-90"
+                    >
+                      <Wand2 className="size-3.5" /> Auto-Select
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {(() => {
+                const diff = targetMarks - totalMarks;
+                const pct = targetMarks > 0 ? Math.min(100, Math.round((totalMarks / targetMarks) * 100)) : 0;
+                const barCls =
+                  diff < 0 ? "bg-destructive" : diff === 0 && totalMarks > 0 ? "bg-success" : "bg-primary";
+                const statusLabel =
+                  diff < 0
+                    ? `${Math.abs(diff)} marks over target`
+                    : diff === 0 && totalMarks > 0
+                      ? "Target reached"
+                      : `${diff} marks remaining`;
+                const statusCls =
+                  diff < 0
+                    ? "text-destructive font-semibold"
+                    : diff === 0 && totalMarks > 0
+                      ? "text-success font-semibold"
+                      : "text-muted-foreground";
+                return (
+                  <div className="mt-3 space-y-2">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={`h-full rounded-full transition-all duration-200 ${barCls}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                      <span>
+                        <strong className="text-foreground">{totalMarks}</strong>
+                        <span className="text-muted-foreground"> / {targetMarks} marks · </span>
+                        <span className={statusCls}>{statusLabel}</span>
+                      </span>
+                      <span className="text-muted-foreground">
+                        {SECTION_KEYS.map((k) => `${k}: ${sectionQuestions[k].reduce((s, q) => s + q.marks, 0)}`).join(" · ")}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
             {totalQuestions === 0 && (
               <div className="rounded-xl border border-dashed border-border bg-card p-10 text-center">
                 <h2 className="font-display text-lg font-bold">No questions added yet</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Open the{" "}
-                  <Link to="/" className="text-primary underline">
-                    question bank
-                  </Link>{" "}
-                  and use “Add to worksheet”. Questions land in the right section automatically.
+                  {perms.canBank
+                    ? "Use “Add from Question Bank” or “Auto-Select Questions” above — questions land in the right section automatically."
+                    : (
+                      <>
+                        Open the{" "}
+                        <Link to="/" className="text-primary underline">
+                          question bank
+                        </Link>{" "}
+                        and use “Add to worksheet”. Questions land in the right section automatically.
+                      </>
+                    )}
                 </p>
               </div>
             )}
@@ -963,12 +1135,18 @@ function DesignerPage() {
         />
       )}
       {autoOpen && (
-        <AutoSelectDialog
-          defaults={{ board: worksheet.config.board || "All", classLevel: worksheet.config.classLevel, subject: worksheet.config.subject }}
-          onClose={() => setAutoOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <AutoSelectDialog
+            defaults={{ board: worksheet.config.board || "All", classLevel: worksheet.config.classLevel, subject: worksheet.config.subject }}
+            onClose={() => setAutoOpen(false)}
+          />
+        </Suspense>
       )}
-      {browse && <BankBrowserDialog section={browse.section} onClose={() => setBrowse(null)} />}
+      {browse && (
+        <Suspense fallback={null}>
+          <BankBrowserDialog section={browse.section} onClose={() => setBrowse(null)} />
+        </Suspense>
+      )}
       {papersOpen && (
         <SavedPapersDialog
           papers={savedPapers}
@@ -979,6 +1157,16 @@ function DesignerPage() {
           onDelete={(p) => setPendingDeletePaper(p)}
           onClose={() => setPapersOpen(false)}
         />
+      )}
+      {latexModal && (
+        <Suspense fallback={null}>
+          <LatexExportDialog
+            config={paperConfig}
+            sectionQuestions={sectionQuestions}
+            initialAnswerKey={latexModal.answerKey}
+            onClose={() => setLatexModal(null)}
+          />
+        </Suspense>
       )}
       <ConfirmDialog
         open={pendingDeletePaper !== null}

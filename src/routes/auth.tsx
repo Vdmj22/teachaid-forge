@@ -18,7 +18,10 @@ export const Route = createFileRoute("/auth")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  validateSearch: (search: Record<string, unknown>): { next?: string } => ({ next: oauthReturnPath(search["next"]) }),
+  validateSearch: (search: Record<string, unknown>): { next?: string; role?: string | undefined } => ({
+    next: oauthReturnPath(search["next"]),
+    ...(typeof search["role"] === "string" ? { role: search["role"] } : {}),
+  }),
   component: AuthPage,
 });
 
@@ -32,9 +35,12 @@ const PORTALS: { id: Portal; label: string; blurb: string }[] = [
 
 function AuthPage() {
   const navigate = useNavigate();
-  const next = oauthReturnPath(Route.useSearch().next);
+  const search = Route.useSearch();
+  const next = oauthReturnPath(search.next);
   const { user } = useSchool();
-  const [portal, setPortal] = useState<Portal>("teacher");
+  const [portal, setPortal] = useState<Portal>(
+    search.role === "parent" || search.role === "admin" || search.role === "teacher" ? search.role : "teacher",
+  );
   const [mode, setMode] = useState<"in" | "up" | "reset">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

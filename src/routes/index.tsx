@@ -17,16 +17,20 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  ArrowRight,
+  BookOpen,
   BrainCircuit,
+  ChevronDown,
   Copy,
   Eye,
   FileDown,
   Filter,
   ImageIcon,
   Loader2,
+  MoreHorizontal,
   Pencil,
   PlusCircle,
   Search,
@@ -36,9 +40,23 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { GuestWelcome } from "@/components/GuestWelcome";
 import { downloadTextFile, questionsToMarkdown, QUESTION_TYPES } from "@/lib/markdown";
-import { MarkdownImportDialog } from "@/components/MarkdownImportDialog";
-import { AutoSelectDialog } from "@/components/AutoSelectDialog";
+
+const MarkdownImportDialog = lazy(() =>
+  import("@/components/MarkdownImportDialog").then((m) => ({ default: m.MarkdownImportDialog })),
+);
+const AutoSelectDialog = lazy(() =>
+  import("@/components/AutoSelectDialog").then((m) => ({ default: m.AutoSelectDialog })),
+);
 import {
   addCustomChapters,
   chaptersFor,
@@ -48,7 +66,7 @@ import {
   useCustomChapters,
 } from "@/lib/syllabus";
 import { canDelete, useSchool } from "@/lib/school";
-import { AppShell, Guard } from "@/components/AppShell";
+import { AppShell, Guard, PageSkeleton } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import {
   generateQuestionDiagram,
@@ -104,12 +122,41 @@ export const Route = createFileRoute("/")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: () => (
+  component: HomeRoute,
+});
+
+function HomeRoute() {
+  const { ready, user } = useSchool();
+  if (!ready) {
+    return (
+      <AppShell>
+        <PageSkeleton />
+      </AppShell>
+    );
+  }
+  if (!user) {
+    return (
+      <AppShell>
+        <GuestWelcome />
+      </AppShell>
+    );
+  }
+  return (
     <Guard need="canDirectBank">
       <BankPage />
     </Guard>
-  ),
-});
+  );
+}
+
+function formatBatchLabel(batchId: string | undefined): string {
+  if (!batchId) return "No Markdown imports yet";
+  const cleaned = batchId.replace(/^md-/, "");
+  const d = new Date(cleaned);
+  if (!Number.isNaN(d.getTime())) {
+    return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  }
+  return cleaned.replace("T", " ");
+}
 
 const fieldClass =
   "rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
@@ -187,7 +234,7 @@ function StatCard({
     return (
       <button type="button" onClick={onClick} className={cls}>
         <p className="text-xs font-medium text-muted-foreground">{label}</p>
-        <p className="font-display text-2xl font-bold">{value}</p>
+        <p className="font-display text-2xl font-bold tabular-nums">{value}</p>
         <p className="truncate text-xs text-muted-foreground">{hint}</p>
       </button>
     );
@@ -195,7 +242,7 @@ function StatCard({
   return (
     <div className={cls}>
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p className="font-display text-2xl font-bold">{value}</p>
+      <p className="font-display text-2xl font-bold tabular-nums">{value}</p>
       <p className="truncate text-xs text-muted-foreground">{hint}</p>
     </div>
   );
@@ -422,6 +469,24 @@ function BankPage() {
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [modalAction, setModalAction] = useState<ModalAction>(null);
   const [dedupBusy, setDedupBusy] = useState(false);
+  const figureInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.target instanceof HTMLElement &&
+        (e.target.matches("input, textarea, select") || e.target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const questionsLoading = useQuestionsLoading();
   const loading = !filtersLoaded || questionsLoading;
@@ -864,154 +929,107 @@ function BankPage() {
 
   return (
     <AppShell>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Library</p>
           <h1 className="font-display text-2xl font-bold md:text-3xl">Question Bank</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
             {loading
               ? "Loading question bank…"
               : shouldShowQuestions
-                ? `${questions.length} questions stored · ${filtered.length} matching your filters`
-                : `${questions.length} questions stored · choose a class, chapter, or quick filter below to browse`}
+                ? `${questions.length} stored · ${filtered.length} matching filters`
+                : `${questions.length} stored · pick a class, chapter, or quick filter below to browse`}
           </p>
         </div>
-        <div className="-mx-4 flex w-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 pb-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
-          <button
-            onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
-          >
-            <Upload className="size-4" /> Import .md
-          </button>
-          <button
-            onClick={() => exportMarkdown(shouldShowQuestions ? filtered : scoped)}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
-          >
-            <FileDown className="size-4" /> Export .md
-          </button>
-          <button
-            onClick={() => set({ favoritesOnly: !favoritesOnly })}
-            aria-pressed={favoritesOnly}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              favoritesOnly
-                ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                : "border-input hover:bg-muted"
-            }`}
-          >
-            <Star className={`size-4 ${favoritesOnly ? "fill-amber-500 text-amber-500" : ""}`} />
-            Favorites · {stats.favoritesCount}
-          </button>
-          <button
-            onClick={() => set({ uniqueOnly: !uniqueOnly })}
-            aria-pressed={uniqueOnly}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              uniqueOnly ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
-            }`}
-          >
-            Unique only
-          </button>
-          <button
-            onClick={() => set({ unusedOnly: !unusedOnly })}
-            aria-pressed={unusedOnly}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              unusedOnly ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
-            }`}
-          >
-            Unused only
-          </button>
-          <button
-            onClick={() => set({ brCodeOnly: !brCodeOnly })}
-            aria-pressed={brCodeOnly}
-            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"
-            }`}
-          >
-            BR markup · {stats.brMarkupCount}
-          </button>
-          {canDelete() && duplicateIds.length > 0 && (
-            <Button
-              disabled={dedupBusy}
-              onClick={() => void handlePrepareRemoveDuplicates()}
-              className="inline-flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3.5 py-2 text-sm font-medium text-destructive hover:bg-destructive/15"
-            >
-              Remove duplicates · {duplicateIds.length}
-            </Button>
-          )}
-          <button
-            onClick={() => set({ noAnswer: !noAnswer })}
-            aria-pressed={noAnswer}
-            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              noAnswer ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
-            }`}
-          >
-            Missing answer · {stats.noAnswerCount}
-          </button>
-          <button
-            onClick={() => set({ needsFigure: !needsFigure })}
-            aria-pressed={needsFigure}
-            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
-              needsFigure ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
-            }`}
-          >
-            <ImageIcon className="size-4" />
-            Needs figure · {stats.needsFigureCount}
-          </button>
-          <button
-            onClick={() => {
-              const items = questions.filter(needsFigureImage);
-              if (!items.length) {
-                toast.error("No questions need a figure.");
-                return;
-              }
-              downloadTextFile(`examforge-figures-${Date.now()}.md`, figuresToMarkdown(items));
-              toast.success(`${items.length} figure requests exported.`);
-            }}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-3.5 py-2 text-sm font-medium hover:bg-muted"
-          >
-            <FileDown className="size-4" /> Export figure list
-          </button>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3.5 py-2 text-sm font-medium hover:bg-muted">
-            <Upload className="size-4" /> Import figures
-            <input
-              type="file"
-              accept=".md,.markdown,.html,.htm,.txt"
-              className="sr-only"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                const found = parseFigureMarkdown(await file.text());
-                const ids = new Set(questions.map((q) => q.id));
-                const hits = found.filter((x) => ids.has(x.id));
-                hits.forEach((x) => updateQuestion(x.id, { diagramDataUrl: x.dataUrl, diagramMimeType: x.mime }));
-                if (hits.length) {
-                  toast.success(
-                    `${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`,
-                  );
-                } else {
-                  toast.error("No diagrams found. Paste an <svg> or ![image](...) under each question id.");
-                }
-              }}
-            />
-          </label>
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/ingest"
-            className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-paper transition-opacity hover:opacity-90"
           >
             <Sparkles className="size-4" /> Ingest questions
           </Link>
-          <Link
-            to="/designer"
-            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
-          >
-            Worksheet ({inWorksheet.size})
-          </Link>
           <button
+            type="button"
             onClick={() => setAutoOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90"
+            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-md bg-accent px-4 text-sm font-semibold text-accent-foreground transition-opacity hover:opacity-90"
           >
-            <Wand2 className="size-4" /> Auto-Select Questions
+            <Wand2 className="size-4" /> Auto-Select
           </button>
+          <input
+            ref={figureInputRef}
+            type="file"
+            accept=".md,.markdown,.html,.htm,.txt"
+            className="sr-only"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              const found = parseFigureMarkdown(await file.text());
+              const ids = new Set(questions.map((q) => q.id));
+              const hits = found.filter((x) => ids.has(x.id));
+              hits.forEach((x) => updateQuestion(x.id, { diagramDataUrl: x.dataUrl, diagramMimeType: x.mime }));
+              if (hits.length) {
+                toast.success(
+                  `${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`,
+                );
+              } else {
+                toast.error("No diagrams found. Paste an <svg> or ![image](...) under each question id.");
+              }
+            }}
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+              >
+                <MoreHorizontal className="size-4" />
+                Tools
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel>Import &amp; Export</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => setImportOpen(true)}>
+                <Upload className="size-4" /> Import Markdown (.md)
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMarkdown(shouldShowQuestions ? filtered : scoped)}>
+                <FileDown className="size-4" /> Export Markdown (.md)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Figures &amp; Syllabus</DropdownMenuLabel>
+              <DropdownMenuItem
+                onSelect={() => {
+                  const items = questions.filter(needsFigureImage);
+                  if (!items.length) {
+                    toast.error("No questions need a figure.");
+                    return;
+                  }
+                  downloadTextFile(`examforge-figures-${Date.now()}.md`, figuresToMarkdown(items));
+                  toast.success(`${items.length} figure requests exported.`);
+                }}
+              >
+                <FileDown className="size-4" /> Export figure list ({stats.needsFigureCount})
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => figureInputRef.current?.click()}>
+                <ImageIcon className="size-4" /> Import figures file
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setChaptersOpen(true)}>
+                <BookOpen className="size-4" /> Syllabus chapters…
+              </DropdownMenuItem>
+              {canDelete() && duplicateIds.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={dedupBusy}
+                    onSelect={() => void handlePrepareRemoveDuplicates()}
+                    className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                  >
+                    <Trash2 className="size-4" /> Remove duplicates ({duplicateIds.length})
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -1028,11 +1046,7 @@ function BankPage() {
         <StatCard
           label="Last import"
           value={stats.latestBatchCount}
-          hint={
-            stats.latestBatchId
-              ? stats.latestBatchId.replace("md-", "").replace("T", " ")
-              : "No Markdown imports yet"
-          }
+          hint={formatBatchLabel(stats.latestBatchId)}
           onClick={
             stats.latestBatchId
               ? () => set({ batch: batch === stats.latestBatchId ? "" : stats.latestBatchId! })
@@ -1042,16 +1056,20 @@ function BankPage() {
         />
       </div>
 
-      <div className="mb-5 rounded-xl border border-border bg-card p-3 shadow-paper">
+      <div className="mb-5 rounded-xl border border-border bg-card p-3.5 shadow-paper">
         <div className="relative mb-3">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
+            ref={searchInputRef}
             value={query}
             onChange={(e) => set({ query: e.target.value })}
             placeholder="Search question text, chapter, topic or keyword…"
             aria-label="Search questions"
-            className={`${fieldClass} w-full pl-9`}
+            className={`${fieldClass} w-full pl-9 pr-10`}
           />
+          <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">
+            /
+          </kbd>
         </div>
         <div className="flex flex-wrap gap-2">
           <Facet value={board} onChange={(v) => set({ board: v })} options={BOARDS} label="Board" />
@@ -1075,36 +1093,103 @@ function BankPage() {
           <Facet value={qtype} onChange={(v) => set({ qtype: v })} options={QUESTION_TYPES} label="Type" />
           {batch && (
             <button
+              type="button"
               onClick={() => set({ batch: "" })}
-              className="rounded-full border border-primary px-3 py-1 text-xs text-primary"
+              className="rounded-md border border-primary bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary"
             >
-              Showing last import ✕
+              Last import ✕
             </button>
           )}
           {(activeFilters > 0 || showAll) && (
             <button
+              type="button"
               onClick={() => {
                 setF(DEFAULT_FILTERS);
                 setPage(1);
                 setSelected([]);
               }}
-              className="rounded-md px-3 py-2 text-sm text-primary hover:bg-muted"
+              className="ml-auto rounded-md px-3 py-1.5 text-sm font-medium text-primary hover:bg-muted"
             >
               Reset{activeFilters > 0 ? ` (${activeFilters})` : ""}
             </button>
           )}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+          <span className="mr-1 text-xs font-medium text-muted-foreground">Quick filters:</span>
           <button
-            onClick={() => setChaptersOpen(true)}
-            className="ml-auto rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted"
+            type="button"
+            onClick={() => set({ favoritesOnly: !favoritesOnly })}
+            aria-pressed={favoritesOnly}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              favoritesOnly
+                ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "border-input bg-background hover:bg-muted"
+            }`}
           >
-            Syllabus chapters…
+            <Star className={`size-3.5 ${favoritesOnly ? "fill-amber-500 text-amber-500" : ""}`} />
+            Favorites ({stats.favoritesCount})
           </button>
+          <button
+            type="button"
+            onClick={() => set({ uniqueOnly: !uniqueOnly })}
+            aria-pressed={uniqueOnly}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+              uniqueOnly ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Unique only
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ unusedOnly: !unusedOnly })}
+            aria-pressed={unusedOnly}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+              unusedOnly ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Unused only
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ needsFigure: !needsFigure })}
+            aria-pressed={needsFigure}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              needsFigure ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            <ImageIcon className="size-3.5" />
+            Needs figure ({stats.needsFigureCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ noAnswer: !noAnswer })}
+            aria-pressed={noAnswer}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              noAnswer ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Missing answer ({stats.noAnswerCount})
+          </button>
+          {stats.brMarkupCount > 0 && (
+            <button
+              type="button"
+              onClick={() => set({ brCodeOnly: !brCodeOnly })}
+              aria-pressed={brCodeOnly}
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                brCodeOnly
+                  ? "border-destructive bg-destructive/10 text-destructive"
+                  : "border-input bg-background hover:bg-muted"
+              }`}
+            >
+              Formatting fixes ({stats.brMarkupCount})
+            </button>
+          )}
         </div>
         {classLevel !== "All" && subject !== "All" && syllabusChapters.length === 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
             No syllabus is configured for {board === "All" ? "" : `${board} `}
             {classLevel} {subject}. Showing chapters found in your questions — admins can add the chapter list under
-            “Syllabus chapters…”.
+            Tools → Syllabus chapters.
           </p>
         )}
       </div>
@@ -1397,28 +1482,32 @@ function BankPage() {
         </div>
       )}
       {importOpen && (
-        <MarkdownImportDialog
-          defaults={{
-            board: board === "All" ? "CBSE" : board,
-            classLevel: classLevel === "All" ? "" : classLevel,
-            subject: subject === "All" ? "" : subject,
-          }}
-          onClose={() => setImportOpen(false)}
-          onImported={(b) => {
-            setF({ ...DEFAULT_FILTERS, batch: b });
-            setPage(1);
-          }}
-        />
+        <Suspense fallback={null}>
+          <MarkdownImportDialog
+            defaults={{
+              board: board === "All" ? "CBSE" : board,
+              classLevel: classLevel === "All" ? "" : classLevel,
+              subject: subject === "All" ? "" : subject,
+            }}
+            onClose={() => setImportOpen(false)}
+            onImported={(b) => {
+              setF({ ...DEFAULT_FILTERS, batch: b });
+              setPage(1);
+            }}
+          />
+        </Suspense>
       )}
       {autoOpen && (
-        <AutoSelectDialog
-          defaults={{
-            board,
-            classLevel: classLevel === "All" ? "" : classLevel,
-            subject: subject === "All" ? "" : subject,
-          }}
-          onClose={() => setAutoOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <AutoSelectDialog
+            defaults={{
+              board,
+              classLevel: classLevel === "All" ? "" : classLevel,
+              subject: subject === "All" ? "" : subject,
+            }}
+            onClose={() => setAutoOpen(false)}
+          />
+        </Suspense>
       )}
       {chaptersOpen && (
         <ChapterManager
@@ -1464,6 +1553,17 @@ function BankPage() {
         onConfirm={handleConfirmModal}
         onCancel={() => setModalAction(null)}
       />
+      {inWorksheet.size > 0 && (
+        <div className="no-print fixed bottom-20 right-4 z-30 md:bottom-6 md:right-6">
+          <Link
+            to="/designer"
+            className="inline-flex items-center gap-2 rounded-lg border border-primary/20 bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg transition-opacity hover:opacity-95 tabular-nums"
+          >
+            <span>{inWorksheet.size} in worksheet</span>
+            <ArrowRight className="size-4" />
+          </Link>
+        </div>
+      )}
     </AppShell>
   );
 }

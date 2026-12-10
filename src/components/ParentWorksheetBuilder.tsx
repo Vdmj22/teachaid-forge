@@ -148,6 +148,25 @@ export function ParentWorksheetBuilder() {
     [scopedBank, excludedSet],
   );
 
+  const practicedInScope = useMemo(
+    () => scopedBank.filter((q) => ownUsedIds.has(q.id)).length,
+    [scopedBank, ownUsedIds],
+  );
+
+  const readyChaptersCount = useMemo(
+    () => chapterOptions.filter((c) => (chapterStats.fresh.get(c) ?? 0) > 0).length,
+    [chapterOptions, chapterStats],
+  );
+
+  const practicePct = scopedBank.length > 0 ? Math.round((practicedInScope / scopedBank.length) * 100) : 0;
+
+  useEffect(() => {
+    setSelectedChapters((prev) => {
+      const next = prev.filter((c) => (chapterStats.fresh.get(c) ?? 0) > 0);
+      return next.length === prev.length ? prev : next;
+    });
+  }, [chapterStats]);
+
   const targetMarks = MARK_VALUES.reduce((sum, m) => sum + m * (dist[m] ?? 0), 0);
 
   async function handleGenerate() {
@@ -275,11 +294,16 @@ export function ParentWorksheetBuilder() {
             generated.sections[k].map(async (orig) => {
               const q = latestById.get(orig.id) ?? orig;
               const diagramDataUrl = q.diagramDataUrl ? await toPngDataUrl(q.diagramDataUrl) : undefined;
+              const formattedOpts = q.options.map((o, i) => formatMcqOption(o, i));
+              const longestOpt = Math.max(0, ...formattedOpts.map((o) => o.length));
+              const perRow = longestOpt <= 22 ? 4 : longestOpt <= 50 ? 2 : 1;
+              const optLines: string[] = [];
+              for (let i = 0; i < formattedOpts.length; i += perRow) {
+                optLines.push(formattedOpts.slice(i, i + perRow).join("\t\t"));
+              }
               return {
                 number: num++,
-                content:
-                  q.content +
-                  (q.options.length ? "\n" + q.options.map((o, i) => formatMcqOption(o, i)).join("\n") : ""),
+                content: [q.content, ...optLines].join("\n"),
                 marks: q.marks,
                 ...(diagramDataUrl ? { diagramDataUrl } : {}),
                 answer: q.answer ?? "",
@@ -372,13 +396,25 @@ export function ParentWorksheetBuilder() {
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Student: {childName}</span>
-            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Class: {assignedClass}</span>
-            <span className="rounded-full bg-secondary px-3 py-1 font-medium">Board: {assignedBoard}</span>
-            {subjectOptions.length === 1 ? (
-              <span className="rounded-full bg-secondary px-3 py-1 font-medium">Subject: {subject}</span>
-            ) : (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+              <span>
+                Student: <strong className="font-semibold text-foreground">{childName}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="font-semibold text-foreground">{assignedClass}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{assignedBoard}</span>
+              {subjectOptions.length === 1 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{subject}</span>
+                </>
+              )}
+            </div>
+            {subjectOptions.length > 1 && (
               <select
                 aria-label="Subject"
                 value={subject}
@@ -386,7 +422,7 @@ export function ParentWorksheetBuilder() {
                   setSubject(e.target.value);
                   setSelectedChapters([]);
                 }}
-                className="rounded-full border border-input bg-background px-3 py-1 font-medium"
+                className="rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground"
               >
                 {subjectOptions.map((s) => (
                   <option key={s} value={s}>
@@ -395,12 +431,47 @@ export function ParentWorksheetBuilder() {
                 ))}
               </select>
             )}
-            {!questionsLoading && (
-              <span className="rounded-full bg-primary/10 px-3 py-1 font-medium text-primary">
-                {totalFreshAvailable} available / {scopedBank.length} assigned
-              </span>
-            )}
           </div>
+
+          {!questionsLoading && scopedBank.length > 0 && (
+            <div className="mt-4 rounded-lg border border-border/80 bg-muted/25 p-3.5">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-semibold text-foreground">Practice progress</span>
+                <span className="tabular-nums text-muted-foreground">
+                  <strong className="font-semibold text-foreground">{practicedInScope}</strong> of{" "}
+                  {scopedBank.length} practiced ({practicePct}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-300"
+                  style={{ width: `${Math.min(100, practicePct)}%` }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-2.5 text-xs">
+                <div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {includePracticed ? "Available now" : "Fresh remaining"}
+                  </div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {totalFreshAvailable}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Practiced</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {practicedInScope}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Chapters ready</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {readyChaptersCount} / {chapterOptions.length}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {questionsLoading ? (
@@ -473,16 +544,30 @@ export function ParentWorksheetBuilder() {
               chapterOptions.map((c) => {
                 const count = chapterStats.fresh.get(c) ?? 0;
                 const total = chapterStats.total.get(c) ?? 0;
-                const checked = selectedChapters.includes(c);
+                const exhausted = count === 0;
+                const checked = !exhausted && selectedChapters.includes(c);
+                const statusLabel = exhausted
+                  ? total === 0
+                    ? "No questions yet"
+                    : !includePracticed
+                      ? "All practiced"
+                      : "0 available"
+                  : `${count} ${includePracticed ? "available" : "fresh"}${total > count ? ` / ${total}` : ""}`;
+
                 return (
                   <label
                     key={c}
-                    className={`flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 text-sm transition-colors ${
-                      checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40"
+                    className={`flex items-center gap-2.5 rounded-md border px-3 py-2 text-sm transition-colors ${
+                      exhausted
+                        ? "cursor-not-allowed border-border/60 bg-muted/30 opacity-60"
+                        : checked
+                          ? "cursor-pointer border-primary bg-primary/5"
+                          : "cursor-pointer border-border hover:bg-muted/40"
                     }`}
                   >
                     <input
                       type="checkbox"
+                      disabled={exhausted}
                       checked={checked}
                       onChange={(e) =>
                         setSelectedChapters(
@@ -491,9 +576,14 @@ export function ParentWorksheetBuilder() {
                       }
                     />
                     <span className="flex-1">{c}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {count} {includePracticed ? "available" : "fresh"}
-                      {total > count ? ` / ${total}` : ""}
+                    <span
+                      className={`text-xs tabular-nums ${
+                        exhausted && total > 0 && !includePracticed
+                          ? "font-medium text-amber-700 dark:text-amber-400"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {statusLabel}
                     </span>
                   </label>
                 );

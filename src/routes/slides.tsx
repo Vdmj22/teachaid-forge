@@ -6,6 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Eye,
+  EyeOff,
   FileDown,
   ImageIcon,
   Library,
@@ -31,6 +33,7 @@ import {
   dupKey,
   formatMcqOption,
   matchesYear,
+  mcqAnswerIndex,
   NO_YEAR,
   splitForSlides,
   yearList,
@@ -132,6 +135,7 @@ function SlidesPage() {
   const [drawing, setDrawing] = useState<string | null>(null);
   const [tool, setTool] = useState<InkTool>("none");
   const [presenting, setPresenting] = useState(false);
+  const [showAnswer, setShowAnswer] = useState(false);
   const [picker, setPicker] = useState(false);
   const [editing, setEditing] = useState(false);
   const [exportingPpt, setExportingPpt] = useState(false);
@@ -422,6 +426,10 @@ function SlidesPage() {
   }, []);
 
   useEffect(() => {
+    setShowAnswer(false);
+  }, [current]);
+
+  useEffect(() => {
     if (!presenting) return;
     document.documentElement.requestFullscreen?.().catch(() => {});
     const onFs = () => {
@@ -434,9 +442,24 @@ function SlidesPage() {
       ) {
         return;
       }
-      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") go(1);
-      if (e.key === "ArrowLeft" || e.key === "PageUp") go(-1);
-      if (e.key === "Escape") exitPresent();
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+        e.preventDefault();
+        go(1);
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        go(-1);
+      } else if (e.key === "a" || e.key === "A") {
+        e.preventDefault();
+        setShowAnswer((v) => !v);
+      } else if (e.key === "p" || e.key === "P") {
+        e.preventDefault();
+        setTool((t) => (t === "pen" ? "none" : "pen"));
+      } else if (e.key === "e" || e.key === "E") {
+        e.preventDefault();
+        setTool((t) => (t === "eraser" ? "none" : "eraser"));
+      } else if (e.key === "Escape") {
+        exitPresent();
+      }
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("fullscreenchange", onFs);
@@ -667,6 +690,7 @@ function SlidesPage() {
             >
               <SlideView slide={slide} index={current} total={slides.length} />
               <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+              {showAnswer && <SlideAnswerOverlay slide={slide} onClose={() => setShowAnswer(false)} />}
             </div>
             {editing && (
               <div
@@ -725,6 +749,18 @@ function SlidesPage() {
                 <ChevronLeft className="size-4" />
               </button>
               <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => setShowAnswer((v) => !v)}
+                  className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+                    showAnswer
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-input hover:bg-muted"
+                  }`}
+                  title="Reveal or hide answer and solution (Press A while presenting)"
+                >
+                  {showAnswer ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  {showAnswer ? "Hide answer" : "Reveal answer"}
+                </button>
                 <button
                   onClick={() => setEditing((v) => !v)}
                   className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${
@@ -857,6 +893,7 @@ function SlidesPage() {
           >
             <SlideView slide={slide} index={current} total={slides.length} big />
             <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+            {showAnswer && <SlideAnswerOverlay slide={slide} big onClose={() => setShowAnswer(false)} />}
           </div>
           <button
             onClick={(e) => {
@@ -864,12 +901,32 @@ function SlidesPage() {
               exitPresent();
             }}
             aria-label="Exit presentation"
-            className="absolute right-3 top-3 z-10 rounded-md border border-input bg-card/80 p-2 opacity-40 hover:opacity-100"
+            className="absolute right-3 top-3 z-20 rounded-md border border-input bg-card/80 p-2 opacity-50 transition-opacity hover:opacity-100"
           >
             <X className="size-5" />
           </button>
-          <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 opacity-50 transition-opacity hover:opacity-100">
-            <InkToolbar tool={tool} setTool={setTool} />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5 opacity-60 transition-opacity hover:opacity-100"
+          >
+            <div className="flex items-center gap-2">
+              <InkToolbar tool={tool} setTool={setTool} />
+              <button
+                type="button"
+                onClick={() => setShowAnswer((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+                  showAnswer
+                    ? "border-emerald-600 bg-emerald-600 text-white"
+                    : "border-border bg-card text-foreground hover:bg-muted"
+                }`}
+              >
+                {showAnswer ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                {showAnswer ? "Hide answer" : "Answer"}
+              </button>
+            </div>
+            <div className="rounded-md border border-border/70 bg-card/90 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
+              ←/→ Slide · A Answer · P Pen · E Eraser · Esc Exit
+            </div>
           </div>
         </div>
       )}
@@ -933,6 +990,56 @@ function SlideView({ slide, index, total, big }: { slide: Slide; index: number; 
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function SlideAnswerOverlay({ slide, big, onClose }: { slide: Slide; big?: boolean; onClose: () => void }) {
+  const hasAnswer = Boolean(slide.answer?.trim());
+  const hasSolution = Boolean(slide.solution?.trim());
+  const matchedIdx = hasAnswer && slide.options.length > 0 ? mcqAnswerIndex(slide.answer, slide.options) : -1;
+  const displayAnswer =
+    matchedIdx >= 0 ? formatMcqOption(slide.options[matchedIdx]!, matchedIdx) : slide.answer?.trim() ?? "";
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className={`absolute inset-x-4 z-20 max-h-[46%] overflow-y-auto rounded-lg border border-emerald-600/35 bg-card/95 p-4 text-left shadow-lg backdrop-blur-sm ${
+        big ? "bottom-20 text-base" : "bottom-3 text-sm"
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+          Answer &amp; Solution
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Hide answer"
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {!hasAnswer && !hasSolution ? (
+        <p className="text-xs text-muted-foreground">
+          No answer or solution is saved for this slide yet. Solve it in Paper Designer or add it in the Question Bank.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {hasAnswer && (
+            <div className="font-semibold text-foreground">
+              <span className="mr-1.5 text-emerald-700 dark:text-emerald-400">Ans:</span>
+              <MathText>{displayAnswer}</MathText>
+            </div>
+          )}
+          {hasSolution && (
+            <div className="border-t border-border/60 pt-2 text-muted-foreground">
+              <MathText>{slide.solution!}</MathText>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
