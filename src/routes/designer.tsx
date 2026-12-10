@@ -6,22 +6,35 @@ import { FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, Folder
 import { AppShell } from "@/components/AppShell";
 import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import { BankBrowserDialog } from "@/components/BankBrowserDialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ParentWorksheetBuilder } from "@/components/ParentWorksheetBuilder";
 import { Button } from "@/components/ui/button";
 import { MathText } from "@/components/MathText";
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
-import { buildInstructions, dominantClass, orderSectionA, worksheetSummary, formatMcqOption, paperBoards, matchesPaperFilters } from "@/lib/qbank";
+import {
+  buildInstructions,
+  dominantClass,
+  formatMcqOption,
+  matchesPaperFilters,
+  mcqAnswerIndex,
+  needsFigureImage,
+  orderSectionA,
+  paperBoards,
+  worksheetSummary,
+} from "@/lib/qbank";
 import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile } from "@/lib/markdown";
 import {
-  updateQuestion,
   clearWorksheet,
+  ensureDiagramsLoaded,
+  getQuestions,
   moveInSection,
   moveToSection,
   removeFromWorksheet,
   setPaperConfig,
   setWorksheetSections,
+  updateQuestion,
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
@@ -45,19 +58,19 @@ const PAPERS_KEY = "examforge.papers.v1";
 export const Route = createFileRoute("/designer")({
   head: () => ({
     meta: [
-      { title: "Paper Designer · ExamForge Studio" },
+      { title: "Paper Designer · ExamForge Studio — Mathematics by Ved Sir" },
       {
         name: "description",
         content:
-          "Assemble CBSE-pattern exam papers in Sections A to E, track marks live and export print-ready PDF or Word files.",
+          "Assemble CBSE/ICSE exam papers in Sections A to E, generate parent practice worksheets, and export print-ready PDF or Word files.",
       },
-      { property: "og:title", content: "Paper Designer · ExamForge Studio" },
+      { property: "og:title", content: "Paper Designer · ExamForge Studio — Mathematics by Ved Sir" },
       {
         property: "og:description",
         content: "Build Section A–E exam papers and export print-ready PDF or Word files.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: DesignerPage,
@@ -89,13 +102,21 @@ function DesignerPage() {
   const [papersOpen, setPapersOpen] = useState(false);
   const [savingPaper, setSavingPaper] = useState(false);
   const [creatorLabels, setCreatorLabels] = useState<Record<string, string>>({});
+  const [pendingDeletePaper, setPendingDeletePaper] = useState<SavedPaper | null>(null);
+  const schoolId = school.school?.id ?? null;
 
   useEffect(() => {
-    if (!school.school || school.role === "parent") return;
-    void supabase.from("school_members").select("user_id, display_name, email").eq("school_id", school.school.id).then(({ data }) => {
-      setCreatorLabels(Object.fromEntries((data ?? []).map((m) => [m.user_id, m.display_name || m.email || "School member"])));
-    });
-  }, [school.school?.id, school.role]);
+    if (!schoolId || school.role === "parent") return;
+    void supabase
+      .from("school_members")
+      .select("user_id, display_name, email")
+      .eq("school_id", schoolId)
+      .then(({ data }) => {
+        setCreatorLabels(
+          Object.fromEntries((data ?? []).map((m) => [m.user_id, m.display_name || m.email || "School member"])),
+        );
+      });
+  }, [schoolId, school.role]);
 
   useEffect(() => {
     if (school.role === "parent") return;
@@ -141,12 +162,22 @@ function DesignerPage() {
   }, [school.school?.id, school.ready]);
 
   const [activePaperId, setActivePaperId] = useState<string | null>(null);
+  const activePaperIdRef = useRef<string | null>(null);
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isTeacher = school.role === "teacher";
   const lockedPaper = isTeacher && Boolean(activePaperId);
 
+  function setActivePaper(id: string | null) {
+    activePaperIdRef.current = id;
+    setActivePaperId(id);
+  }
+
   useEffect(() => {
-    const reset = () => { setActivePaperId(null); setAutoState("idle"); };
+    const reset = () => {
+      setActivePaper(null);
+      setAutoState("idle");
+    };
     window.addEventListener("examforge:new-paper", reset);
     return () => window.removeEventListener("examforge:new-paper", reset);
   }, []);
@@ -160,41 +191,97 @@ function DesignerPage() {
   }
 
   function mapRows(data: unknown): SavedPaper[] {
-    return ((data ?? []) as { id: string; title: string; config: PaperConfig; sections: Record<SectionKey, string[]>; created_by: string; created_at: string }[]).map((r) => ({
-      id: r.id, title: r.title, createdAt: r.created_at, config: r.config, sections: r.sections, createdBy: r.created_by,
+    return (
+      (data ?? []) as {
+        id: string;
+        title: string;
+        config: PaperConfig;
+        sections: Record<SectionKey, string[]>;
+        created_by: string;
+        created_at: string;
+      }[]
+    ).map((r) => ({
+      id: r.id,
+      title: r.title,
+      createdAt: r.created_at,
+      config: r.config,
+      sections: r.sections,
+      createdBy: r.created_by,
     }));
   }
 
-  async function writePaper(silent: boolean): Promise<void> {
-    if (!school.school || !school.user || school.role === "parent") return;
-    const title = worksheet.config.examTitle || "Untitled paper";
-    const summary = worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0);
-    const payload = {
-      title,
-      kind: "paper",
-      config: { ...worksheet.config, subject: summary.subject, maxMarks: String(summary.maxMarks) },
-      sections: worksheet.sections,
-    };
-    if (activePaperId) {
-      const { error } = await supabase.from("saved_papers").update(payload as never).eq("id", activePaperId);
-      if (error) throw error;
-    } else {
-      const { data, error } = await supabase
+  function writePaper(silent: boolean): Promise<void> {
+    const run = async () => {
+      if (school.role === "parent") return;
+      const title = worksheet.config.examTitle || "Untitled paper";
+      const summary = worksheetSummary(
+        SECTION_KEYS.flatMap((key) => sectionQuestions[key]),
+        worksheet.config.subject,
+        Number(worksheet.config.maxMarks) || 0,
+      );
+      const nextConfig: PaperConfig = {
+        ...worksheet.config,
+        subject: summary.subject,
+        maxMarks: String(summary.maxMarks),
+      };
+
+      // Guest localStorage persistence (per AGENTS.md)
+      if (!school.school || !school.user) {
+        const currentId = activePaperIdRef.current ?? crypto.randomUUID();
+        const entry: SavedPaper = {
+          id: currentId,
+          title,
+          createdAt: new Date().toISOString(),
+          config: nextConfig,
+          sections: worksheet.sections,
+        };
+        setSavedPapers((prev) => {
+          const next = [entry, ...prev.filter((p) => p.id !== currentId)];
+          try {
+            localStorage.setItem(PAPERS_KEY, JSON.stringify(next));
+          } catch {
+            toast.error("Browser storage is full. Could not save paper locally.");
+          }
+          return next;
+        });
+        setActivePaper(currentId);
+        notifySavedPapersChanged();
+        if (!silent) toast.success(`"${title}" saved on this device.`);
+        return;
+      }
+
+      const payload = {
+        title,
+        kind: "paper",
+        config: nextConfig,
+        sections: worksheet.sections,
+      };
+      const currentId = activePaperIdRef.current;
+      if (currentId) {
+        const { error } = await supabase.from("saved_papers").update(payload as never).eq("id", currentId);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase
+          .from("saved_papers")
+          .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
+          .select("id")
+          .single();
+        if (error) throw error;
+        setActivePaper((data as { id: string }).id);
+      }
+      const { data } = await supabase
         .from("saved_papers")
-        .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
-        .select("id")
-        .single();
-      if (error) throw error;
-      setActivePaperId((data as { id: string }).id);
-    }
-    const { data } = await supabase
-      .from("saved_papers")
-      .select("id, title, config, sections, created_by, created_at")
-      .eq("school_id", school.school.id)
-      .order("created_at", { ascending: false });
-    setSavedPapers(mapRows(data));
-    notifySavedPapersChanged();
-    if (!silent) toast.success(`"${title}" saved to your account.`);
+        .select("id, title, config, sections, created_by, created_at")
+        .eq("school_id", school.school.id)
+        .order("created_at", { ascending: false });
+      setSavedPapers(mapRows(data));
+      notifySavedPapersChanged();
+      if (!silent) toast.success(`"${title}" saved to your account.`);
+    };
+
+    const next = writeChainRef.current.then(run, run);
+    writeChainRef.current = next.catch(() => undefined);
+    return next;
   }
 
   async function savePaper() {
@@ -209,39 +296,50 @@ function DesignerPage() {
   }
 
   // Auto-save for signed-in school users, 1.5s after the last change.
-  const autoKey = JSON.stringify([worksheet.config, worksheet.sections]);
+  const autoKey = useMemo(() => JSON.stringify([worksheet.config, worksheet.sections]), [worksheet.config, worksheet.sections]);
   const firstAuto = useRef(true);
   useEffect(() => {
-    if (firstAuto.current) { firstAuto.current = false; return; }
+    if (firstAuto.current) {
+      firstAuto.current = false;
+      return;
+    }
     if (!school.school || !school.user || school.role === "parent") return;
     const hasQs = SECTION_KEYS.some((k) => worksheet.sections[k].length > 0);
-    if (!hasQs && !activePaperId) return;
+    if (!hasQs && !activePaperIdRef.current) return;
     const t = setTimeout(() => {
       setAutoState("saving");
-      writePaper(true).then(() => setAutoState("saved"), () => setAutoState("error"));
+      writePaper(true).then(
+        () => setAutoState("saved"),
+        () => setAutoState("error"),
+      );
     }, 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoKey, school.school?.id]);
+  }, [autoKey, schoolId]);
 
   function loadPaper(p: SavedPaper) {
     setPaperConfig({
       ...p.config,
-      board: paperBoards(p.config, SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => { const q = byId.get(id); return q ? [q] : []; })).join(", "),
+      board: paperBoards(
+        p.config,
+        SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => {
+          const q = byId.get(id);
+          return q ? [q] : [];
+        }),
+      ).join(", "),
       showYearTag: p.config.showYearTag ?? false,
       showSections: p.config.showSections ?? true,
       showMarks: p.config.showMarks ?? true,
       showTime: p.config.showTime ?? true,
     });
     setWorksheetSections(p.sections);
-    if (school.school) setActivePaperId(p.id);
+    setActivePaper(p.id);
     setPapersOpen(false);
     setTab("build");
     toast.success(`Loaded "${p.title}".`);
   }
 
-  async function deletePaper(p: SavedPaper) {
-    if (!window.confirm(`Delete "${p.title}"? This cannot be undone.`)) return;
+  async function confirmDeletePaper(p: SavedPaper) {
     if (school.school) {
       const { error } = await supabase.from("saved_papers").delete().eq("id", p.id);
       if (error) {
@@ -252,13 +350,13 @@ function DesignerPage() {
       const list = savedPapers.filter((x) => x.id !== p.id);
       localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
     }
+    if (activePaperIdRef.current === p.id) setActivePaper(null);
     setSavedPapers((list) => list.filter((x) => x.id !== p.id));
     notifySavedPapersChanged();
     toast.success("Paper deleted.");
   }
 
-  const canDeletePaper = (p: SavedPaper) =>
-    !school.school || school.role === "admin";
+  const canDeletePaper = (_p: SavedPaper) => !school.school || school.role === "admin";
   const myPaperCount = savedPapers.filter((p) => p.createdBy === school.user?.id).length;
 
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
@@ -274,28 +372,38 @@ function DesignerPage() {
     return out;
   }, [worksheet.sections, byId]);
 
-  const totalMarks = SECTION_KEYS.reduce(
-    (sum, key) => sum + sectionQuestions[key].reduce((s, q) => s + q.marks, 0),
-    0,
-  );
-  const totalQuestions = SECTION_KEYS.reduce((n, key) => n + sectionQuestions[key].length, 0);
-  const estimatedMinutes = Math.round(totalMarks * 1.8);
-  const missingFigures = SECTION_KEYS.reduce(
-    (n, key) => n + sectionQuestions[key].filter((q) => q.figureDescription && !q.diagramDataUrl).length,
-    0,
-  );
+  const { totalMarks, totalQuestions, estimatedMinutes, missingFigures, missingSolutions } = useMemo(() => {
+    const all = SECTION_KEYS.flatMap((k) => sectionQuestions[k]);
+    const marksSum = all.reduce((s, q) => s + q.marks, 0);
+    return {
+      totalMarks: marksSum,
+      totalQuestions: all.length,
+      estimatedMinutes: Math.round(marksSum * 1.8),
+      missingFigures: all.filter(needsFigureImage).length,
+      missingSolutions: all.filter((q) => !q.solution?.trim()),
+    };
+  }, [sectionQuestions]);
+
   const paperSummary = useMemo(
-    () => worksheetSummary(SECTION_KEYS.flatMap((key) => sectionQuestions[key]), worksheet.config.subject, Number(worksheet.config.maxMarks) || 0),
+    () =>
+      worksheetSummary(
+        SECTION_KEYS.flatMap((key) => sectionQuestions[key]),
+        worksheet.config.subject,
+        Number(worksheet.config.maxMarks) || 0,
+      ),
     [sectionQuestions, worksheet.config.subject, worksheet.config.maxMarks],
   );
   // Auto-fill the paper's class from its questions whenever the question set changes; teachers can still edit it afterwards.
-  const questionSetKey = SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id)).join(",");
+  const questionSetKey = useMemo(
+    () => SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id)).join(","),
+    [sectionQuestions],
+  );
   useEffect(() => {
+    const ids = SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id));
+    if (ids.length) void ensureDiagramsLoaded(ids);
     const cls = dominantClass(SECTION_KEYS.flatMap((k) => sectionQuestions[k]));
     if (cls && cls !== worksheet.config.classLevel) setPaperConfig({ classLevel: cls });
   }, [questionSetKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const missingSolutions = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter((q) => !q.solution?.trim());
   async function solveOne(q: Question) {
     setSolving((s) => new Set(s).add(q.id));
     try {
@@ -406,10 +514,11 @@ function DesignerPage() {
   }
 
   async function drawAllDiagrams() {
-    const need = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter(
-      (q) => q.figureDescription && !q.diagramDataUrl,
-    );
-    if (!need.length) { toast.info("Every figure in this paper already has a diagram."); return; }
+    const need = SECTION_KEYS.flatMap((k) => sectionQuestions[k]).filter(needsFigureImage);
+    if (!need.length) {
+      toast.info("Every figure in this paper already has a diagram.");
+      return;
+    }
     setDrawing(true);
     let done = 0;
     for (const q of need) {
@@ -433,12 +542,21 @@ function DesignerPage() {
     }
     setExporting(true);
     try {
+      const allIds = SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id));
+      await ensureDiagramsLoaded(allIds);
+      const latestById = new Map(getQuestions().map((q) => [q.id, q]));
       const { toPngDataUrl } = await import("@/lib/diagram");
-      if (answerKey && missingSolutions.length) toast.warning(`${missingSolutions.length} question(s) have no solution yet — use "Solve all missing" first.`);
+      if (answerKey && missingSolutions.length) {
+        toast.warning(`${missingSolutions.length} question(s) have no solution yet — use "Solve all missing" first.`);
+      }
       const payload = buildExportPayload(answerKey);
+      let flatIdx = 0;
+      const flatQs = SECTION_KEYS.flatMap((k) => sectionQuestions[k]);
       for (const section of payload.sections) {
         for (const q of section.questions) {
-          if (q.diagramDataUrl) q.diagramDataUrl = await toPngDataUrl(q.diagramDataUrl);
+          const orig = flatQs[flatIdx++];
+          const latestDiagram = orig ? latestById.get(orig.id)?.diagramDataUrl : q.diagramDataUrl;
+          if (latestDiagram) q.diagramDataUrl = await toPngDataUrl(latestDiagram);
         }
       }
       const { fileName, base64 } = await runDocx({ data: payload });
@@ -505,7 +623,6 @@ function DesignerPage() {
           </button>
           <button
             onClick={() => void savePaper()}
-            hidden={!school.user}
             disabled={savingPaper}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
           >
@@ -513,12 +630,17 @@ function DesignerPage() {
           </button>
           {school.user && (
             <span className="self-center text-xs text-muted-foreground">
-              {autoState === "saving" ? "Auto-saving…" : autoState === "saved" ? "All changes saved" : autoState === "error" ? "Auto-save failed" : ""}
+              {autoState === "saving"
+                ? "Auto-saving…"
+                : autoState === "saved"
+                  ? "All changes saved"
+                  : autoState === "error"
+                    ? "Auto-save failed"
+                    : ""}
               {school.school && school.role !== "admin" ? ` · My papers: ${myPaperCount}` : ""}
             </span>
           )}
           <button
-            hidden={!school.user}
             onClick={() => setPapersOpen(true)}
             className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
           >
@@ -703,7 +825,7 @@ function DesignerPage() {
               hidden={lockedPaper}
               onClick={() => {
                 clearWorksheet();
-                setActivePaperId(null);
+                setActivePaper(null);
                 toast.success("Paper cleared.");
               }}
               className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
@@ -745,18 +867,24 @@ function DesignerPage() {
                   </div>
                 </header>
                 <ul className="divide-y divide-border">
-                  {sectionQuestions[key].map((q, index) => (
+                  {sectionQuestions[key].map((q) => {
+                    const realIdx = worksheet.sections[key].indexOf(q.id);
+                    return (
                     <li key={q.id} className="flex gap-3 p-4">
                       <div className="flex flex-col gap-1">
                         <button
-                          onClick={() => moveInSection(key, index, -1)}
+                          onClick={() => {
+                            if (realIdx >= 0) moveInSection(key, realIdx, -1);
+                          }}
                           className="rounded border border-input p-1 hover:bg-muted"
                           aria-label="Move up"
                         >
                           <ArrowUp className="size-3.5" />
                         </button>
                         <button
-                          onClick={() => moveInSection(key, index, 1)}
+                          onClick={() => {
+                            if (realIdx >= 0) moveInSection(key, realIdx, 1);
+                          }}
                           className="rounded border border-input p-1 hover:bg-muted"
                           aria-label="Move down"
                         >
@@ -796,7 +924,8 @@ function DesignerPage() {
                         </button>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                   {sectionQuestions[key].length === 0 && (
                     <li className="px-4 py-6 text-center text-xs text-muted-foreground">
                       Empty section
@@ -847,10 +976,27 @@ function DesignerPage() {
           creatorLabels={creatorLabels}
           canDelete={canDeletePaper}
           onLoad={loadPaper}
-          onDelete={(p) => void deletePaper(p)}
+          onDelete={(p) => setPendingDeletePaper(p)}
           onClose={() => setPapersOpen(false)}
         />
       )}
+      <ConfirmDialog
+        open={pendingDeletePaper !== null}
+        title="Delete saved paper?"
+        description={
+          pendingDeletePaper
+            ? `Delete "${pendingDeletePaper.title}"? This cannot be undone.`
+            : undefined
+        }
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          const target = pendingDeletePaper;
+          setPendingDeletePaper(null);
+          if (target) void confirmDeletePaper(target);
+        }}
+        onCancel={() => setPendingDeletePaper(null)}
+      />
     </AppShell>
   );
 }
@@ -954,21 +1100,21 @@ function PaperSheet({
                     {config.showYearTag && q.year ? (
                       <span className="ml-1 align-middle text-xs text-muted-foreground">[{q.year}]</span>
                     ) : null}
-                    {q.options.length > 0 && (
-                      <div
-                        className={`mt-0.5 grid gap-x-6 gap-y-0 ${
-                          Math.max(...q.options.map((o) => o.length)) <= 22
-                            ? "grid-cols-4"
-                            : Math.max(...q.options.map((o) => o.length)) <= 50
-                              ? "grid-cols-2"
-                              : "grid-cols-1"
-                        }`}
-                      >
-                        {q.options.map((o, i) => (
-                          <div key={i} className="min-w-0"><MathText>{formatMcqOption(o, i)}</MathText></div>
-                        ))}
-                      </div>
-                    )}
+                    {q.options.length > 0 && (() => {
+                      const formattedOpts = q.options.map((o, i) => formatMcqOption(o, i));
+                      const longestOpt = Math.max(0, ...formattedOpts.map((o) => o.length));
+                      const gridCls =
+                        longestOpt <= 22 ? "grid-cols-4" : longestOpt <= 50 ? "grid-cols-2" : "grid-cols-1";
+                      return (
+                        <div className={`mt-0.5 grid gap-x-6 gap-y-0 ${gridCls}`}>
+                          {formattedOpts.map((opt, i) => (
+                            <div key={i} className="min-w-0">
+                              <MathText>{opt}</MathText>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                     {q.diagramDataUrl ? (
                       <img
                         src={q.diagramDataUrl}
@@ -978,26 +1124,41 @@ function PaperSheet({
                     ) : q.figureDescription ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
                     ) : null}
-                    {answerKey && (
-                      <div className="mt-2 rounded border border-foreground/15 bg-muted/60 p-2 text-[13px]">
-                        {q.solution ? (
-                          <MathText>{q.solution}</MathText>
-                        ) : (
-                          <span className="flex items-center gap-2 italic text-muted-foreground">
-                            No solution yet.
-                            {onSolve && (
-                              <button
-                                onClick={() => onSolve(q)}
-                                disabled={solving?.has(q.id)}
-                                className="no-print inline-flex items-center gap-1 rounded border border-input bg-card px-2 py-0.5 text-xs not-italic text-foreground hover:bg-muted disabled:opacity-60"
-                              >
-                                {solving?.has(q.id) ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />} AI Solve
-                              </button>
-                            )}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    {answerKey && (() => {
+                      const ansIdx = mcqAnswerIndex(q.answer, q.options);
+                      const answerDisplay =
+                        ansIdx >= 0 ? formatMcqOption(q.options[ansIdx]!, ansIdx) : q.answer?.trim() || "";
+                      return (
+                        <div className="mt-2 rounded border border-foreground/15 bg-muted/60 p-2 text-[13px]">
+                          {answerDisplay && (
+                            <div className="mb-1 font-semibold text-primary">
+                              Answer: <MathText className="inline">{answerDisplay}</MathText>
+                            </div>
+                          )}
+                          {q.solution?.trim() ? (
+                            <MathText>{q.solution}</MathText>
+                          ) : (
+                            <span className="flex items-center gap-2 italic text-muted-foreground">
+                              {answerDisplay ? "No step-by-step solution yet." : "No solution yet."}
+                              {onSolve && (
+                                <button
+                                  onClick={() => onSolve(q)}
+                                  disabled={solving?.has(q.id)}
+                                  className="no-print inline-flex items-center gap-1 rounded border border-input bg-card px-2 py-0.5 text-xs not-italic text-foreground hover:bg-muted disabled:opacity-60"
+                                >
+                                  {solving?.has(q.id) ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="size-3" />
+                                  )}{" "}
+                                  AI Solve
+                                </button>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   {config.showMarks && <span className="shrink-0 font-semibold">[{q.marks}]</span>}
                 </li>
@@ -1082,8 +1243,11 @@ function SavedPapersDialog({
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
   const library = useMemo(() => papers.map((p) => ({ paper: p, boards: paperBoards(p.config, SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => { const q = byId.get(id); return q ? [q] : []; })) })), [papers, byId]);
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
-  const shown = library.filter(({ paper, boards }) => matchesPaperFilters(paper, boards, filters));
-  const creators = unique(papers.flatMap((p) => p.createdBy ? [p.createdBy] : []));
+  const shown = useMemo(
+    () => library.filter(({ paper, boards }) => matchesPaperFilters(paper, boards, filters)),
+    [library, filters],
+  );
+  const creators = useMemo(() => unique(papers.flatMap((p) => (p.createdBy ? [p.createdBy] : []))), [papers]);
   const select = (key: "board" | "classLevel" | "subject" | "creator", label: string, options: string[]) => (
     <select aria-label={`Saved papers ${label}`} className={fieldClass} value={filters[key]} onChange={(e) => setFilters({ ...filters, [key]: e.target.value })}>
       <option value="">All {label.toLowerCase()}</option>

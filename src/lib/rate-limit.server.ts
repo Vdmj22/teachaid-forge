@@ -16,26 +16,22 @@ function prune(now: number) {
   }
 }
 
-function clientKey(scope: string): string {
-  const auth = getRequestHeader("authorization");
-  if (auth && auth.startsWith("Bearer ") && auth.length > 20) {
-    // Use the JWT payload hash slice as a per-user bucket without decoding secrets.
-    return `${scope}:auth:${auth.slice(-24)}`;
-  }
-  const forwarded = getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim();
-  const realIp = getRequestHeader("x-real-ip")?.trim();
+function clientKey(scope: string, userId?: string): string {
+  if (userId) return `${scope}:user:${userId}`;
   const cfIp = getRequestHeader("cf-connecting-ip")?.trim();
-  return `${scope}:ip:${cfIp || forwarded || realIp || "local"}`;
+  const realIp = getRequestHeader("x-real-ip")?.trim();
+  const forwarded = getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim();
+  return `${scope}:ip:${cfIp || realIp || forwarded || "local"}`;
 }
 
 /**
- * Lightweight sliding-window rate limit for AI server functions.
- * Preserves guest mode while preventing unbounded quota drain.
+ * Lightweight sliding-window rate limit for server functions.
+ * Keys off verified Supabase userId when available, falling back to IP.
  */
-export function enforceRateLimit(scope: string, maxRequests: number, windowMs: number) {
+export function enforceRateLimit(scope: string, maxRequests: number, windowMs: number, userId?: string) {
   const now = Date.now();
   prune(now);
-  const key = clientKey(scope);
+  const key = clientKey(scope, userId);
   const existing = buckets.get(key);
   if (!existing || existing.resetAt <= now) {
     buckets.set(key, { count: 1, resetAt: now + windowMs });

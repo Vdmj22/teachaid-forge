@@ -9,9 +9,81 @@ interface CallOptions {
   schema: JsonSchema;
 }
 
+const GEMINI_FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+
+function toGeminiParts(input: unknown): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [];
+  const items = Array.isArray(input) ? input : [{ content: [{ type: "input_text", text: String(input ?? "") }] }];
+  for (const item of items) {
+    const content = (item as { content?: unknown[] })?.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      const p = part as { type?: string; text?: string; image_url?: string; file_data?: string };
+      if (p.type === "input_text" && typeof p.text === "string") {
+        parts.push({ text: p.text });
+      } else if (
+        (p.type === "input_image" && typeof p.image_url === "string") ||
+        (p.type === "input_file" && typeof p.file_data === "string")
+      ) {
+        const raw = p.type === "input_image" ? p.image_url! : p.file_data!;
+        const match = raw.match(/^data:([^;]+);base64,([\s\S]+)$/);
+        if (match) {
+          parts.push({ inlineData: { mimeType: match[1]!, data: match[2]!.replace(/\s+/g, "") } });
+        }
+      }
+    }
+  }
+  return parts.length ? parts : [{ text: "" }];
+}
+
+async function callGeminiStructured<T>(
+  key: string,
+  { instructions, input, schema }: CallOptions,
+): Promise<T> {
+  const parts = toGeminiParts(input);
+  let lastErr = "Gemini request failed.";
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instructions }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseJsonSchema: schema,
+          },
+        }),
+      },
+    );
+    if (!res.ok) {
+      lastErr =
+        res.status === 429
+          ? "AI is busy right now. Please try again in a moment."
+          : `Gemini request failed (${res.status}).`;
+      continue;
+    }
+    const payload = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    };
+    const text = payload.candidates?.[0]?.content?.parts
+      ?.filter((p) => !p.thought)
+      .map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    if (text) return JSON.parse(text) as T;
+    lastErr = "The AI returned an empty response. Please try again.";
+  }
+  throw new Error(lastErr);
+}
+
 /**
  * Calls the Lovable AI Gateway Responses API with a strict JSON schema and
- * returns the parsed object. Streaming is required on this endpoint.
+ * returns the parsed object. Falls back to GEMINI_API_KEY when LOVABLE_API_KEY
+ * is not present (e.g. in AI Studio preview or local development).
  */
 export async function callStructured<T>({
   instructions,
@@ -20,7 +92,11 @@ export async function callStructured<T>({
   schema,
 }: CallOptions): Promise<T> {
   const key = process.env["LOVABLE_API_KEY"];
-  if (!key) throw new Error("AI is not configured for this project.");
+  if (!key) {
+    const geminiKey = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
+    if (geminiKey) return callGeminiStructured<T>(geminiKey, { instructions, input, schemaName, schema });
+    throw new Error("AI is not configured for this project.");
+  }
 
   const res = await fetch(GATEWAY_URL, {
     method: "POST",

@@ -27,19 +27,28 @@ export interface Perms {
   /** Direct Question Bank page access (admins and guests only). */
   canDirectBank: boolean;
 }
-const GUEST: Perms = { subjects: [], canIngest: true, canBank: false, canSlides: false, canDirectBank: false };
+const GUEST: Perms = { subjects: [], canIngest: false, canBank: false, canSlides: false, canDirectBank: false };
 const FULL: Perms = { subjects: [], canIngest: true, canBank: true, canSlides: true, canDirectBank: true };
 
-let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: FULL, parentProfile: null, request: null };
+let session: SchoolSession = { ready: false, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null };
 const listeners = new Set<() => void>();
 let started = false;
+let refreshInFlight: Promise<void> | null = null;
 
 function set(next: SchoolSession) {
   session = next;
   listeners.forEach((l) => l());
 }
 
-export async function refreshSchool() {
+export function refreshSchool(): Promise<void> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = runRefreshSchool().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+async function runRefreshSchool() {
   const { data } = await supabase.auth.getUser();
   const user = data.user ?? null;
   if (!user) {
@@ -102,7 +111,7 @@ export async function refreshSchool() {
           canDirectBank: false,
         };
   set({ ready: true, user, school, role, perms, parentProfile, request });
-  setCloudSchool(school?.id ?? null);
+  void setCloudSchool(school?.id ?? null, user.id);
   void setChapterSchool(school?.id ?? null);
 }
 

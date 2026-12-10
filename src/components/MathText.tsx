@@ -1,6 +1,6 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { cn } from "@/lib/utils";
 
 function renderSegment(tex: string, display: boolean) {
@@ -128,7 +128,13 @@ export function mathToHtml(source: string): string {
   return blocks.join("");
 }
 
-export function MathText({ children, className }: { children: string; className?: string }) {
+export const MathText = memo(function MathText({
+  children,
+  className,
+}: {
+  children: string;
+  className?: string;
+}) {
   const html = useMemo(() => mathToHtml(children ?? ""), [children]);
   return (
     <div
@@ -136,4 +142,4 @@ export function MathText({ children, className }: { children: string; className?
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
-}
+});

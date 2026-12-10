@@ -10,12 +10,12 @@ import { useSchool, refreshSchool } from "@/lib/school";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Sign in · ExamForge Studio" },
-      { name: "description", content: "Sign in to your school's shared ExamForge question bank." },
-      { property: "og:title", content: "Sign in · ExamForge Studio" },
-      { property: "og:description", content: "Sign in to your school's shared ExamForge question bank." },
+      { title: "Sign in · ExamForge Studio — Mathematics by Ved Sir" },
+      { name: "description", content: "Sign in to ExamForge Studio for Mathematics by Ved Sir — teacher question bank, exam designer, and parent practice portal." },
+      { property: "og:title", content: "Sign in · ExamForge Studio — Mathematics by Ved Sir" },
+      { property: "og:description", content: "Sign in to ExamForge Studio for Mathematics by Ved Sir." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   validateSearch: (search: Record<string, unknown>): { next?: string } => ({ next: oauthReturnPath(search["next"]) }),
@@ -134,6 +134,14 @@ function AuthPage() {
   return (
     <AppShell>
       <div className="mx-auto max-w-md">
+        <div className="mb-4 text-center">
+          <p className="font-display text-lg font-bold tracking-tight">
+            ExamForge <span className="text-primary">Studio</span>
+          </p>
+          <p className="text-xs font-medium text-muted-foreground">
+            Powered for Mathematics by Ved Sir
+          </p>
+        </div>
         <div className="mb-3 grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted p-1" role="tablist">
           {PORTALS.map((p) => (
             <button key={p.id} role="tab" aria-selected={portal === p.id} onClick={() => { setPortal(p.id); if (p.id === "parent" && mode === "up") setMode("in"); }}

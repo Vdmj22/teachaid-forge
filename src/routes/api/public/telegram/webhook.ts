@@ -43,8 +43,21 @@ interface TelegramSessionRow {
   error_message: string | null;
 }
 
+const linkAttempts = new Map<number, { count: number; resetAt: number }>();
+function checkLinkRateLimit(chatId: number): boolean {
+  const now = Date.now();
+  const cur = linkAttempts.get(chatId);
+  if (!cur || cur.resetAt <= now) {
+    linkAttempts.set(chatId, { count: 1, resetAt: now + 10 * 60_000 });
+    return true;
+  }
+  if (cur.count >= 8) return false;
+  cur.count += 1;
+  return true;
+}
+
 function secretFor(key: string) {
-  return createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
+  return process.env["TELEGRAM_WEBHOOK_SECRET"]?.trim() || createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
 }
 function safeEqual(a: string, b: string) {
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -85,7 +98,9 @@ async function downloadPhoto(fileId: string, expectedMime?: string | null): Prom
   if (!r.ok) throw new Error("Could not fetch the file metadata from Telegram.");
   const j = (await r.json()) as { result?: { file_path?: string; file_size?: number } };
   const path = j.result?.file_path;
-  if (!path) throw new Error("Could not fetch the photo from Telegram.");
+  if (!path || path.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(path)) {
+    throw new Error("Could not fetch the photo from Telegram.");
+  }
   if (j.result?.file_size && j.result.file_size > MAX_DOWNLOAD_BYTES) {
     throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
   }
@@ -142,9 +157,9 @@ async function gemini(
     let r: Response;
     try {
       // Bound total wait inside the webhook so Telegram does not time out and retry.
-      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body,
         signal: AbortSignal.timeout(Math.min(45_000, remaining)),
       });
@@ -461,6 +476,10 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         const link = text.match(/^\/(?:link|start)\s+([A-Za-z0-9]{4,12})/);
         const linkCode = link?.[1];
         if (linkCode) {
+          if (!checkLinkRateLimit(chatId)) {
+            await reply(chatId, "⏳ Too many link attempts. Please wait 10 minutes and try again.");
+            return Response.json({ ok: true });
+          }
           const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
           if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
@@ -526,8 +545,8 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           return Response.json({ ok: true });
         }
 
-        // If user has a pending step, advance it (accepting PDF/image during awaiting_mode or awaiting_upload).
-        if (!isNewCmd && (fileId || text)) {
+        // If user has a pending step, advance it (files are already queued above).
+        if (!isNewCmd && text) {
           const { data: pending } = await supabaseAdmin
             .from("telegram_sessions" as never)
             .select("*")
@@ -538,9 +557,8 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             .maybeSingle();
 
           const session = pending as TelegramSessionRow | null;
-          const acceptsFileNow = session?.status === "awaiting_upload" || session?.status === "awaiting_mode";
-          if (session && (!fileId || acceptsFileNow)) {
-            if (session.status === "awaiting_upload" && session.file_id && text) {
+          if (session) {
+            if (session.status === "awaiting_upload" && session.file_id) {
               const { error } = await supabaseAdmin.from("telegram_sessions" as never)
                 .update({ input_text: [session.input_text, text].filter(Boolean).join("\n") } as never).eq("id", session.id);
               await reply(chatId, error ? "Could not save the extra instructions. Please resend them." : "Instructions added. Send /done when all files have arrived.");
@@ -550,8 +568,6 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               course: session.course,
               hasFile: Boolean(session.file_id),
               collectFiles: true,
-              fileId,
-              fileMime,
             });
             if (transition) {
               const { data: updated } = await supabaseAdmin
@@ -579,7 +595,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           }
         }
 
-        if (!fileId && !text) {
+        if (!text) {
           await reply(chatId, "Send /new, text, a photo, or a PDF.");
           return Response.json({ ok: true });
         }

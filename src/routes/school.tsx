@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TelegramSessionsCard } from "@/components/TelegramSessionsCard";
+import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import { createParentAccount } from "@/lib/parent-accounts.functions";
 import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
@@ -14,12 +16,12 @@ import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 export const Route = createFileRoute("/school")({
   head: () => ({
     meta: [
-      { title: "My school · ExamForge Studio" },
-      { name: "description", content: "Create or join a school, manage teachers and share one question bank." },
-      { property: "og:title", content: "My school · ExamForge Studio" },
-      { property: "og:description", content: "Create or join a school, manage teachers and share one question bank." },
+      { title: "My School · ExamForge Studio — Mathematics by Ved Sir" },
+      { name: "description", content: "Manage teachers, parent worksheet logins, permissions, and your shared question bank." },
+      { property: "og:title", content: "My School · ExamForge Studio — Mathematics by Ved Sir" },
+      { property: "og:description", content: "Manage teachers, parent logins, permissions, and your shared question bank." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: SchoolPage,
@@ -122,6 +124,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const [inviteRole, setInviteRole] = useState<Role>("teacher");
   const [importing, setImporting] = useState(false);
   const [reports, setReports] = useState<Report[]>([]);
+  const [pendingRemove, setPendingRemove] = useState<Member | null>(null);
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
@@ -162,15 +165,34 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
     const { error } = await supabase.from("school_members").update({ role: r }).eq("id", m.id);
     if (error) toast.error(error.message); else void load();
   }
-  async function setPerm(m: Member, patch: Partial<Pick<Member, "subjects" | "can_ingest" | "can_bank" | "can_slides">>) {
+  async function setPerm(
+    m: Member,
+    patch: Partial<
+      Pick<
+        Member,
+        | "subjects"
+        | "can_ingest"
+        | "can_bank"
+        | "can_slides"
+        | "assigned_class"
+        | "assigned_board"
+        | "child_name"
+        | "signed_by"
+        | "exclude_teacher_used"
+      >
+    >,
+  ) {
     setMembers((ms) => ms.map((x) => (x.id === m.id ? { ...x, ...patch } : x)));
     const { error } = await supabase.from("school_members").update(patch).eq("id", m.id);
-    if (error) { toast.error(error.message); void load(); }
+    if (error) {
+      toast.error(error.message);
+      void load();
+    }
   }
-  async function remove(m: Member) {
-    if (!window.confirm(`Remove ${m.email ?? "this member"} from the school?`)) return;
+  async function confirmRemoveMember(m: Member) {
     const { error } = await supabase.from("school_members").delete().eq("id", m.id);
-    if (error) toast.error(error.message); else void load();
+    if (error) toast.error(error.message);
+    else void load();
   }
   async function decide(m: Member, status: "active" | "rejected") {
     const { error } = await supabase.from("school_members").update({ status }).eq("id", m.id);
@@ -273,7 +295,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                     <option value="parent">Parent</option>
                     <option value="admin">Admin</option>
                   </select>
-                  <button onClick={() => remove(m)} className="text-destructive">Remove</button>
+                  <button onClick={() => setPendingRemove(m)} className="text-destructive">Remove</button>
                 </>
               ) : (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{m.role}</span>
@@ -412,6 +434,23 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title="Remove school member?"
+        description={
+          pendingRemove
+            ? `Remove ${pendingRemove.email ?? "this member"} from the school?`
+            : undefined
+        }
+        confirmLabel="Remove"
+        destructive
+        onConfirm={() => {
+          const target = pendingRemove;
+          setPendingRemove(null);
+          if (target) void confirmRemoveMember(target);
+        }}
+        onCancel={() => setPendingRemove(null)}
+      />
     </div>
   );
 }
@@ -419,6 +458,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
 function TeacherActivity({ schoolId, members }: { schoolId: string; members: Member[] }) {
   const [papers, setPapers] = useState<{ id: string; title: string; created_by: string; created_at: string }[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => {
     void supabase
       .from("saved_papers")
@@ -427,8 +467,7 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
       .order("created_at", { ascending: false })
       .then(({ data }) => setPapers((data ?? []) as never));
   }, [schoolId]);
-  async function del(id: string, title: string) {
-    if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
+  async function confirmDel(id: string) {
     const { error } = await supabase.from("saved_papers").delete().eq("id", id);
     if (error) return void toast.error(error.message);
     setPapers((l) => l.filter((p) => p.id !== id));
@@ -453,7 +492,12 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
                   {mine.map((p) => (
                     <li key={p.id} className="flex justify-between gap-2">
                       <span>{p.title} · {new Date(p.created_at).toLocaleDateString()}</span>
-                      <button className="text-destructive hover:underline" onClick={() => void del(p.id, p.title)}>Delete</button>
+                      <button
+                        className="text-destructive hover:underline"
+                        onClick={() => setPendingDelete({ id: p.id, title: p.title })}
+                      >
+                        Delete
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -462,6 +506,21 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
           );
         })}
       </ul>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete saved paper?"
+        description={
+          pendingDelete ? `Delete "${pendingDelete.title}"? This cannot be undone.` : undefined
+        }
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (target) void confirmDel(target.id);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }
@@ -587,13 +646,18 @@ function SchoolLogoCard({ schoolId, logoDataUrl }: { schoolId: string; logoDataU
     }
     setBusy(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+      const rawUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(new Error("Failed to read logo file."));
         reader.readAsDataURL(file);
       });
-      const { error } = await supabase.from("schools").update({ logo_data_url: dataUrl }).eq("id", schoolId);
+      const safe = sanitizeImageDataUrl(rawUrl, 2 * 1024 * 1024);
+      if (!safe) {
+        toast.error("Unsupported or unsafe logo image.");
+        return;
+      }
+      const { error } = await supabase.from("schools").update({ logo_data_url: safe.dataUrl }).eq("id", schoolId);
       if (error) throw error;
       toast.success("Logo saved — it will appear on parent worksheets.");
       await refreshSchool();
@@ -629,7 +693,16 @@ function SchoolLogoCard({ schoolId, logoDataUrl }: { schoolId: string; logoDataU
         )}
         <label className="cursor-pointer rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted">
           {busy ? "Uploading…" : logoDataUrl ? "Change logo" : "Upload logo"}
-          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void onFile(e.target.files?.[0])} />
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            disabled={busy}
+            onChange={(e) => {
+              void onFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
         </label>
         {logoDataUrl && (
           <button type="button" disabled={busy} onClick={() => void removeLogo()} className="text-xs text-destructive hover:underline">
@@ -726,7 +799,7 @@ function CreateParentCard({ schoolId, onCreated }: { schoolId: string; onCreated
           <button
             type="button"
             onClick={() => {
-              const msg = `ExamForge Practice Worksheet Portal\nStudent: ${lastCreated.childName} (${lastCreated.assignedClass} ${lastCreated.assignedBoard})\nLogin: ${window.location.origin}/auth?role=parent\nUser ID: ${lastCreated.email}\nPassword: ${lastCreated.password}`;
+              const msg = `Mathematics by Ved Sir · ExamForge Studio Practice Portal\nStudent: ${lastCreated.childName} (${lastCreated.assignedClass} ${lastCreated.assignedBoard})\nLogin: ${window.location.origin}/auth?role=parent\nUser ID: ${lastCreated.email}\nPassword: ${lastCreated.password}`;
               void navigator.clipboard.writeText(msg);
               toast.success("Parent credentials copied");
             }}

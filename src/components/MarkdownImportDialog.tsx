@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, FileUp, Loader2, X } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MathText } from "@/components/MathText";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
 import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
@@ -72,6 +73,7 @@ export function MarkdownImportDialog({
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [detailed, setDetailed] = useState(true);
+  const [confirmReplace, setConfirmReplace] = useState(false);
 
   const bankByKey = useMemo(() => {
     const m = new Map<string, Question>();
@@ -119,8 +121,12 @@ export function MarkdownImportDialog({
     setRows((prev) => prev.map((r) => (r.rowId === rowId ? validate({ ...r, ...p }, custom) : r)));
   }
 
-  async function runImport() {
+  async function runImport(confirmedReplace = false) {
     if (busy) return;
+    if (!confirmedReplace && rows.some((r) => r.include && dupOf(r) && r.dupAction === "replace")) {
+      setConfirmReplace(true);
+      return;
+    }
     setBusy(true);
     try {
       const batch = `md-${new Date().toISOString().slice(0, 19)}`;
@@ -154,12 +160,6 @@ export function MarkdownImportDialog({
           }
         }
         toAdd.push(item);
-      }
-      if (rows.some((r) => r.include && dupOf(r) && r.dupAction === "replace")) {
-        if (!window.confirm("Some existing questions will be replaced. Continue?")) {
-          setBusy(false);
-          return;
-        }
       }
       if (toAdd.length) addQuestions(toAdd);
       setSummary({
@@ -398,6 +398,18 @@ Solution: ...`}</pre>
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmReplace}
+        title="Replace existing questions?"
+        description="Some existing questions in your bank will be overwritten by rows marked Replace existing. Continue?"
+        confirmLabel="Replace & import"
+        destructive
+        onConfirm={() => {
+          setConfirmReplace(false);
+          void runImport(true);
+        }}
+        onCancel={() => setConfirmReplace(false)}
+      />
     </div>
   );
 }

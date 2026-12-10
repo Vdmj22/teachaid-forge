@@ -92,7 +92,7 @@ export async function buildDocx(data: DocxData) {
         const body: InstanceType<typeof Paragraph>[] = [new Paragraph({ spacing: { before: 80, after: 20 }, alignment: AlignmentType.JUSTIFIED, children: [new TextRun({ text: lines[0] ?? "" })] })];
         lines.slice(1).forEach((line) => {
           const cells = line.split("\t\t");
-          const isOpt = cells.length > 1 || /^\([a-dA-D]\)/.test(line.trim());
+          const isOpt = cells.length > 1 || /^\([a-hA-H]\)/.test(line.trim());
           body.push(
             new Paragraph({
               spacing: { after: 0 },

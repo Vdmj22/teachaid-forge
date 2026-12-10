@@ -1,21 +1,37 @@
 import { useWebMCP } from "use-webmcp-tool";
 import { runWebMCPTool } from "@/lib/webmcp-telemetry";
-import { yearList, matchesYear, NO_YEAR, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
+import {
+  collectUsedQuestionIds,
+  dedupeUniqueQuestions,
+  findDuplicateIds,
+  formatMcqOption,
+  hasRawBrMarkup,
+  matchesYear,
+  mcqAnswerIndex,
+  missingAnswer,
+  needsFigureImage,
+  NO_YEAR,
+  yearList,
+} from "@/lib/qbank";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   BrainCircuit,
   Copy,
+  Eye,
   FileDown,
+  Filter,
   ImageIcon,
   Loader2,
   Pencil,
   PlusCircle,
   Search,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Wand2,
@@ -26,6 +42,7 @@ import { AutoSelectDialog } from "@/components/AutoSelectDialog";
 import {
   addCustomChapters,
   chaptersFor,
+  matchChapter,
   normaliseClass,
   removeCustomChapter,
   useCustomChapters,
@@ -39,17 +56,23 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { collectUsedQuestionIds, findDuplicateIds, hasRawBrMarkup, missingAnswer, needsFigureImage } from "@/lib/qbank";
-import { loadUsedQuestionIds } from "@/lib/used-questions";
-import { figuresToMarkdown, parseFigureMarkdown, svgCodeToDataUrl } from "@/lib/figure-roundtrip";
+import { loadUsedQuestionIds, useUsedQuestionIds } from "@/lib/used-questions";
+import {
+  figuresToMarkdown,
+  parseFigureMarkdown,
+  sanitizeImageDataUrl,
+  svgCodeToDataUrl,
+} from "@/lib/figure-roundtrip";
 import {
   addQuestions,
-  isCloudBank,
-  addToWorksheet,
+  addToWorksheetChecked,
   deleteQuestions,
+  ensureDiagramsLoaded,
   restoreQuestions,
+  toggleFavorite,
   updateMany,
   updateQuestion,
+  useFavorites,
   useQuestions,
   useQuestionsLoading,
   useWorksheet,
@@ -66,29 +89,34 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Question Bank · ExamForge Studio" },
+      { title: "Question Bank · ExamForge Studio — Mathematics by Ved Sir" },
       {
         name: "description",
         content:
-          "Search, tag and curate a CBSE/ICSE question repository with live LaTeX rendering, AI solutions and batch editing.",
+          "Search, filter, star, and curate CBSE/ICSE questions with live LaTeX rendering, AI solutions, and batch editing in ExamForge Studio for Mathematics by Ved Sir.",
       },
-      { property: "og:title", content: "Question Bank · ExamForge Studio" },
+      { property: "og:title", content: "Question Bank · ExamForge Studio — Mathematics by Ved Sir" },
       {
         property: "og:description",
-        content: "Curate a searchable CBSE/ICSE question repository with live maths rendering.",
+        content: "Search, filter, and curate CBSE/ICSE questions with live maths rendering in ExamForge Studio for Mathematics by Ved Sir.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: () => <Guard need="canDirectBank"><BankPage /></Guard>,
+  component: () => (
+    <Guard need="canDirectBank">
+      <BankPage />
+    </Guard>
+  ),
 });
 
 const fieldClass =
   "rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
-const FILTER_KEY = "examforge.bankFilters.v1";
+const FILTER_KEY = "examforge.bankFilters.v2";
 const PAGE_SIZE = 40;
+
 interface Filters {
   query: string;
   board: string;
@@ -104,7 +132,12 @@ interface Filters {
   brCodeOnly: boolean;
   needsFigure: boolean;
   noAnswer: boolean;
+  favoritesOnly: boolean;
+  uniqueOnly: boolean;
+  unusedOnly: boolean;
+  showAll: boolean;
 }
+
 const DEFAULT_FILTERS: Filters = {
   query: "",
   board: "All",
@@ -120,17 +153,47 @@ const DEFAULT_FILTERS: Filters = {
   brCodeOnly: false,
   needsFigure: false,
   noAnswer: false,
+  favoritesOnly: false,
+  uniqueOnly: false,
+  unusedOnly: false,
+  showAll: false,
 };
 
-function latestBatch(qs: Question[]) {
-  let best: string | undefined;
-  for (const q of qs) if (q.importBatch && (!best || q.importBatch > best)) best = q.importBatch;
-  return best;
-}
+type BusyAction = { id: string; kind: "solution" | "similar" | "diagram" } | null;
 
-function StatCard({ label, value, hint }: { label: string; value: number; hint: string }) {
+type ModalAction =
+  | { kind: "dedup"; ids: string[] }
+  | { kind: "bulkDelete"; ids: string[] }
+  | { kind: "retagChapter"; ids: string[] }
+  | null;
+
+function StatCard({
+  label,
+  value,
+  hint,
+  onClick,
+  active,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  onClick?: (() => void) | undefined;
+  active?: boolean | undefined;
+}) {
+  const cls = `rounded-xl border px-4 py-3 text-left shadow-paper transition-colors ${
+    active ? "border-primary bg-primary/5" : "border-border bg-card"
+  } ${onClick ? "cursor-pointer hover:border-primary/50" : ""}`;
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={cls}>
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <p className="font-display text-2xl font-bold">{value}</p>
+        <p className="truncate text-xs text-muted-foreground">{hint}</p>
+      </button>
+    );
+  }
   return (
-    <div className="rounded-xl border border-border bg-card px-4 py-3 shadow-paper">
+    <div className={cls}>
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p className="font-display text-2xl font-bold">{value}</p>
       <p className="truncate text-xs text-muted-foreground">{hint}</p>
@@ -155,12 +218,21 @@ function ChapterManager({
   const list = chaptersFor(ctx.board, ctx.classLevel, ctx.subject, custom);
   const usingCustom = list.some((c) => c.custom);
   async function save() {
-    const names = text.split("\n").map((l) => l.replace(/^\s*\d+[.):-]?\s*/, "").trim()).filter(Boolean);
+    const names = text
+      .split("\n")
+      .map((l) => l.replace(/^\s*\d+[.):-]?\s*/, "").trim())
+      .filter(Boolean);
     if (!names.length) return;
     setBusy(true);
     try {
       await addCustomChapters(
-        names.map((name, i) => ({ ...ctx, session, number: (usingCustom ? list.length : 0) + i + 1, name, topics: [] })),
+        names.map((name, i) => ({
+          ...ctx,
+          session,
+          number: (usingCustom ? list.length : 0) + i + 1,
+          name,
+          topics: [],
+        })),
       );
       setText("");
       toast.success(`${names.length} chapters saved.`);
@@ -171,22 +243,48 @@ function ChapterManager({
     }
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4" role="dialog" aria-label="Syllabus chapters">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
+      role="dialog"
+      aria-label="Syllabus chapters"
+    >
       <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
         <h2 className="font-display text-lg font-bold">Syllabus chapters</h2>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          <select className={fieldClass} value={ctx.board} onChange={(e) => setCtx({ ...ctx, board: e.target.value })}>
-            {BOARDS.map((b) => <option key={b}>{b}</option>)}
+          <select
+            className={fieldClass}
+            value={ctx.board}
+            onChange={(e) => setCtx({ ...ctx, board: e.target.value })}
+          >
+            {BOARDS.map((b) => (
+              <option key={b}>{b}</option>
+            ))}
           </select>
-          <select className={fieldClass} value={ctx.classLevel} onChange={(e) => setCtx({ ...ctx, classLevel: e.target.value })}>
-            {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
+          <select
+            className={fieldClass}
+            value={ctx.classLevel}
+            onChange={(e) => setCtx({ ...ctx, classLevel: e.target.value })}
+          >
+            {CLASS_LEVELS.map((b) => (
+              <option key={b}>{b}</option>
+            ))}
           </select>
-          <select className={fieldClass} value={ctx.subject} onChange={(e) => setCtx({ ...ctx, subject: e.target.value })}>
-            {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
+          <select
+            className={fieldClass}
+            value={ctx.subject}
+            onChange={(e) => setCtx({ ...ctx, subject: e.target.value })}
+          >
+            {SUBJECTS.map((b) => (
+              <option key={b}>{b}</option>
+            ))}
           </select>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          {list.length === 0 ? "No syllabus configured yet." : usingCustom ? "Your school’s custom chapter list:" : `Built-in ${list[0]?.board} syllabus (${list[0]?.session}):`}
+          {list.length === 0
+            ? "No syllabus configured yet."
+            : usingCustom
+              ? "Your school’s custom chapter list:"
+              : `Built-in ${list[0]?.board} syllabus (${list[0]?.session}):`}
         </p>
         <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto text-sm">
           {list.map((c) => (
@@ -194,7 +292,11 @@ function ChapterManager({
               <span className="w-6 text-right text-muted-foreground">{c.number}.</span>
               <span className="flex-1">{c.name}</span>
               {c.custom && canEdit && (
-                <button aria-label={`Remove ${c.name}`} onClick={() => void removeCustomChapter(c.key)} className="text-destructive">
+                <button
+                  aria-label={`Remove ${c.name}`}
+                  onClick={() => void removeCustomChapter(c.key)}
+                  className="text-destructive"
+                >
                   <Trash2 className="size-3.5" />
                 </button>
               )}
@@ -203,18 +305,39 @@ function ChapterManager({
         </ol>
         {canEdit ? (
           <div className="mt-4">
-            <p className="text-xs font-semibold">Add chapters (one per line). A custom list replaces the built-in one for this board, class and subject.</p>
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} className={`${fieldClass} mt-1 w-full`} placeholder={"1. Relations and Functions\n2. Inverse Trigonometric Functions"} />
+            <p className="text-xs font-semibold">
+              Add chapters (one per line). A custom list replaces the built-in one for this board, class and subject.
+            </p>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={5}
+              className={`${fieldClass} mt-1 w-full`}
+              placeholder={"1. Relations and Functions\n2. Inverse Trigonometric Functions"}
+            />
             <div className="mt-2 flex items-center gap-2">
-              <input value={session} onChange={(e) => setSession(e.target.value)} className={`${fieldClass} w-28`} aria-label="Session" />
-              <button disabled={busy} onClick={() => void save()} className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">Save chapters</button>
+              <input
+                value={session}
+                onChange={(e) => setSession(e.target.value)}
+                className={`${fieldClass} w-28`}
+                aria-label="Session"
+              />
+              <button
+                disabled={busy}
+                onClick={() => void save()}
+                className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                Save chapters
+              </button>
             </div>
           </div>
         ) : (
           <p className="mt-4 text-xs text-muted-foreground">Only school admins can change the chapter list.</p>
         )}
         <div className="mt-4 text-right">
-          <button onClick={onClose} className="rounded-md border border-input px-4 py-2 text-sm">Close</button>
+          <button onClick={onClose} className="rounded-md border border-input px-4 py-2 text-sm">
+            Close
+          </button>
         </div>
       </div>
     </div>
@@ -230,14 +353,19 @@ const diffColor: Record<Difficulty, string> = {
 function BankPage() {
   const questions = useQuestions();
   const worksheet = useWorksheet();
+  const favorites = useFavorites();
+  const { usedIds } = useUsedQuestionIds();
   const runSolution = useServerFn(generateSolution);
   const runSimilar = useServerFn(suggestSimilar);
   const runRefine = useServerFn(refineQuestions);
   const runDiagram = useServerFn(generateQuestionDiagram);
 
   const custom = useCustomChapters();
+  const { school, role } = useSchool();
+  const allowDelete = !school || role === "admin";
   const [f, setF] = useState<Filters>(DEFAULT_FILTERS);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
+
   useEffect(() => {
     try {
       const saved = window.sessionStorage.getItem(FILTER_KEY);
@@ -247,29 +375,114 @@ function BankPage() {
     }
     setFiltersLoaded(true);
   }, []);
+
   useEffect(() => {
-    if (filtersLoaded) window.sessionStorage.setItem(FILTER_KEY, JSON.stringify(f));
+    if (filtersLoaded) {
+      try {
+        window.sessionStorage.setItem(FILTER_KEY, JSON.stringify(f));
+      } catch {
+        /* ignore */
+      }
+    }
   }, [f, filtersLoaded]);
-  const set = (patch: Partial<Filters>) => {
+
+  const set = useCallback((patch: Partial<Filters>) => {
     setF((prev) => ({ ...prev, ...patch }));
     setPage(1);
-  };
-  const { query, board, subject, classLevel, marks, year, chapter, topic, difficulty, qtype, batch, brCodeOnly, needsFigure, noAnswer } = f;
+  }, []);
+
+  const {
+    query,
+    board,
+    subject,
+    classLevel,
+    marks,
+    year,
+    chapter,
+    topic,
+    difficulty,
+    qtype,
+    batch,
+    brCodeOnly,
+    needsFigure,
+    noAnswer,
+    favoritesOnly,
+    uniqueOnly,
+    unusedOnly,
+    showAll,
+  } = f;
+
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [editing, setEditing] = useState<Question | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [modalAction, setModalAction] = useState<ModalAction>(null);
+  const [dedupBusy, setDedupBusy] = useState(false);
+
   const questionsLoading = useQuestionsLoading();
   const loading = !filtersLoaded || questionsLoading;
+
+  // Single-pass memoized bank statistics (replaces O(N^2) latestBatch and repeated filter passes).
+  const stats = useMemo(() => {
+    const chapterSet = new Set<string>();
+    const subjectMap = new Map<string, number>();
+    const classMap = new Map<string, number>();
+    const boardMap = new Map<string, number>();
+    let bestBatch: string | undefined;
+    let brCount = 0;
+    let figCount = 0;
+    let noAnsCount = 0;
+    let favCount = 0;
+
+    for (const q of questions) {
+      if (q.chapter) chapterSet.add(q.chapter);
+      if (q.subject) subjectMap.set(q.subject, (subjectMap.get(q.subject) ?? 0) + 1);
+      const cls = normaliseClass(q.classLevel);
+      if (cls) classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
+      if (q.board) boardMap.set(q.board, (boardMap.get(q.board) ?? 0) + 1);
+      if (q.importBatch && (!bestBatch || q.importBatch > bestBatch)) bestBatch = q.importBatch;
+      if (hasRawBrMarkup(q)) brCount++;
+      if (needsFigureImage(q)) figCount++;
+      if (missingAnswer(q)) noAnsCount++;
+      if (favorites.has(q.id)) favCount++;
+    }
+    let bestBatchCount = 0;
+    if (bestBatch) {
+      for (const q of questions) if (q.importBatch === bestBatch) bestBatchCount++;
+    }
+    const sortEntries = (m: Map<string, number>) =>
+      Array.from(m.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+    return {
+      chaptersCount: chapterSet.size,
+      subjectsCount: subjectMap.size,
+      classesCount: classMap.size,
+      latestBatchId: bestBatch,
+      latestBatchCount: bestBatchCount,
+      brMarkupCount: brCount,
+      needsFigureCount: figCount,
+      noAnswerCount: noAnsCount,
+      favoritesCount: favCount,
+      boards: sortEntries(boardMap),
+      classes: sortEntries(classMap),
+      subjects: sortEntries(subjectMap),
+    };
+  }, [questions, favorites]);
+
+  const duplicateIds = useMemo(
+    () => (allowDelete ? findDuplicateIds(questions) : []),
+    [questions, allowDelete],
+  );
 
   const years = useMemo(
     () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
     [questions],
   );
+
   /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
   const scoped = useMemo(
     () =>
@@ -281,19 +494,19 @@ function BankPage() {
       ),
     [questions, board, classLevel, subject],
   );
+
   const syllabusChapters = useMemo(
-    () =>
-      classLevel !== "All" && subject !== "All"
-        ? chaptersFor(board, classLevel, subject, custom)
-        : [],
+    () => (classLevel !== "All" && subject !== "All" ? chaptersFor(board, classLevel, subject, custom) : []),
     [board, classLevel, subject, custom],
   );
+
   const chapters = useMemo(() => {
     const fromBank = scoped.map((q) => q.chapter).filter(Boolean);
     const syl = syllabusChapters.map((c) => c.name);
     const extra = Array.from(new Set(fromBank.filter((c) => !syl.includes(c)))).sort();
     return [...syl, ...extra];
   }, [scoped, syllabusChapters]);
+
   const topics = useMemo(
     () =>
       Array.from(
@@ -306,23 +519,35 @@ function BankPage() {
       ).sort(),
     [scoped, chapter],
   );
-  // Reset selections that are no longer valid for the chosen class/subject/chapter.
+
   useEffect(() => {
     if (chapter !== "All" && !chapters.includes(chapter)) set({ chapter: "All", topic: "All" });
     else if (topic !== "All" && !topics.includes(topic)) set({ topic: "All" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapters, topics]);
+  }, [chapters, topics, chapter, topic, set]);
+
+  const activeFilters = useMemo(
+    () =>
+      (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
+        (k) => k !== "showAll" && f[k] !== DEFAULT_FILTERS[k],
+      ).length,
+    [f],
+  );
+
+  /** True once the teacher has chosen at least one filter/quick-view or explicitly requested "Show all". */
+  const shouldShowQuestions = activeFilters > 0 || showAll;
 
   const filtered = useMemo(() => {
+    if (!shouldShowQuestions) return [];
     const q = query.trim().toLowerCase();
-    return scoped.filter((item) => {
+    const list = scoped.filter((item) => {
       if (
         q &&
         !`${item.content} ${item.chapter} ${item.topic ?? ""} ${item.subtopic ?? ""} ${(item.tags ?? []).join(" ")}`
           .toLowerCase()
           .includes(q)
-      )
+      ) {
         return false;
+      }
       if (!matchesYear(item.year, year)) return false;
       if (chapter !== "All" && item.chapter !== chapter) return false;
       if (topic !== "All" && item.topic !== topic) return false;
@@ -332,53 +557,103 @@ function BankPage() {
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (needsFigure && !needsFigureImage(item)) return false;
       if (noAnswer && !missingAnswer(item)) return false;
+      if (favoritesOnly && !favorites.has(item.id)) return false;
+      if (unusedOnly && usedIds.has(item.id)) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
       return true;
     });
-  }, [scoped, query, year, chapter, topic, difficulty, qtype, batch, marks, brCodeOnly, needsFigure, noAnswer]);
+    return uniqueOnly ? dedupeUniqueQuestions(list) : list;
+  }, [
+    shouldShowQuestions,
+    scoped,
+    query,
+    year,
+    chapter,
+    topic,
+    difficulty,
+    qtype,
+    batch,
+    marks,
+    brCodeOnly,
+    needsFigure,
+    noAnswer,
+    favoritesOnly,
+    uniqueOnly,
+    unusedOnly,
+    favorites,
+    usedIds,
+  ]);
 
-  /** Explains which filter removes everything when nothing matches. */
+  // Prune stale selections when questions or filters change.
+  useEffect(() => {
+    if (!selected.length) return;
+    const validIds = new Set(filtered.map((q) => q.id));
+    setSelected((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filtered, selected.length]);
+
   const blockers = useMemo(() => {
-    if (filtered.length || !questions.length) return [];
+    if (!shouldShowQuestions || filtered.length || !questions.length) return [];
     const labels: [keyof Filters, string][] = [
-      ["board", "Board"], ["classLevel", "Class"], ["subject", "Subject"], ["chapter", "Chapter"],
-      ["topic", "Topic"], ["marks", "Marks"], ["year", "Year"], ["difficulty", "Difficulty"],
-      ["qtype", "Type"], ["query", "Search"], ["batch", "Import batch"],
+      ["board", "Board"],
+      ["classLevel", "Class"],
+      ["subject", "Subject"],
+      ["chapter", "Chapter"],
+      ["topic", "Topic"],
+      ["marks", "Marks"],
+      ["year", "Year"],
+      ["difficulty", "Difficulty"],
+      ["qtype", "Type"],
+      ["query", "Search"],
+      ["batch", "Import batch"],
       ["brCodeOnly", "BR markup"],
       ["needsFigure", "Needs figure"],
       ["noAnswer", "Missing answer"],
+      ["favoritesOnly", "Favorites"],
+      ["uniqueOnly", "Unique only"],
+      ["unusedOnly", "Unused only"],
     ];
     return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
-  }, [filtered.length, questions.length, f]);
+  }, [shouldShowQuestions, filtered.length, questions.length, f]);
 
-  const shown = filtered.slice(0, page * PAGE_SIZE);
+  const shown = useMemo(() => filtered.slice(0, page * PAGE_SIZE), [filtered, page]);
+
+  // Lazily load diagrams ONLY for visible questions — eliminates startup lag and Needs-figure flicker.
+  useEffect(() => {
+    if (!shouldShowQuestions || !shown.length) return;
+    void ensureDiagramsLoaded(shown.map((q) => q.id));
+  }, [shouldShowQuestions, shown]);
+
   useWebMCP({
     name: "read_visible_questions",
-    description: "Read questions currently displayed in the Question Bank, respecting its filters and displayed page.",
+    description:
+      "Read questions currently displayed in the Question Bank, respecting its filters and displayed page.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, untrustedContentHint: true },
-    execute: () => runWebMCPTool("read_visible_questions", () => loading ? "Questions are loading." : shown.length ? shown.map(q => `${q.id}: ${q.content} (${q.subject}, ${q.classLevel}, ${q.marks} marks)`).join("\n") : "No questions are displayed."),
+    execute: () =>
+      runWebMCPTool("read_visible_questions", () =>
+        loading
+          ? "Questions are loading."
+          : !shouldShowQuestions
+            ? "No filter selected yet. Choose a class, subject, chapter, or Show all to display questions."
+            : shown.length
+              ? shown.map((q) => `${q.id}: ${q.content} (${q.subject}, ${q.classLevel}, ${q.marks} marks)`).join("\n")
+              : "No questions are displayed.",
+      ),
   });
-  const brMarkupCount = useMemo(() => questions.filter(hasRawBrMarkup).length, [questions]);
-  const needsFigureCount = useMemo(() => questions.filter(needsFigureImage).length, [questions]);
-  const noAnswerCount = useMemo(() => questions.filter(missingAnswer).length, [questions]);
-  const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
-    (k) => f[k] !== DEFAULT_FILTERS[k],
-  ).length;
 
-  const inWorksheet = useMemo(
-    () => new Set(Object.values(worksheet.sections).flat()),
-    [worksheet.sections],
-  );
+  const inWorksheet = useMemo(() => new Set(Object.values(worksheet.sections).flat()), [worksheet.sections]);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
 
-  function toggle(id: string) {
+  const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  }
+  }, []);
 
-  const allFilteredSelected =
-    filtered.length > 0 && filtered.every((q) => selected.includes(q.id));
+  const allFilteredSelected = filtered.length > 0 && filtered.every((q) => selectedSet.has(q.id));
 
   function toggleSelectAll() {
     setSelected(allFilteredSelected ? [] : filtered.map((q) => q.id));
@@ -389,8 +664,14 @@ function BankPage() {
       toast.error("No questions to add.");
       return;
     }
-    items.forEach((q) => addToWorksheet(q));
-    toast.success(`${items.length} questions added to the worksheet.`);
+    let added = 0;
+    for (const q of items) {
+      if (addToWorksheetChecked(q).added) added++;
+    }
+    const skipped = items.length - added;
+    if (added === 0) toast.info("All selected questions are already in the worksheet.");
+    else if (skipped > 0) toast.success(`Added ${added} questions (${skipped} already in worksheet).`);
+    else toast.success(`${added} questions added to the worksheet.`);
   }
 
   function exportMarkdown(items: Question[]) {
@@ -402,92 +683,118 @@ function BankPage() {
     toast.success(`${items.length} questions exported as Markdown.`);
   }
 
-  async function handleSolution(item: Question) {
-    setBusyId(item.id);
-    try {
-      const solution = await runSolution({
-        data: {
-          content: item.content,
-          subject: item.subject,
-          classLevel: item.classLevel,
-          marks: item.marks,
-        },
-      });
-      updateQuestion(item.id, { solution });
-      toast.success("Step-by-step solution added.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not generate the solution.");
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const handleSolution = useCallback(
+    async (item: Question) => {
+      if (busyAction) return;
+      setBusyAction({ id: item.id, kind: "solution" });
+      try {
+        const solution = await runSolution({
+          data: {
+            content: item.content,
+            subject: item.subject,
+            classLevel: item.classLevel,
+            marks: item.marks,
+          },
+        });
+        updateQuestion(item.id, { solution });
+        toast.success("Step-by-step solution added.");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not generate the solution.");
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [busyAction, runSolution],
+  );
 
-  async function handleSimilar(item: Question) {
-    setBusyId(item.id);
-    try {
-      const generated = (await runSimilar({
-        data: {
-          content: item.content,
-          subject: item.subject,
-          classLevel: item.classLevel,
-          marks: item.marks,
-          chapter: item.chapter,
-        },
-      }));
-      addQuestions(
-        generated.map((g) => ({
-          content: g.content,
-          options: g.options ?? [],
-          figureDescription: g.figureDescription ?? "",
-          subject: item.subject,
-          classLevel: item.classLevel,
-          board: item.board,
-          year: item.year,
-          chapter: g.chapter || item.chapter,
-          marks: g.marks || item.marks,
-          difficulty: g.difficulty ?? item.difficulty,
-          questionType: g.questionType ?? item.questionType,
-        })),
-      );
-      toast.success(`${generated.length} similar questions added.`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not create similar questions.");
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const handleSimilar = useCallback(
+    async (item: Question) => {
+      if (busyAction) return;
+      setBusyAction({ id: item.id, kind: "similar" });
+      try {
+        const generated = await runSimilar({
+          data: {
+            content: item.content,
+            subject: item.subject,
+            classLevel: item.classLevel,
+            marks: item.marks,
+            chapter: item.chapter,
+          },
+        });
+        addQuestions(
+          generated.map((g) => ({
+            content: g.content,
+            options: g.options ?? [],
+            figureDescription: g.figureDescription ?? "",
+            subject: item.subject,
+            classLevel: item.classLevel,
+            board: item.board,
+            year: item.year,
+            chapter: g.chapter || item.chapter,
+            chapterKey: item.chapterKey,
+            marks: g.marks || item.marks,
+            difficulty: g.difficulty ?? item.difficulty,
+            questionType: g.questionType ?? item.questionType,
+          })),
+        );
+        toast.success(`${generated.length} similar questions added.`);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not create similar questions.");
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [busyAction, runSimilar],
+  );
 
-  async function handleDiagram(item: Question) {
-    if (!item.figureDescription.trim()) {
-      toast.error("Add a figure description before generating a diagram.");
-      return;
-    }
-    setBusyId(item.id);
-    try {
-      const diagram = await runDiagram({
-        data: { content: item.content, figureDescription: item.figureDescription },
-      });
-      updateQuestion(item.id, {
-        diagramDataUrl: diagram.dataUrl,
-        diagramMimeType: diagram.mimeType,
-      });
-      toast.success("Diagram generated and saved with the question.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not generate the diagram.");
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const handleDiagram = useCallback(
+    async (item: Question) => {
+      if (busyAction) return;
+      if (!item.figureDescription.trim()) {
+        toast.error("Add a figure description before generating a diagram.");
+        return;
+      }
+      setBusyAction({ id: item.id, kind: "diagram" });
+      try {
+        const diagram = await runDiagram({
+          data: { content: item.content, figureDescription: item.figureDescription },
+        });
+        updateQuestion(item.id, {
+          diagramDataUrl: diagram.dataUrl,
+          diagramMimeType: diagram.mimeType,
+        });
+        toast.success("Diagram generated and saved with the question.");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not generate the diagram.");
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [busyAction, runDiagram],
+  );
 
   async function handleBatchRefine() {
+    if (batchBusy) return;
+    const chosen = questions.filter((q) => selectedSet.has(q.id));
+    if (!chosen.length) {
+      toast.error("Select at least one question to refine.");
+      return;
+    }
     setBatchBusy(true);
     try {
-      const chosen = questions.filter((q) => selected.includes(q.id));
-      const refined = await runRefine({ data: { contents: chosen.map((c) => c.content) } });
-      chosen.forEach((c, i) => {
-        if (refined[i]) updateQuestion(c.id, { content: refined[i]! });
-      });
-      toast.success("Selected questions refined.");
+      const CHUNK = 50;
+      let updated = 0;
+      for (let i = 0; i < chosen.length; i += CHUNK) {
+        const slice = chosen.slice(i, i + CHUNK);
+        const refined = await runRefine({ data: { contents: slice.map((c) => c.content) } });
+        slice.forEach((c, idx) => {
+          if (refined[idx]) {
+            updateQuestion(c.id, { content: refined[idx]! });
+            updated++;
+          }
+        });
+      }
+      toast.success(`${updated} selected questions refined.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Refinement failed.");
     } finally {
@@ -495,10 +802,7 @@ function BankPage() {
     }
   }
 
-  const { school, role } = useSchool();
-  const allowDelete = !school || role === "admin";
-  const [dedupBusy, setDedupBusy] = useState(false);
-  async function handleRemoveDuplicates() {
+  async function handlePrepareRemoveDuplicates() {
     if (dedupBusy) return;
     setDedupBusy(true);
     try {
@@ -509,26 +813,54 @@ function BankPage() {
         toast.info("No removable duplicates. Questions used in saved papers or the current draft are kept.");
         return;
       }
-      if (!window.confirm(`Remove ${ids.length} exact duplicate question${ids.length === 1 ? "" : "s"}? Questions used in saved papers or the current draft will be kept.`)) return;
-      const removed = deleteQuestions(ids);
-      toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
-        action: { label: "Undo", onClick: () => restoreQuestions(removed) },
-      });
+      setModalAction({ kind: "dedup", ids });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not check saved papers. Nothing was deleted.");
     } finally {
       setDedupBusy(false);
     }
   }
-  function handleBulkDelete() {
-    if (!window.confirm(`Delete ${selected.length} questions? This can be undone from the toast.`))
-      return;
-    const removed = deleteQuestions(selected);
-    setSelected([]);
-    toast.success(`${removed.length} questions deleted.`, {
-      action: { label: "Undo", onClick: () => restoreQuestions(removed) },
-    });
+
+  function handleConfirmModal(value?: string) {
+    if (!modalAction) return;
+    if (modalAction.kind === "dedup") {
+      const removed = deleteQuestions(modalAction.ids);
+      toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
+        action: { label: "Undo", onClick: () => restoreQuestions(removed) },
+      });
+    } else if (modalAction.kind === "bulkDelete") {
+      const removed = deleteQuestions(modalAction.ids);
+      setSelected([]);
+      toast.success(`${removed.length} questions deleted.`, {
+        action: { label: "Undo", onClick: () => restoreQuestions(removed) },
+      });
+    } else if (modalAction.kind === "retagChapter" && value) {
+      const targetBoard = board === "All" ? "CBSE" : board;
+      const targetClass = classLevel === "All" ? "" : classLevel;
+      const targetSubject = subject === "All" ? "" : subject;
+      const matched =
+        targetClass && targetSubject
+          ? matchChapter(value, null, chaptersFor(targetBoard, targetClass, targetSubject, custom))
+          : null;
+      updateMany(modalAction.ids, {
+        chapter: matched?.name ?? value,
+        chapterKey: matched?.key ?? "",
+      });
+      toast.success("Chapter re-tagged.");
+    }
+    setModalAction(null);
   }
+
+  const handleToggleFavorite = useCallback((id: string) => {
+    const nowFav = toggleFavorite(id);
+    toast.success(nowFav ? "Added to Favorites." : "Removed from Favorites.");
+  }, []);
+
+  const handleAddSingleToWorksheet = useCallback((item: Question) => {
+    const { section, added } = addToWorksheetChecked(item);
+    if (added) toast.success(`Added to Section ${section}.`);
+    else toast.info(`Already in worksheet (Section ${section}).`);
+  }, []);
 
   return (
     <AppShell>
@@ -539,7 +871,9 @@ function BankPage() {
           <p className="text-sm text-muted-foreground">
             {loading
               ? "Loading question bank…"
-              : `${questions.length} questions stored · ${filtered.length} matching your filters`}
+              : shouldShowQuestions
+                ? `${questions.length} questions stored · ${filtered.length} matching your filters`
+                : `${questions.length} questions stored · choose a class, chapter, or quick filter below to browse`}
           </p>
         </div>
         <div className="-mx-4 flex w-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 pb-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
@@ -550,57 +884,77 @@ function BankPage() {
             <Upload className="size-4" /> Import .md
           </button>
           <button
-            onClick={() => exportMarkdown(filtered)}
+            onClick={() => exportMarkdown(shouldShowQuestions ? filtered : scoped)}
             className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
           >
             <FileDown className="size-4" /> Export .md
           </button>
           <button
-            onClick={() => {
-              setF(brCodeOnly ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, brCodeOnly: true });
-              setPage(1);
-              setSelected([]);
-            }}
+            onClick={() => set({ favoritesOnly: !favoritesOnly })}
+            aria-pressed={favoritesOnly}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              favoritesOnly
+                ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "border-input hover:bg-muted"
+            }`}
+          >
+            <Star className={`size-4 ${favoritesOnly ? "fill-amber-500 text-amber-500" : ""}`} />
+            Favorites · {stats.favoritesCount}
+          </button>
+          <button
+            onClick={() => set({ uniqueOnly: !uniqueOnly })}
+            aria-pressed={uniqueOnly}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              uniqueOnly ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
+            }`}
+          >
+            Unique only
+          </button>
+          <button
+            onClick={() => set({ unusedOnly: !unusedOnly })}
+            aria-pressed={unusedOnly}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              unusedOnly ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
+            }`}
+          >
+            Unused only
+          </button>
+          <button
+            onClick={() => set({ brCodeOnly: !brCodeOnly })}
             aria-pressed={brCodeOnly}
-            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"}`}
+            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              brCodeOnly ? "border-destructive bg-destructive/10 text-destructive" : "border-input hover:bg-muted"
+            }`}
           >
-            {brCodeOnly ? "All questions" : `Find BR markup · ${brMarkupCount}`}
+            BR markup · {stats.brMarkupCount}
           </button>
-          {canDelete() && (() => {
-            const dupIds = findDuplicateIds(questions);
-            if (!dupIds.length) return null;
-            return (
-              <Button
-                disabled={dedupBusy}
-                onClick={() => void handleRemoveDuplicates()}
-                className="inline-flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive/15"
-              >
-                Remove duplicates · {dupIds.length}
-              </Button>
-            );
-          })()}
+          {canDelete() && duplicateIds.length > 0 && (
+            <Button
+              disabled={dedupBusy}
+              onClick={() => void handlePrepareRemoveDuplicates()}
+              className="inline-flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3.5 py-2 text-sm font-medium text-destructive hover:bg-destructive/15"
+            >
+              Remove duplicates · {duplicateIds.length}
+            </Button>
+          )}
           <button
-            onClick={() => {
-              setF(noAnswer ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, noAnswer: true });
-              setPage(1);
-              setSelected([]);
-            }}
+            onClick={() => set({ noAnswer: !noAnswer })}
             aria-pressed={noAnswer}
-            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${noAnswer ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"}`}
+            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              noAnswer ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
+            }`}
           >
-            {noAnswer ? "All questions" : `Missing answer · ${noAnswerCount}`}
+            Missing answer · {stats.noAnswerCount}
           </button>
           <button
-            onClick={() => {
-              setF(needsFigure ? DEFAULT_FILTERS : { ...DEFAULT_FILTERS, needsFigure: true });
-              setPage(1);
-              setSelected([]);
-            }}
+            onClick={() => set({ needsFigure: !needsFigure })}
             aria-pressed={needsFigure}
-            className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${needsFigure ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"}`}
+            className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium ${
+              needsFigure ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-muted"
+            }`}
           >
             <ImageIcon className="size-4" />
-            {needsFigure ? "All questions" : `Needs figure · ${needsFigureCount}`}
+            Needs figure · {stats.needsFigureCount}
           </button>
           <button
             onClick={() => {
@@ -612,11 +966,11 @@ function BankPage() {
               downloadTextFile(`examforge-figures-${Date.now()}.md`, figuresToMarkdown(items));
               toast.success(`${items.length} figure requests exported.`);
             }}
-            className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+            className="inline-flex items-center gap-2 rounded-md border border-input px-3.5 py-2 text-sm font-medium hover:bg-muted"
           >
             <FileDown className="size-4" /> Export figure list
           </button>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3.5 py-2 text-sm font-medium hover:bg-muted">
             <Upload className="size-4" /> Import figures
             <input
               type="file"
@@ -630,8 +984,13 @@ function BankPage() {
                 const ids = new Set(questions.map((q) => q.id));
                 const hits = found.filter((x) => ids.has(x.id));
                 hits.forEach((x) => updateQuestion(x.id, { diagramDataUrl: x.dataUrl, diagramMimeType: x.mime }));
-                if (hits.length) toast.success(`${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`);
-                else toast.error("No diagrams found. Paste an <svg> or ![image](...) under each question id.");
+                if (hits.length) {
+                  toast.success(
+                    `${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`,
+                  );
+                } else {
+                  toast.error("No diagrams found. Paste an <svg> or ![image](...) under each question id.");
+                }
               }}
             />
           </label>
@@ -657,13 +1016,29 @@ function BankPage() {
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Questions" value={questions.length} hint={isCloudBank() ? "School bank" : "On this device"} />
-        <StatCard label="Chapters" value={new Set(questions.map((q) => q.chapter).filter(Boolean)).size} hint="tagged in the bank" />
-        <StatCard label="Subjects" value={new Set(questions.map((q) => q.subject).filter(Boolean)).size} hint={`${new Set(questions.map((q) => q.classLevel)).size} classes`} />
+        <StatCard
+          label="Questions"
+          value={questions.length}
+          hint={school ? "School bank" : "On this device"}
+          onClick={() => set({ showAll: true })}
+          active={showAll && activeFilters === 0}
+        />
+        <StatCard label="Chapters" value={stats.chaptersCount} hint="tagged in the bank" />
+        <StatCard label="Subjects" value={stats.subjectsCount} hint={`${stats.classesCount} classes`} />
         <StatCard
           label="Last import"
-          value={questions.filter((q) => q.importBatch && q.importBatch === latestBatch(questions)).length}
-          hint={latestBatch(questions) ? latestBatch(questions)!.replace("md-", "").replace("T", " ") : "No Markdown imports yet"}
+          value={stats.latestBatchCount}
+          hint={
+            stats.latestBatchId
+              ? stats.latestBatchId.replace("md-", "").replace("T", " ")
+              : "No Markdown imports yet"
+          }
+          onClick={
+            stats.latestBatchId
+              ? () => set({ batch: batch === stats.latestBatchId ? "" : stats.latestBatchId! })
+              : undefined
+          }
+          active={Boolean(batch && batch === stats.latestBatchId)}
         />
       </div>
 
@@ -682,29 +1057,54 @@ function BankPage() {
           <Facet value={board} onChange={(v) => set({ board: v })} options={BOARDS} label="Board" />
           <Facet value={classLevel} onChange={(v) => set({ classLevel: v })} options={CLASS_LEVELS} label="Class" />
           <Facet value={subject} onChange={(v) => set({ subject: v })} options={SUBJECTS} label="Subject" />
-          <Facet value={chapter} onChange={(v) => set({ chapter: v, topic: "All" })} options={chapters} label="Chapter" />
+          <Facet
+            value={chapter}
+            onChange={(v) => set({ chapter: v, topic: "All" })}
+            options={chapters}
+            label="Chapter"
+          />
           {topics.length > 0 && <Facet value={topic} onChange={(v) => set({ topic: v })} options={topics} label="Topic" />}
           <Facet value={marks} onChange={(v) => set({ marks: v })} options={["1", "2", "3", "4", "5+"]} label="Marks" />
           <Facet value={year} onChange={(v) => set({ year: v })} options={years} label="Year" />
-          <Facet value={difficulty} onChange={(v) => set({ difficulty: v })} options={DIFFICULTIES} label="Difficulty" />
+          <Facet
+            value={difficulty}
+            onChange={(v) => set({ difficulty: v })}
+            options={DIFFICULTIES}
+            label="Difficulty"
+          />
           <Facet value={qtype} onChange={(v) => set({ qtype: v })} options={QUESTION_TYPES} label="Type" />
           {batch && (
-            <button onClick={() => set({ batch: "" })} className="rounded-full border border-primary px-3 py-1 text-xs text-primary">
+            <button
+              onClick={() => set({ batch: "" })}
+              className="rounded-full border border-primary px-3 py-1 text-xs text-primary"
+            >
               Showing last import ✕
             </button>
           )}
-          {activeFilters > 0 && (
-            <button onClick={() => { setF(DEFAULT_FILTERS); setPage(1); }} className="rounded-md px-3 py-2 text-sm text-primary hover:bg-muted">
-              Reset filters ({activeFilters})
+          {(activeFilters > 0 || showAll) && (
+            <button
+              onClick={() => {
+                setF(DEFAULT_FILTERS);
+                setPage(1);
+                setSelected([]);
+              }}
+              className="rounded-md px-3 py-2 text-sm text-primary hover:bg-muted"
+            >
+              Reset{activeFilters > 0 ? ` (${activeFilters})` : ""}
             </button>
           )}
-          <button onClick={() => setChaptersOpen(true)} className="ml-auto rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted">
+          <button
+            onClick={() => setChaptersOpen(true)}
+            className="ml-auto rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted"
+          >
             Syllabus chapters…
           </button>
         </div>
         {classLevel !== "All" && subject !== "All" && syllabusChapters.length === 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
-            No syllabus is configured for {board === "All" ? "" : `${board} `}{classLevel} {subject}. Showing chapters found in your questions — admins can add the chapter list under “Syllabus chapters…”.
+            No syllabus is configured for {board === "All" ? "" : `${board} `}
+            {classLevel} {subject}. Showing chapters found in your questions — admins can add the chapter list under
+            “Syllabus chapters…”.
           </p>
         )}
       </div>
@@ -730,25 +1130,19 @@ function BankPage() {
             ))}
           </select>
           <button
-            onClick={() => {
-              const next = window.prompt("Re-tag selected questions with chapter:");
-              if (next) {
-                updateMany(selected, { chapter: next });
-                toast.success("Chapter re-tagged.");
-              }
-            }}
+            onClick={() => setModalAction({ kind: "retagChapter", ids: selected })}
             className="rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             Re-tag chapter
           </button>
           <button
-            onClick={() => addManyToWorksheet(questions.filter((q) => selected.includes(q.id)))}
+            onClick={() => addManyToWorksheet(questions.filter((q) => selectedSet.has(q.id)))}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             <PlusCircle className="size-4" /> Add to worksheet
           </button>
           <button
-            onClick={() => exportMarkdown(questions.filter((q) => selected.includes(q.id)))}
+            onClick={() => exportMarkdown(questions.filter((q) => selectedSet.has(q.id)))}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             <FileDown className="size-4" /> Export .md
@@ -758,26 +1152,24 @@ function BankPage() {
             disabled={batchBusy}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted disabled:opacity-60"
           >
-            {batchBusy ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <BrainCircuit className="size-4" />
-            )}
+            {batchBusy ? <Loader2 className="size-4 animate-spin" /> : <BrainCircuit className="size-4" />}
             AI refine text
           </button>
-          {allowDelete && <button
-            onClick={handleBulkDelete}
-            className="inline-flex items-center gap-2 rounded-md bg-destructive px-3 py-2 font-medium text-destructive-foreground hover:opacity-90"
-          >
-            <Trash2 className="size-4" /> Delete
-          </button>}
+          {allowDelete && (
+            <button
+              onClick={() => setModalAction({ kind: "bulkDelete", ids: selected })}
+              className="inline-flex items-center gap-2 rounded-md bg-destructive px-3 py-2 font-medium text-destructive-foreground hover:opacity-90"
+            >
+              <Trash2 className="size-4" /> Delete
+            </button>
+          )}
           <button onClick={() => setSelected([])} className="ml-auto text-muted-foreground">
             Clear selection
           </button>
         </div>
       )}
 
-      {filtered.length > 0 && (
+      {shouldShowQuestions && filtered.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
           <label className="flex items-center gap-2 font-medium">
             <input
@@ -799,14 +1191,14 @@ function BankPage() {
           <select
             defaultValue=""
             onChange={(e) => {
-              const topic = e.target.value;
-              if (!topic) return;
-              addManyToWorksheet(questions.filter((q) => q.chapter === topic));
+              const targetChapter = e.target.value;
+              if (!targetChapter) return;
+              addManyToWorksheet(scoped.filter((q) => q.chapter === targetChapter));
               e.target.value = "";
             }}
             className={fieldClass}
           >
-            <option value="">Add a whole topic…</option>
+            <option value="">Add a whole chapter…</option>
             {chapters.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -820,176 +1212,186 @@ function BankPage() {
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-12 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" /> Loading questions…
         </div>
+      ) : questions.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
+          <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Import a Markdown file or paste a past paper in the Ingestion Terminal to fill your bank.
+          </p>
+        </div>
+      ) : !shouldShowQuestions ? (
+        <div className="rounded-xl border border-border bg-card p-6 shadow-paper">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
+                <Filter className="size-3.5" /> Choose what to browse
+              </p>
+              <h2 className="mt-1 font-display text-xl font-bold">
+                Pick a class, subject, or quick filter to load questions
+              </h2>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                Keeps your workspace fast — questions load only when you pick a filter or click Show all.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => set({ showAll: true })}
+              className="inline-flex items-center gap-2 rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-muted"
+            >
+              <Eye className="size-4" /> Show all {questions.length} questions
+            </button>
+          </div>
+
+          <div className="mt-5 grid gap-5 md:grid-cols-3">
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">By Class</h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.classes.map(([cls, count]) => (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => set({ classLevel: cls })}
+                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
+                  >
+                    {cls} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">By Subject</h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.subjects.map(([sub, count]) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => set({ subject: sub })}
+                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
+                  >
+                    {sub} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                By Board / Exam
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.boards.map(([b, count]) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => set({ board: b })}
+                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
+                  >
+                    {b} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Quick Views</h3>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => set({ favoritesOnly: true })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+              >
+                <Star className="size-3.5 fill-amber-500 text-amber-500" />
+                Favorites ({stats.favoritesCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ uniqueOnly: true })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
+              >
+                Unique questions only
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ unusedOnly: true })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
+              >
+                Unused questions only
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ needsFigure: true })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
+              >
+                Needs figure ({stats.needsFigureCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ noAnswer: true })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
+              >
+                Missing answer ({stats.noAnswerCount})
+              </button>
+              {stats.latestBatchId && (
+                <button
+                  type="button"
+                  onClick={() => set({ batch: stats.latestBatchId! })}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
+                >
+                  Last import ({stats.latestBatchCount})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
-          {questions.length === 0 ? (
-            <>
-              <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Import a Markdown file or paste a past paper in the Ingestion Terminal to fill your bank.
-              </p>
-            </>
-          ) : (
-            <>
-              <h2 className="font-display text-lg font-bold">No questions match these filters</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Filters in use: {blockers.join(", ")}. Your bank has {scoped.length} questions for the chosen board, class and subject.
-              </p>
-              <button onClick={() => { setF(DEFAULT_FILTERS); setPage(1); }} className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
-                Reset filters
-              </button>
-            </>
-          )}
+          <h2 className="font-display text-lg font-bold">No questions match these filters</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Filters in use: {blockers.join(", ")}. Your bank has {scoped.length} questions for the chosen board, class
+            and subject.
+          </p>
+          <button
+            onClick={() => {
+              setF(DEFAULT_FILTERS);
+              setPage(1);
+            }}
+            className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+          >
+            Reset filters
+          </button>
         </div>
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {shown.map((item) => (
-            <article
+            <QuestionCard
               key={item.id}
-              className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper"
-            >
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(item.id)}
-                  onChange={() => toggle(item.id)}
-                  className="size-4 accent-[oklch(0.42_0.082_196)]"
-                />
-                <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
-                  {item.marks} mark{item.marks === 1 ? "" : "s"}
-                </span>
-                {item.year && <span className="rounded-full bg-muted px-2 py-0.5">{item.year}</span>}
-                {missingAnswer(item) ? (
-                  <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">No answer</span>
-                ) : (
-                  <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">Ans: {(item.answer?.length ?? 0) > 30 ? item.answer?.slice(0, 30) + "…" : item.answer}</span>
-                )}
-                {hasRawBrMarkup(item) && <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>}
-                <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>
-                  {item.difficulty}
-                </span>
-                {item.chapter && (
-                  <span className="rounded-full border border-border px-2 py-0.5">
-                    {item.chapter}
-                  </span>
-                )}
-                <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
-              </div>
-
-              <MathText>{item.content}</MathText>
-              {item.options.length > 0 && (
-                <div className="mt-2 space-y-1 pl-1">
-                  {item.options.map((o, i) => (
-                    <MathText key={i} className="text-sm">
-                      {formatMcqOption(o, i)}
-                    </MathText>
-                  ))}
-                </div>
-              )}
-              {item.options.length > 0 && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-muted-foreground">Answer:</span>
-                  {item.options.map((_, i) => {
-                    const key = `(${String.fromCharCode(97 + i)})`;
-                    const on = mcqAnswerIndex(item.answer, item.options) === i;
-                    return (
-                      <Button
-                        key={key}
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          updateQuestion(item.id, { answer: on ? undefined : key });
-                          if (!on) toast.success(`Answer set to ${key}.`);
-                        }}
-                        aria-pressed={on}
-                        className={`h-6 rounded-full px-2.5 py-0.5 font-medium ${on ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" : "border-input hover:bg-muted"}`}
-                      >
-                        {key}
-                      </Button>
-                    );
-                  })}
-                </div>
-              )}
-              {item.figureDescription && (
-                <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs italic text-muted-foreground">
-                  Figure: {item.figureDescription}
-                </p>
-              )}
-              {item.diagramDataUrl && (
-                <img
-                  src={item.diagramDataUrl}
-                  alt={item.figureDescription || "Generated question diagram"}
-                  className="mt-3 max-h-64 w-full rounded-md border border-border bg-white object-contain p-2"
-                />
-              )}
-              {(item.figureDescription || item.diagramDataUrl) && (
-                <FigureDrop
-                  hasImage={Boolean(item.diagramDataUrl)}
-                  onImage={(dataUrl, mime) => {
-                    updateQuestion(item.id, { diagramDataUrl: dataUrl, diagramMimeType: mime });
-                    toast.success("Figure saved with the question.");
-                  }}
-                  onRemove={() => updateQuestion(item.id, { diagramDataUrl: undefined, diagramMimeType: undefined })}
-                />
-              )}
-              {item.solution && (
-                <details className="mt-3 rounded-md border border-border p-3">
-                  <summary className="cursor-pointer text-sm font-semibold text-primary">
-                    Step-by-step solution
-                  </summary>
-                  <MathText className="mt-2 text-sm">{item.solution}</MathText>
-                </details>
-              )}
-
-              <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                <Action onClick={() => setEditing(item)} icon={Pencil} label="Quick edit" />
-                <Action
-                  onClick={() => void handleSolution(item)}
-                  icon={busyId === item.id ? Loader2 : BrainCircuit}
-                  label="AI solution"
-                  spinning={busyId === item.id}
-                />
-                <Action
-                  onClick={() => void handleSimilar(item)}
-                  icon={Copy}
-                  label="3 similar"
-                  spinning={false}
-                />
-                {item.figureDescription && (
-                  <Action
-                    onClick={() => void handleDiagram(item)}
-                    icon={busyId === item.id ? Loader2 : ImageIcon}
-                    label={item.diagramDataUrl ? "Regenerate diagram" : "Generate diagram"}
-                    spinning={busyId === item.id}
-                  />
-                )}
-                <a
-                  href={`https://www.google.com/search?q=${encodeURIComponent(item.content.replace(/\$/g, "").slice(0, 200))}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 hover:bg-muted"
-                >
-                  <Search className="size-3.5" /> Fact-check
-                </a>
-                <button
-                  onClick={() => {
-                    const section = addToWorksheet(item);
-                    toast.success(`Added to Section ${section}.`);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 font-medium text-accent-foreground hover:opacity-90"
-                >
-                  <PlusCircle className="size-3.5" />
-                  {inWorksheet.has(item.id) ? "In worksheet" : "Add to worksheet"}
-                </button>
-              </div>
-            </article>
+              item={item}
+              isSelected={selectedSet.has(item.id)}
+              isFavorite={favorites.has(item.id)}
+              isInWorksheet={inWorksheet.has(item.id)}
+              isUsed={usedIds.has(item.id)}
+              busyKind={busyAction?.id === item.id ? busyAction.kind : null}
+              anyBusy={busyAction !== null}
+              onToggleSelect={toggleSelect}
+              onToggleFavorite={handleToggleFavorite}
+              onEdit={setEditing}
+              onSolution={handleSolution}
+              onSimilar={handleSimilar}
+              onDiagram={handleDiagram}
+              onAddToWorksheet={handleAddSingleToWorksheet}
+            />
           ))}
         </div>
       )}
 
-      {!loading && shown.length < filtered.length && (
+      {!loading && shouldShowQuestions && shown.length < filtered.length && (
         <div className="mt-4 text-center">
-          <button onClick={() => setPage(page + 1)} className="rounded-md border border-input px-4 py-2 text-sm hover:bg-muted">
+          <button
+            onClick={() => setPage((p) => p + 1)}
+            className="rounded-md border border-input px-4 py-2 text-sm hover:bg-muted"
+          >
             Show more ({filtered.length - shown.length} remaining)
           </button>
         </div>
@@ -1002,42 +1404,288 @@ function BankPage() {
             subject: subject === "All" ? "" : subject,
           }}
           onClose={() => setImportOpen(false)}
-          onImported={(b) => { setF({ ...DEFAULT_FILTERS, batch: b }); setPage(1); }}
+          onImported={(b) => {
+            setF({ ...DEFAULT_FILTERS, batch: b });
+            setPage(1);
+          }}
         />
       )}
       {autoOpen && (
         <AutoSelectDialog
-          defaults={{ board, classLevel: classLevel === "All" ? "" : classLevel, subject: subject === "All" ? "" : subject }}
+          defaults={{
+            board,
+            classLevel: classLevel === "All" ? "" : classLevel,
+            subject: subject === "All" ? "" : subject,
+          }}
           onClose={() => setAutoOpen(false)}
         />
       )}
       {chaptersOpen && (
         <ChapterManager
-          initial={{ board: board === "All" ? "CBSE" : board, classLevel: classLevel === "All" ? "Class 10" : classLevel, subject: subject === "All" ? "Mathematics" : subject }}
+          initial={{
+            board: board === "All" ? "CBSE" : board,
+            classLevel: classLevel === "All" ? "Class 10" : classLevel,
+            subject: subject === "All" ? "Mathematics" : subject,
+          }}
           canEdit={allowDelete}
           onClose={() => setChaptersOpen(false)}
         />
       )}
       {editing && <EditDialog question={editing} onClose={() => setEditing(null)} />}
+      <ConfirmDialog
+        open={modalAction !== null}
+        title={
+          modalAction?.kind === "dedup"
+            ? "Remove duplicate questions?"
+            : modalAction?.kind === "bulkDelete"
+              ? `Delete ${modalAction.ids.length} questions?`
+              : "Re-tag chapter"
+        }
+        description={
+          modalAction?.kind === "dedup"
+            ? `Remove ${modalAction.ids.length} exact duplicate question${modalAction.ids.length === 1 ? "" : "s"}? Questions used in saved papers or the current draft will be kept.`
+            : modalAction?.kind === "bulkDelete"
+              ? "Selected questions will be removed from the bank and current draft. You can undo from the confirmation toast."
+              : `Enter the chapter name to apply to ${modalAction?.ids.length ?? 0} selected questions.`
+        }
+        confirmLabel={
+          modalAction?.kind === "dedup"
+            ? "Remove duplicates"
+            : modalAction?.kind === "bulkDelete"
+              ? "Delete"
+              : "Apply chapter"
+        }
+        destructive={modalAction?.kind === "dedup" || modalAction?.kind === "bulkDelete"}
+        prompt={
+          modalAction?.kind === "retagChapter"
+            ? { label: "Chapter name", placeholder: "e.g. Quadratic Equations", required: true }
+            : undefined
+        }
+        onConfirm={handleConfirmModal}
+        onCancel={() => setModalAction(null)}
+      />
     </AppShell>
   );
 }
+
+const QuestionCard = memo(function QuestionCard({
+  item,
+  isSelected,
+  isFavorite,
+  isInWorksheet,
+  isUsed,
+  busyKind,
+  anyBusy,
+  onToggleSelect,
+  onToggleFavorite,
+  onEdit,
+  onSolution,
+  onSimilar,
+  onDiagram,
+  onAddToWorksheet,
+}: {
+  item: Question;
+  isSelected: boolean;
+  isFavorite: boolean;
+  isInWorksheet: boolean;
+  isUsed: boolean;
+  busyKind: "solution" | "similar" | "diagram" | null;
+  anyBusy: boolean;
+  onToggleSelect: (id: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onEdit: (q: Question) => void;
+  onSolution: (q: Question) => void;
+  onSimilar: (q: Question) => void;
+  onDiagram: (q: Question) => void;
+  onAddToWorksheet: (q: Question) => void;
+}) {
+  const answerText = item.answer?.trim();
+  const hasSolved = Boolean(item.solution?.trim());
+  const hasFigureMedia = Boolean(item.diagramDataUrl || item.hasDiagram);
+
+  return (
+    <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper">
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={() => onToggleSelect(item.id)}
+          aria-label="Select question"
+          className="size-4 accent-[oklch(0.42_0.082_196)]"
+        />
+        <button
+          type="button"
+          onClick={() => onToggleFavorite(item.id)}
+          aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
+          aria-pressed={isFavorite}
+          className={`rounded p-0.5 transition-colors hover:bg-muted ${
+            isFavorite ? "text-amber-500" : "text-muted-foreground"
+          }`}
+        >
+          <Star className={`size-4 ${isFavorite ? "fill-amber-500" : ""}`} />
+        </button>
+        <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
+          {item.marks} mark{item.marks === 1 ? "" : "s"}
+        </span>
+        {item.year && <span className="rounded-full bg-muted px-2 py-0.5">{item.year}</span>}
+        {missingAnswer(item) ? (
+          <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">No answer</span>
+        ) : answerText ? (
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">
+            Ans: {answerText.length > 30 ? answerText.slice(0, 30) + "…" : answerText}
+          </span>
+        ) : hasSolved ? (
+          <span className="rounded-full bg-success/15 px-2 py-0.5 font-medium text-success">Solved</span>
+        ) : null}
+        {hasRawBrMarkup(item) && (
+          <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>
+        )}
+        {isUsed && (
+          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
+            Used
+          </span>
+        )}
+        <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>{item.difficulty}</span>
+        {item.chapter && <span className="rounded-full border border-border px-2 py-0.5">{item.chapter}</span>}
+        <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
+      </div>
+
+      <MathText>{item.content}</MathText>
+      {item.options.length > 0 && (
+        <div className="mt-2 space-y-1 pl-1">
+          {item.options.map((o, i) => (
+            <MathText key={i} className="text-sm">
+              {formatMcqOption(o, i)}
+            </MathText>
+          ))}
+        </div>
+      )}
+      {item.options.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground">Answer:</span>
+          {item.options.map((_, i) => {
+            const key = `(${String.fromCharCode(97 + i)})`;
+            const on = mcqAnswerIndex(item.answer, item.options) === i;
+            return (
+              <Button
+                key={key}
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  updateQuestion(item.id, { answer: on ? undefined : key });
+                  if (!on) toast.success(`Answer set to ${key}.`);
+                }}
+                aria-pressed={on}
+                className={`h-6 rounded-full px-2.5 py-0.5 font-medium ${
+                  on
+                    ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                    : "border-input hover:bg-muted"
+                }`}
+              >
+                {key}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {item.figureDescription && (
+        <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs italic text-muted-foreground">
+          Figure: {item.figureDescription}
+        </p>
+      )}
+      {item.diagramDataUrl ? (
+        <img
+          src={item.diagramDataUrl}
+          alt={item.figureDescription || "Generated question diagram"}
+          loading="lazy"
+          className="mt-3 max-h-64 w-full rounded-md border border-border bg-white object-contain p-2"
+        />
+      ) : item.hasDiagram ? (
+        <div className="mt-3 flex h-24 items-center justify-center gap-2 rounded-md border border-border bg-muted/30 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" /> Loading figure…
+        </div>
+      ) : null}
+      {(item.figureDescription || hasFigureMedia) && (
+        <FigureDrop
+          hasImage={hasFigureMedia}
+          onImage={(dataUrl, mime) => {
+            updateQuestion(item.id, { diagramDataUrl: dataUrl, diagramMimeType: mime });
+            toast.success("Figure saved with the question.");
+          }}
+          onRemove={() => updateQuestion(item.id, { diagramDataUrl: undefined, diagramMimeType: undefined })}
+        />
+      )}
+      {item.solution && (
+        <details className="mt-3 rounded-md border border-border p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-primary">Step-by-step solution</summary>
+          <MathText className="mt-2 text-sm">{item.solution}</MathText>
+        </details>
+      )}
+
+      <div className="mt-4 flex flex-wrap gap-2 text-xs">
+        <Action onClick={() => onEdit(item)} icon={Pencil} label="Quick edit" />
+        <Action
+          onClick={() => void onSolution(item)}
+          icon={busyKind === "solution" ? Loader2 : BrainCircuit}
+          label="AI solution"
+          spinning={busyKind === "solution"}
+          disabled={anyBusy}
+        />
+        <Action
+          onClick={() => void onSimilar(item)}
+          icon={busyKind === "similar" ? Loader2 : Copy}
+          label="3 similar"
+          spinning={busyKind === "similar"}
+          disabled={anyBusy}
+        />
+        {item.figureDescription && (
+          <Action
+            onClick={() => void onDiagram(item)}
+            icon={busyKind === "diagram" ? Loader2 : ImageIcon}
+            label={hasFigureMedia ? "Regenerate diagram" : "Generate diagram"}
+            spinning={busyKind === "diagram"}
+            disabled={anyBusy}
+          />
+        )}
+        <a
+          href={`https://www.google.com/search?q=${encodeURIComponent(item.content.replace(/\$/g, "").slice(0, 200))}`}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 hover:bg-muted"
+        >
+          <Search className="size-3.5" /> Fact-check
+        </a>
+        <button
+          onClick={() => onAddToWorksheet(item)}
+          className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 font-medium text-accent-foreground hover:opacity-90"
+        >
+          <PlusCircle className="size-3.5" />
+          {isInWorksheet ? "In worksheet" : "Add to worksheet"}
+        </button>
+      </div>
+    </article>
+  );
+});
 
 function Action({
   onClick,
   icon: Icon,
   label,
   spinning,
+  disabled,
 }: {
   onClick: () => void;
   icon: typeof Pencil;
   label: string;
   spinning?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
+      type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 hover:bg-muted"
+      className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 hover:bg-muted disabled:opacity-50"
     >
       <Icon className={`size-3.5 ${spinning ? "animate-spin" : ""}`} /> {label}
     </button>
@@ -1068,6 +1716,7 @@ function Facet({
 }
 
 function EditDialog({ question, onClose }: { question: Question; onClose: () => void }) {
+  const custom = useCustomChapters();
   const [draft, setDraft] = useState(question);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4">
@@ -1088,8 +1737,9 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
           />
           <input
             type="number"
+            min={1}
             value={draft.marks}
-            onChange={(e) => setDraft({ ...draft, marks: Number(e.target.value) })}
+            onChange={(e) => setDraft({ ...draft, marks: Math.max(1, Number(e.target.value) || 1) })}
             className={`${fieldClass} w-full`}
           />
           <input
@@ -1127,7 +1777,16 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
           </button>
           <button
             onClick={() => {
-              updateQuestion(question.id, draft);
+              const matched = matchChapter(
+                draft.chapter,
+                null,
+                chaptersFor(draft.board, draft.classLevel, draft.subject, custom),
+              );
+              updateQuestion(question.id, {
+                ...draft,
+                chapter: matched?.name ?? draft.chapter,
+                chapterKey: matched?.key ?? "",
+              });
               toast.success("Question updated.");
               onClose();
             }}
@@ -1141,7 +1800,6 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
   );
 }
 
-
 function readImage(file: File, done: (dataUrl: string, mime: string) => void) {
   if (!file.type.startsWith("image/")) {
     toast.error("Please choose an image file.");
@@ -1152,7 +1810,14 @@ function readImage(file: File, done: (dataUrl: string, mime: string) => void) {
     return;
   }
   const reader = new FileReader();
-  reader.onload = () => done(String(reader.result), file.type);
+  reader.onload = () => {
+    const safe = sanitizeImageDataUrl(String(reader.result));
+    if (!safe) {
+      toast.error("Unsupported or unsafe image file.");
+      return;
+    }
+    done(safe.dataUrl, safe.mime);
+  };
   reader.readAsDataURL(file);
 }
 
@@ -1169,7 +1834,10 @@ function FigureDrop({
   const [svgCode, setSvgCode] = useState("");
   const applySvg = (code: string) => {
     const url = svgCodeToDataUrl(code);
-    if (!url) { toast.error("No <svg>...</svg> code found."); return; }
+    if (!url) {
+      toast.error("No <svg>...</svg> code found.");
+      return;
+    }
     onImage(url, "image/svg+xml");
     setSvgCode("");
     setSvgOpen(false);
@@ -1214,7 +1882,10 @@ function FigureDrop({
           }}
         />
       </label>
-      <button onClick={() => setSvgOpen((v) => !v)} className="rounded-md border border-input px-2 py-1 font-medium text-foreground hover:bg-muted">
+      <button
+        onClick={() => setSvgOpen((v) => !v)}
+        className="rounded-md border border-input px-2 py-1 font-medium text-foreground hover:bg-muted"
+      >
         Paste SVG code
       </button>
       {hasImage && (
@@ -1232,8 +1903,15 @@ function FigureDrop({
             className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
           />
           <div className="flex gap-2">
-            <button onClick={() => applySvg(svgCode)} className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground">Attach SVG</button>
-            <button onClick={() => setSvgOpen(false)} className="rounded-md border border-input px-3 py-1">Cancel</button>
+            <button
+              onClick={() => applySvg(svgCode)}
+              className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground"
+            >
+              Attach SVG
+            </button>
+            <button onClick={() => setSvgOpen(false)} className="rounded-md border border-input px-3 py-1">
+              Cancel
+            </button>
           </div>
         </div>
       )}

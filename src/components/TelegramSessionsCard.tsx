@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { MathText } from "./MathText";
 import { formatMcqOption } from "@/lib/qbank";
+import { useSchool } from "@/lib/school";
 import { setCloudSchool } from "@/lib/store";
+import { chaptersFor, matchChapter, useCustomChapters } from "@/lib/syllabus";
 import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty } from "@/lib/types";
 import { SEMESTERS } from "@/lib/telegram-session";
 
@@ -51,6 +54,8 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
+  const { user } = useSchool();
+  const customChapters = useCustomChapters();
   const [sessions, setSessions] = useState<TelegramSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -73,6 +78,11 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
   const [editingMetaId, setEditingMetaId] = useState<string | null>(null);
   const [metaDraft, setMetaDraft] = useState<{ course: string; class_level: string; subject: string; semester: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: "question"; session: TelegramSession; qId: string }
+    | { kind: "session"; session: TelegramSession; deleteQuestionsToo: boolean }
+    | null
+  >(null);
 
   const loadSessions = useCallback(async () => {
     setLoading(true);
@@ -156,10 +166,17 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
+    const chapterName = draft.chapter.trim();
+    const matchedChapter = matchChapter(
+      chapterName,
+      null,
+      chaptersFor(draft.board.trim(), draft.class_level.trim(), draft.subject.trim(), customChapters),
+    );
     const patch = {
       content: draft.content.trim(),
       options,
-      chapter: draft.chapter.trim(),
+      chapter: matchedChapter?.name ?? chapterName,
+      chapter_key: matchedChapter?.key ?? "",
       marks: Math.max(1, Math.round(Number(draft.marks) || 1)),
       difficulty: draft.difficulty,
       board: draft.board.trim(),
@@ -179,11 +196,10 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
     setEditingId(null);
     setDraft(null);
     await loadQuestionsFor(session);
-    void setCloudSchool(schoolId);
+    void setCloudSchool(schoolId, user?.id, true);
   }
 
-  async function deleteQuestion(session: TelegramSession, qId: string) {
-    if (!window.confirm("Delete this question from the bank?")) return;
+  async function executeDeleteQuestion(session: TelegramSession, qId: string) {
     const { error } = await supabase.from("questions").delete().eq("id", qId);
     if (error) {
       toast.error(error.message);
@@ -197,7 +213,7 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
       .eq("id", session.id);
     setSessions((prev) => prev.map((s) => (s.id === session.id ? { ...s, saved_count: nextList.length } : s)));
     toast.success("Question deleted");
-    void setCloudSchool(schoolId);
+    void setCloudSchool(schoolId, user?.id, true);
   }
 
   async function saveSessionMeta(session: TelegramSession) {
@@ -242,14 +258,10 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
     setMetaDraft(null);
     await loadSessions();
     await loadQuestionsFor(session);
-    void setCloudSchool(schoolId);
+    void setCloudSchool(schoolId, user?.id, true);
   }
 
-  async function deleteSession(session: TelegramSession, deleteQuestionsToo: boolean) {
-    const msg = deleteQuestionsToo
-      ? `Delete this session AND all ${session.saved_count} questions saved by it?`
-      : "Remove this session log entry (questions will remain in the bank)?";
-    if (!window.confirm(msg)) return;
+  async function executeDeleteSession(session: TelegramSession, deleteQuestionsToo: boolean) {
     if (deleteQuestionsToo && session.import_batch) {
       const { error: qErr } = await supabase
         .from("questions")
@@ -269,7 +281,7 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
     toast.success(deleteQuestionsToo ? "Session and its questions deleted" : "Session log removed");
     if (openId === session.id) setOpenId(null);
     await loadSessions();
-    if (deleteQuestionsToo) void setCloudSchool(schoolId);
+    if (deleteQuestionsToo) void setCloudSchool(schoolId, user?.id, true);
   }
 
   return (
@@ -355,14 +367,14 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
                       <div className="flex flex-wrap gap-2">
                         {s.saved_count > 0 && (
                           <button
-                            onClick={() => void deleteSession(s, true)}
+                            onClick={() => setPendingConfirm({ kind: "session", session: s, deleteQuestionsToo: true })}
                             className="rounded-md border border-destructive/40 px-2.5 py-1 text-xs text-destructive hover:bg-destructive/10"
                           >
                             Delete session &amp; all questions
                           </button>
                         )}
                         <button
-                          onClick={() => void deleteSession(s, false)}
+                          onClick={() => setPendingConfirm({ kind: "session", session: s, deleteQuestionsToo: false })}
                           className="rounded-md border border-input px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
                         >
                           Remove log
@@ -579,7 +591,7 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
                                         Modify
                                       </button>
                                       <button
-                                        onClick={() => void deleteQuestion(s, q.id)}
+                                        onClick={() => setPendingConfirm({ kind: "question", session: s, qId: q.id })}
                                         className="text-destructive hover:underline"
                                       >
                                         Delete
@@ -628,6 +640,35 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
           })}
         </ul>
       )}
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title={
+          pendingConfirm?.kind === "question"
+            ? "Delete question?"
+            : pendingConfirm?.deleteQuestionsToo
+              ? "Delete session and questions?"
+              : "Remove session log?"
+        }
+        description={
+          pendingConfirm?.kind === "question"
+            ? "Delete this question from the school bank?"
+            : pendingConfirm?.kind === "session"
+              ? pendingConfirm.deleteQuestionsToo
+                ? `Delete this session AND all ${pendingConfirm.session.saved_count} questions saved by it?`
+                : "Remove this session log entry (questions will remain in the bank)?"
+              : undefined
+        }
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          const target = pendingConfirm;
+          setPendingConfirm(null);
+          if (!target) return;
+          if (target.kind === "question") void executeDeleteQuestion(target.session, target.qId);
+          else void executeDeleteSession(target.session, target.deleteQuestionsToo);
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
     </div>
   );
 }

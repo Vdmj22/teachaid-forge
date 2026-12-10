@@ -25,6 +25,7 @@ export interface Question {
   solution?: string | undefined;
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
+  hasDiagram?: boolean | undefined;
   topic?: string | undefined;
   subtopic?: string | undefined;
   source?: string | undefined;
@@ -58,6 +59,7 @@ export interface ReviewItem extends ExtractedQuestion {
   tempId: string;
   selected: boolean;
   status: DuplicateStatus;
+  chapterKey?: string | undefined;
   matchId?: string | undefined;
   matchPreview?: string | undefined;
 }

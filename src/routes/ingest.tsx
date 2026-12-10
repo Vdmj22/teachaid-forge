@@ -2,18 +2,20 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AlertCircle, Loader2, Sparkles, Trash2, Upload, Check } from "lucide-react";
+import { AlertCircle, Check, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
 import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
-import { addQuestions, getQuestions } from "@/lib/store";
-import { formatMcqOption } from "@/lib/qbank";
+import { dupKey, formatMcqOption, normaliseMcqAnswer } from "@/lib/qbank";
 import { classify, similarity } from "@/lib/similarity";
+import { addQuestionsAsync, getQuestions } from "@/lib/store";
+import { chaptersFor, matchChapter, normaliseClass, useCustomChapters } from "@/lib/syllabus";
 import {
   BOARDS,
   CLASS_LEVELS,
   DIFFICULTIES,
   SUBJECTS,
+  normaliseBoard,
   type Difficulty,
   type ReviewItem,
 } from "@/lib/types";
@@ -21,23 +23,30 @@ import {
 export const Route = createFileRoute("/ingest")({
   head: () => ({
     meta: [
-      { title: "Ingestion Terminal · ExamForge Studio" },
+      { title: "Ingestion Terminal · ExamForge Studio — Mathematics by Ved Sir" },
       {
         name: "description",
         content:
-          "Bulk-extract CBSE/ICSE questions from pasted text, PDFs and scanned papers with LaTeX formatting and duplicate detection.",
+          "Bulk-extract CBSE/ICSE questions from pasted text, PDFs, and scanned papers with LaTeX formatting and duplicate detection.",
       },
-      { property: "og:title", content: "Ingestion Terminal · ExamForge Studio" },
+      { property: "og:title", content: "Ingestion Terminal · ExamForge Studio — Mathematics by Ved Sir" },
       {
         property: "og:description",
-        content: "Bulk-extract exam questions from text, PDFs and scans with duplicate detection.",
+        content: "Bulk-extract exam questions from text, PDFs, and scans with duplicate detection.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: () => <Guard need="canIngest"><IngestPage /></Guard>,
+  component: () => (
+    <Guard need="canIngest">
+      <IngestPage />
+    </Guard>
+  ),
 });
+
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const statusStyles: Record<string, string> = {
   EXACT: "bg-destructive/10 text-destructive border-destructive/30",
@@ -51,6 +60,7 @@ const fieldClass =
 
 function IngestPage() {
   const runExtract = useServerFn(extractQuestions);
+  const custom = useCustomChapters();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
   const [subject, setSubject] = useState("Mathematics");
@@ -58,28 +68,51 @@ function IngestPage() {
   const [board, setBoard] = useState("CBSE");
   const [year, setYear] = useState("");
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [extractionError, setExtractionError] = useState<string | null>(null);
 
   async function onFiles(list: FileList | null) {
     if (!list) return;
-    const read = await Promise.all(
-      Array.from(list).map(
-        (file) =>
-          new Promise<{ name: string; mimeType: string; dataUrl: string }>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve({
-                name: file.name,
-                mimeType: file.type || "application/pdf",
-                dataUrl: String(reader.result),
-              });
-            reader.onerror = () => reject(new Error("Could not read file"));
-            reader.readAsDataURL(file);
-          }),
-      ),
-    );
-    setFiles((prev) => [...prev, ...read]);
+    const incoming = Array.from(list);
+    const remainingSlots = MAX_FILES - files.length;
+    if (remainingSlots <= 0) {
+      toast.error(`You can attach up to ${MAX_FILES} files at once.`);
+      return;
+    }
+    const valid: File[] = [];
+    for (const file of incoming.slice(0, remainingSlots)) {
+      if (file.size > MAX_FILE_BYTES) {
+        toast.error(`${file.name} exceeds the 10 MB limit and was skipped.`);
+        continue;
+      }
+      valid.push(file);
+    }
+    if (incoming.length > remainingSlots) {
+      toast.info(`Only the first ${remainingSlots} file(s) were added (max ${MAX_FILES}).`);
+    }
+    if (!valid.length) return;
+    try {
+      const read = await Promise.all(
+        valid.map(
+          (file) =>
+            new Promise<{ name: string; mimeType: string; dataUrl: string }>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () =>
+                resolve({
+                  name: file.name,
+                  mimeType: file.type || "application/pdf",
+                  dataUrl: String(reader.result),
+                });
+              reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
+      setFiles((prev) => [...prev, ...read]);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not read selected file.");
+    }
   }
 
   async function handleExtract() {
@@ -101,34 +134,72 @@ function IngestPage() {
       const extracted = result.questions;
 
       const existing = getQuestions();
+      const existingKeys = new Set(existing.map((e) => dupKey(e)));
       const reviewed: ReviewItem[] = extracted.map((q, i) => {
-        let best = 0;
+        const normBoard = normaliseBoard(q.board || board) || board;
+        const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
+        const normSubject = q.subject || subject;
+        const matchedChapter = matchChapter(
+          q.chapter ?? "",
+          null,
+          chaptersFor(normBoard, normClass, normSubject, custom),
+        );
+        const options = q.options ?? [];
+        const answer = normaliseMcqAnswer(q.answer, options) ?? q.answer;
+        const candidateKey = dupKey({
+          content: q.content,
+          options,
+          subject: normSubject,
+          classLevel: normClass,
+          board: normBoard,
+          chapter: matchedChapter?.name ?? q.chapter ?? "",
+          marks: Math.max(1, Number(q.marks) || 1),
+          questionType: q.questionType,
+          figureDescription: q.figureDescription ?? "",
+        });
+
+        let best = existingKeys.has(candidateKey) ? 1 : 0;
         let match: (typeof existing)[number] | undefined;
-        for (const e of existing) {
-          const score = similarity(q.content, e.content);
-          if (score > best) {
-            best = score;
-            match = e;
+        if (best < 1) {
+          for (const e of existing) {
+            const score = similarity(q.content, e.content);
+            if (score > best) {
+              best = score;
+              match = e;
+            }
           }
+        } else {
+          match = existing.find((e) => dupKey(e) === candidateKey);
         }
         const status = classify(best);
         return {
           ...q,
-          options: q.options ?? [],
+          board: normBoard,
+          classLevel: normClass,
+          subject: normSubject,
+          chapter: matchedChapter?.name ?? q.chapter ?? "",
+          chapterKey: matchedChapter?.key,
+          answer,
+          marks: Math.max(1, Number(q.marks) || 1),
+          options,
           figureDescription: q.figureDescription ?? "",
           tempId: `t-${Date.now()}-${i}`,
-          selected: true,
+          selected: status !== "EXACT",
           status,
           matchId: match?.id,
           matchPreview: status === "UNIQUE" ? undefined : match?.content.slice(0, 120),
         };
       });
       setItems(reviewed);
-      toast.success(`${reviewed.length} questions extracted and checked for duplicates.`);
+      const exactCount = reviewed.filter((r) => r.status === "EXACT").length;
+      toast.success(
+        `${reviewed.length} questions extracted${exactCount ? ` (${exactCount} exact duplicate${exactCount === 1 ? "" : "s"} deselected)` : ""}.`,
+      );
     } catch (error) {
-      const message = error instanceof Error
-        ? error.message
-        : "Extraction failed. Your text and files are still here; please try again.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Extraction failed. Your text and files are still here; please try again.";
       setExtractionError(message);
       toast.error(message);
     } finally {
@@ -140,33 +211,68 @@ function IngestPage() {
     setItems((prev) => prev.map((i) => (i.tempId === tempId ? { ...i, ...next } : i)));
   }
 
-  function commit(all = false) {
+  async function commit(all = false) {
+    if (saving) return;
     const chosen = all ? items : items.filter((i) => i.selected);
     if (chosen.length === 0) {
       toast.error("Select at least one question to save.");
       return;
     }
-    addQuestions(
-      chosen.map((q) => ({
-        content: q.content,
-        options: q.options,
-        figureDescription: q.figureDescription,
-        subject: q.subject || subject,
-        classLevel: q.classLevel || classLevel,
-        board: q.board || board,
-        year: q.year ?? year,
-        answer: q.answer,
-        solution: q.solution,
-        chapter: q.chapter,
-        marks: q.marks,
-        difficulty: q.difficulty,
-        questionType: q.questionType,
-      })),
-    );
-    setItems([]);
-    setText("");
-    setFiles([]);
-    toast.success(`${chosen.length} questions added to your question bank.`);
+    setSaving(true);
+    try {
+      const existingKeys = new Set(getQuestions().map((q) => dupKey(q)));
+      const toInsert = chosen
+        .map((q) => {
+          const normBoard = normaliseBoard(q.board || board) || board;
+          const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
+          const normSubject = q.subject || subject;
+          const matched = matchChapter(
+            q.chapter ?? "",
+            null,
+            chaptersFor(normBoard, normClass, normSubject, custom),
+          );
+          return {
+            content: q.content,
+            options: q.options,
+            figureDescription: q.figureDescription,
+            subject: normSubject,
+            classLevel: normClass,
+            board: normBoard,
+            year: q.year ?? year,
+            answer: normaliseMcqAnswer(q.answer, q.options) ?? q.answer,
+            solution: q.solution,
+            chapter: matched?.name ?? q.chapter,
+            chapterKey: matched?.key ?? q.chapterKey,
+            marks: Math.max(1, Number(q.marks) || 1),
+            difficulty: q.difficulty,
+            questionType: q.questionType,
+          };
+        })
+        .filter((q) => {
+          const key = dupKey(q);
+          if (existingKeys.has(key)) return false;
+          existingKeys.add(key);
+          return true;
+        });
+
+      if (!toInsert.length) {
+        toast.info("All chosen questions already exist in your question bank.");
+        return;
+      }
+
+      const { ok, created } = await addQuestionsAsync(toInsert);
+      if (!ok) return;
+
+      const skipped = chosen.length - created.length;
+      setItems([]);
+      setText("");
+      setFiles([]);
+      toast.success(
+        `${created.length} questions saved to your question bank${skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)` : ""}.`,
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -174,8 +280,7 @@ function IngestPage() {
       <div className="mb-6">
         <h1 className="font-display text-2xl font-bold">Ingestion Terminal</h1>
         <p className="text-sm text-muted-foreground">
-          Paste a paper or upload scans and PDFs. Questions come back structured, LaTeX-formatted
-          and duplicate-checked.
+          Paste a paper or upload scans and PDFs. Questions come back structured, LaTeX-formatted and duplicate-checked.
         </p>
       </div>
 
@@ -198,7 +303,10 @@ function IngestPage() {
                 multiple
                 accept="image/*,application/pdf"
                 className="hidden"
-                onChange={(e) => void onFiles(e.target.files)}
+                onChange={(e) => {
+                  void onFiles(e.target.files);
+                  e.target.value = "";
+                }}
               />
             </label>
             {files.map((f, i) => (
@@ -222,17 +330,10 @@ function IngestPage() {
         <aside className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-paper">
           <h2 className="font-display text-base font-bold">Scope</h2>
           <Select label="Subject" value={subject} onChange={setSubject} options={SUBJECTS} />
-          <Select
-            label="Class level"
-            value={classLevel}
-            onChange={setClassLevel}
-            options={CLASS_LEVELS}
-          />
+          <Select label="Class level" value={classLevel} onChange={setClassLevel} options={CLASS_LEVELS} />
           <Select label="Board / exam" value={board} onChange={setBoard} options={BOARDS} />
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
-              Default year
-            </label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Default year</label>
             <input value={year} onChange={(e) => setYear(e.target.value)} className={fieldClass} />
           </div>
           <button
@@ -244,7 +345,7 @@ function IngestPage() {
             {loading ? "Extracting…" : "Extract questions"}
           </button>
           <p className="text-xs text-muted-foreground">
-            Large papers can take a minute. Keep this tab open while it works.
+            Large papers can take a minute. Keep this tab open while it works. Max {MAX_FILES} files (10 MB each).
           </p>
         </aside>
       </div>
@@ -258,9 +359,7 @@ function IngestPage() {
           <div>
             <p className="font-semibold">Extraction paused</p>
             <p>{extractionError}</p>
-            <p className="mt-1 text-muted-foreground">
-              Your pasted text and selected files have been kept.
-            </p>
+            <p className="mt-1 text-muted-foreground">Your pasted text and selected files have been kept.</p>
           </div>
         </div>
       )}
@@ -277,22 +376,26 @@ function IngestPage() {
             </div>
             <div className="flex gap-2">
               <button
+                disabled={saving}
                 onClick={() => setItems([])}
-                className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+                className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
               >
                 Discard all
               </button>
               <button
-                onClick={() => commit(false)}
-                className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+                disabled={saving}
+                onClick={() => void commit(false)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
               >
-                Save selected
+                {saving && <Loader2 className="size-4 animate-spin" />} Save selected
               </button>
               <button
-                onClick={() => commit(true)}
-                className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                disabled={saving}
+                onClick={() => void commit(true)}
+                className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
-                <Check className="size-4" /> Save all {items.length} to question bank
+                {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Save all{" "}
+                {items.length} to question bank
               </button>
             </div>
           </header>
@@ -308,9 +411,7 @@ function IngestPage() {
                 />
                 <div className="min-w-0 flex-1">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`rounded-full border px-2 py-0.5 font-semibold ${statusStyles[item.status]}`}
-                    >
+                    <span className={`rounded-full border px-2 py-0.5 font-semibold ${statusStyles[item.status]}`}>
                       {item.status}
                     </span>
                     <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
@@ -325,9 +426,7 @@ function IngestPage() {
                     />
                     <select
                       value={item.difficulty}
-                      onChange={(e) =>
-                        patch(item.tempId, { difficulty: e.target.value as Difficulty })
-                      }
+                      onChange={(e) => patch(item.tempId, { difficulty: e.target.value as Difficulty })}
                       className="rounded-full border border-input bg-card px-2 py-0.5 text-xs"
                     >
                       {DIFFICULTIES.map((d) => (
@@ -336,8 +435,9 @@ function IngestPage() {
                     </select>
                     <input
                       type="number"
+                      min={1}
                       value={item.marks}
-                      onChange={(e) => patch(item.tempId, { marks: Number(e.target.value) })}
+                      onChange={(e) => patch(item.tempId, { marks: Math.max(1, Number(e.target.value) || 1) })}
                       className="w-16 rounded-full border border-input bg-card px-2 py-0.5 text-xs"
                     />
                   </div>

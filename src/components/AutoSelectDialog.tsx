@@ -1,15 +1,44 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Star, Trash2, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
-import { addToWorksheet, clearWorksheet, setPaperConfig, useQuestions, useWorksheet } from "@/lib/store";
-import { timeForMarks, titleFromChapters } from "@/lib/qbank";
-import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { ALL_BOARDS, autoSelect, eligiblePool, scaleDistribution, dupKey, normaliseText, yearList, defaultQuestionPickerBoard, matchesBoardFilter, type AutoSelectCriteria } from "@/lib/qbank";
 import { QUESTION_TYPES } from "@/lib/markdown";
+import {
+  ALL_BOARDS,
+  autoSelect,
+  defaultQuestionPickerBoard,
+  dupKey,
+  eligiblePool,
+  matchesBoardFilter,
+  normaliseText,
+  scaleDistribution,
+  timeForMarks,
+  titleFromChapters,
+  yearList,
+  type AutoSelectCriteria,
+} from "@/lib/qbank";
+import { normaliseClass } from "@/lib/syllabus";
 import { useSchool } from "@/lib/school";
+import {
+  addToWorksheet,
+  clearWorksheet,
+  ensureDiagramsLoaded,
+  setPaperConfig,
+  useFavorites,
+  useQuestions,
+  useWorksheet,
+} from "@/lib/store";
+import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
+import {
+  BOARDS,
+  CLASS_LEVELS,
+  SECTION_KEYS,
+  SUBJECTS,
+  type Difficulty,
+  type Question,
+  type QuestionType,
+} from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
-import { BOARDS, CLASS_LEVELS, SECTION_KEYS, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
   "rounded-md border border-input bg-card px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring/40";
@@ -24,6 +53,7 @@ export function AutoSelectDialog({
 }) {
   const bank = useQuestions();
   const worksheet = useWorksheet();
+  const favorites = useFavorites();
   const custom = useCustomChapters();
   const { perms } = useSchool();
   const { usedIds } = useUsedQuestionIds();
@@ -42,29 +72,47 @@ export function AutoSelectDialog({
   const [useDiff, setUseDiff] = useState(false);
   const [diff, setDiff] = useState<Record<Difficulty, number>>({ Easy: 30, Medium: 50, Hard: 20 });
   const [allowRepeats, setAllowRepeats] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000));
   const [picked, setPicked] = useState<Question[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [acceptedShortfall, setAcceptedShortfall] = useState(false);
   const [grouping, setGrouping] = useState<"question" | "topic">("question");
 
-  // Chapter options: syllabus chapters + any chapter names present in the bank for this class/subject.
+  const sourceBank = useMemo(
+    () => (favoritesOnly ? bank.filter((q) => favorites.has(q.id)) : bank),
+    [bank, favoritesOnly, favorites],
+  );
+
+  const normClass = normaliseClass(classLevel);
+  const normSub = subject.trim().toLowerCase();
+
   const chapterOptions = useMemo(() => {
     const syl = chaptersFor(board, classLevel, subject, custom).map((c) => c.name);
-    const inBank = bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
+    const inBank = sourceBank
+      .filter(
+        (q) =>
+          normaliseClass(q.classLevel) === normClass &&
+          q.subject.trim().toLowerCase() === normSub &&
+          matchesBoardFilter(q.board, board),
+      )
       .map((q) => q.chapter)
       .filter(Boolean);
     return [...new Set([...syl, ...inBank])];
-  }, [board, classLevel, subject, custom, bank]);
+  }, [board, classLevel, subject, custom, sourceBank, normClass, normSub]);
 
   const yearOptions = useMemo(() => {
     const ys = new Set<string>();
-    bank
-      .filter((q) => q.classLevel === classLevel && q.subject === subject && matchesBoardFilter(q.board, board))
+    sourceBank
+      .filter(
+        (q) =>
+          normaliseClass(q.classLevel) === normClass &&
+          q.subject.trim().toLowerCase() === normSub &&
+          matchesBoardFilter(q.board, board),
+      )
       .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
     return [...ys].sort();
-  }, [bank, board, classLevel, subject]);
+  }, [sourceBank, board, normClass, normSub]);
   const fromIdx = yearFrom ? Math.max(0, yearOptions.indexOf(yearFrom)) : 0;
   const toIdx = yearTo && yearOptions.includes(yearTo) ? yearOptions.indexOf(yearTo) : yearOptions.length - 1;
 
@@ -81,15 +129,25 @@ export function AutoSelectDialog({
         if (excludedSet.has(q.id) && normaliseText(q.content)) excludedKeys.add(dupKey(q));
       }
     }
+    const seenUnique = new Set<string>();
     const counts = new Map<string, number>();
-    for (const q of bank) {
-      if (q.classLevel !== classLevel || q.subject !== subject || !matchesBoardFilter(q.board, board)) continue;
+    for (const q of sourceBank) {
+      if (
+        normaliseClass(q.classLevel) !== normClass ||
+        q.subject.trim().toLowerCase() !== normSub ||
+        !matchesBoardFilter(q.board, board)
+      ) {
+        continue;
+      }
       if (excludedSet.has(q.id)) continue;
-      if (excludedKeys.size && normaliseText(q.content) && excludedKeys.has(dupKey(q))) continue;
+      const key = dupKey(q);
+      if (excludedKeys.size && normaliseText(q.content) && excludedKeys.has(key)) continue;
+      if (seenUnique.has(key)) continue;
+      seenUnique.add(key);
       counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
     }
     return counts;
-  }, [bank, board, classLevel, subject, excludedIds]);
+  }, [bank, sourceBank, board, normClass, normSub, excludedIds]);
 
   const criteria: AutoSelectCriteria = {
     board,
@@ -105,7 +163,10 @@ export function AutoSelectDialog({
     excludeIds: excludedIds,
     seed,
   };
-  const pool = useMemo(() => eligiblePool(bank, criteria), [bank, board, classLevel, subject, chapters, types, yearFrom, yearTo, excludedIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = useMemo(
+    () => eligiblePool(sourceBank, criteria),
+    [sourceBank, board, classLevel, subject, chapters, types, yearFrom, yearTo, excludedIds], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const availability = useMemo(() => {
     const m: Record<number, number> = {};
     pool.forEach((q) => (m[q.marks] = (m[q.marks] ?? 0) + 1));
@@ -117,11 +178,14 @@ export function AutoSelectDialog({
     return m;
   }, [pool]);
 
+  useEffect(() => {
+    if (picked?.length) void ensureDiagramsLoaded(picked.map((q) => q.id));
+  }, [picked]);
+
   const totalWanted = MARK_VALUES.reduce((s, m) => s + m * (dist[m] ?? 0), 0);
   const diffSum = diff.Easy + diff.Medium + diff.Hard;
 
   function generate(fixedSeed?: number) {
-    // Fresh random seed every time so no two papers start the same way.
     const nextSeed = fixedSeed ?? Math.floor(Math.random() * 1_000_000_000);
     setSeed(nextSeed);
     if (!chapters.length) {
@@ -132,7 +196,7 @@ export function AutoSelectDialog({
       toast.error("Difficulty percentages must add up to 100.");
       return;
     }
-    const res = autoSelect(bank, { ...criteria, seed: nextSeed });
+    const res = autoSelect(sourceBank, { ...criteria, seed: nextSeed });
     let list = res.picked;
     if (grouping === "topic") {
       list = chapters.flatMap((c) => list.filter((q) => q.chapter === c));
@@ -151,7 +215,9 @@ export function AutoSelectDialog({
       (q) => q.marks === cur.marks && !used.has(q.id) && !usedText.has(dupKey(q)),
     );
     const sameDiff = alt.filter((q) => q.difficulty === cur.difficulty);
-    const choice = (sameDiff.length ? sameDiff : alt)[Math.floor(Math.random() * (sameDiff.length || alt.length))];
+    const choice = (sameDiff.length ? sameDiff : alt)[
+      Math.floor(Math.random() * (sameDiff.length || alt.length))
+    ];
     if (!choice) {
       toast.error(`No other ${cur.marks}-mark question available in the selected chapters.`);
       return;
@@ -176,10 +242,16 @@ export function AutoSelectDialog({
   function transfer() {
     if (!picked?.length) return;
     const marks = picked.reduce((s, q) => s + q.marks, 0);
-    // Every auto-selection starts a fresh paper with title/class/time taken from the choices.
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
-    setPaperConfig({ board: board === ALL_BOARDS ? [...new Set(picked.map((q) => q.board))].join(", ") : board, classLevel, subject, examTitle: titleFromChapters(chapters, marks), time: timeForMarks(marks), maxMarks: String(marks) });
+    setPaperConfig({
+      board: board === ALL_BOARDS ? [...new Set(picked.map((q) => q.board))].join(", ") : board,
+      classLevel,
+      subject,
+      examTitle: titleFromChapters(chapters, marks),
+      time: timeForMarks(marks),
+      maxMarks: String(marks),
+    });
     picked.forEach((q) => addToWorksheet(q));
     toast.success(`New paper created with ${picked.length} questions (${marks} marks).`);
     onClose();
@@ -195,44 +267,94 @@ export function AutoSelectDialog({
   const pickedMarks = (picked ?? []).reduce((s, q) => s + q.marks, 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3" role="dialog" aria-label="Auto-select questions">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3"
+      role="dialog"
+      aria-label="Auto-select questions"
+    >
       <div className="flex max-h-[92vh] w-full max-w-6xl flex-col rounded-xl border border-border bg-card shadow-paper">
         <div className="flex items-center justify-between border-b border-border px-5 py-3">
           <div>
             <h2 className="font-display text-lg font-bold">Auto-select questions</h2>
-            <p className="text-xs text-muted-foreground">Picks only from your bank, only from the chapters you choose.</p>
+            <p className="text-xs text-muted-foreground">
+              Picks unique questions only from your bank and the chapters you choose.
+            </p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted"><X className="size-4" /></button>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+            <X className="size-4" />
+          </button>
         </div>
         <div className="grid flex-1 gap-4 overflow-auto p-5 lg:grid-cols-[340px_1fr]">
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-3 gap-2">
-              <select aria-label="Board" className={field} value={board} onChange={(e) => { setBoard(e.target.value); setChapters([]); }}>
+              <select
+                aria-label="Board"
+                className={field}
+                value={board}
+                onChange={(e) => {
+                  setBoard(e.target.value);
+                  setChapters([]);
+                }}
+              >
                 <option value={ALL_BOARDS}>All boards</option>
-                {BOARDS.map((b) => <option key={b}>{b}</option>)}
+                {BOARDS.map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
               </select>
-              <select aria-label="Class" className={field} value={classLevel} onChange={(e) => { setClassLevel(e.target.value); setChapters([]); }}>
-                {CLASS_LEVELS.map((b) => <option key={b}>{b}</option>)}
+              <select
+                aria-label="Class"
+                className={field}
+                value={classLevel}
+                onChange={(e) => {
+                  setClassLevel(e.target.value);
+                  setChapters([]);
+                }}
+              >
+                {CLASS_LEVELS.map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
               </select>
-              <select aria-label="Subject" className={field} value={subject} onChange={(e) => { setSubject(e.target.value); setChapters([]); }}>
-                {subjectOptions.map((b) => <option key={b}>{b}</option>)}
+              <select
+                aria-label="Subject"
+                className={field}
+                value={subject}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  setChapters([]);
+                }}
+              >
+                {subjectOptions.map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
               </select>
             </div>
             <div className="rounded-md border border-border p-2">
               <div className="mb-1 flex items-center justify-between text-xs font-semibold">
                 <span>Chapters ({chapters.length})</span>
                 <span className="flex gap-2">
-                  <button className="text-primary" onClick={() => setChapters(chapterOptions)}>All</button>
-                  <button className="text-muted-foreground" onClick={() => setChapters([])}>None</button>
+                  <button className="text-primary" onClick={() => setChapters(chapterOptions)}>
+                    All
+                  </button>
+                  <button className="text-muted-foreground" onClick={() => setChapters([])}>
+                    None
+                  </button>
                 </span>
               </div>
               <div className="max-h-44 space-y-0.5 overflow-auto pr-2">
-                {chapterOptions.length === 0 && <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>}
+                {chapterOptions.length === 0 && (
+                  <p className="text-xs text-muted-foreground">No chapters configured or found for this class and subject.</p>
+                )}
                 {chapterOptions.map((c) => {
                   const n = chapterCounts.get(c) ?? 0;
                   return (
                     <label key={c} className="flex items-center gap-2 text-xs">
-                      <input type="checkbox" checked={chapters.includes(c)} onChange={(e) => setChapters(e.target.checked ? [...chapters, c] : chapters.filter((x) => x !== c))} />
+                      <input
+                        type="checkbox"
+                        checked={chapters.includes(c)}
+                        onChange={(e) =>
+                          setChapters(e.target.checked ? [...chapters, c] : chapters.filter((x) => x !== c))
+                        }
+                      />
                       <span className="flex-1">{c}</span>
                       <span className="text-muted-foreground">{n}</span>
                     </label>
@@ -243,35 +365,69 @@ export function AutoSelectDialog({
             <div className="rounded-md border border-border p-2">
               <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-semibold">Total marks</span>
-                <input type="number" min={1} aria-label="Total marks" className={`${field} w-20`} value={totalWanted}
-                  onChange={(e) => setDist(scaleDistribution(Math.max(1, Number(e.target.value) || 0)))} />
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="Total marks"
+                  className={`${field} w-20`}
+                  value={totalWanted}
+                  onChange={(e) => setDist(scaleDistribution(Math.max(1, Number(e.target.value) || 0)))}
+                />
                 {[20, 25, 30, 40, 50, 80].map((t) => (
-                  <button key={t} onClick={() => setDist(scaleDistribution(t))} className={`rounded-full border px-2 py-0.5 ${totalWanted === t ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
+                  <button
+                    key={t}
+                    onClick={() => setDist(scaleDistribution(t))}
+                    className={`rounded-full border px-2 py-0.5 ${
+                      totalWanted === t ? "border-primary bg-primary/10 text-primary" : "border-border"
+                    }`}
+                  >
+                    {t}
+                  </button>
                 ))}
               </div>
-              <p className="mb-1 text-xs font-semibold">Questions per marks · target {totalWanted} marks <span className="font-normal text-muted-foreground">(edit any box)</span></p>
+              <p className="mb-1 text-xs font-semibold">
+                Questions per marks · target {totalWanted} marks{" "}
+                <span className="font-normal text-muted-foreground">(edit any box)</span>
+              </p>
               <div className="grid grid-cols-3 gap-2">
                 {MARK_VALUES.map((m) => (
                   <label key={m} className="text-xs">
                     {m}-mark <span className="text-muted-foreground">({availability[m] ?? 0} avail.)</span>
-                    <input type="number" min={0} aria-label={`${m}-mark questions`} className={`${field} w-full`} value={dist[m] ?? 0} onChange={(e) => setDist({ ...dist, [m]: Math.max(0, Number(e.target.value)) })} />
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label={`${m}-mark questions`}
+                      className={`${field} w-full`}
+                      value={dist[m] ?? 0}
+                      onChange={(e) => setDist({ ...dist, [m]: Math.max(0, Number(e.target.value)) })}
+                    />
                   </label>
                 ))}
               </div>
             </div>
             <div className="rounded-md border border-border p-2">
               <label className="flex items-center gap-2 text-xs font-semibold">
-                <input type="checkbox" checked={useDiff} onChange={(e) => setUseDiff(e.target.checked)} /> Difficulty mix (%)
+                <input type="checkbox" checked={useDiff} onChange={(e) => setUseDiff(e.target.checked)} /> Difficulty
+                mix (%)
               </label>
               {useDiff && (
                 <div className="mt-1 grid grid-cols-3 gap-2">
                   {(["Easy", "Medium", "Hard"] as Difficulty[]).map((d) => (
                     <label key={d} className="text-xs">
                       {d} <span className="text-muted-foreground">({availableDiff[d]})</span>
-                      <input type="number" min={0} max={100} className={`${field} w-full`} value={diff[d]} onChange={(e) => setDiff({ ...diff, [d]: Number(e.target.value) })} />
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        className={`${field} w-full`}
+                        value={diff[d]}
+                        onChange={(e) => setDiff({ ...diff, [d]: Number(e.target.value) })}
+                      />
                     </label>
                   ))}
-                  {diffSum !== 100 && <p className="col-span-3 text-xs text-destructive">Adds up to {diffSum}%, must be 100%.</p>}
+                  {diffSum !== 100 && (
+                    <p className="col-span-3 text-xs text-destructive">Adds up to {diffSum}%, must be 100%.</p>
+                  )}
                 </div>
               )}
             </div>
@@ -279,7 +435,15 @@ export function AutoSelectDialog({
               <p className="mb-1 text-xs font-semibold">Question types (optional)</p>
               <div className="flex flex-wrap gap-1">
                 {QUESTION_TYPES.map((t) => (
-                  <button key={t} onClick={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])} className={`rounded-full border px-2 py-0.5 text-xs ${types.includes(t) ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
+                  <button
+                    key={t}
+                    onClick={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])}
+                    className={`rounded-full border px-2 py-0.5 text-xs ${
+                      types.includes(t) ? "border-primary bg-primary/10 text-primary" : "border-border"
+                    }`}
+                  >
+                    {t}
+                  </button>
                 ))}
               </div>
               <div className="mt-2 space-y-1 text-xs">
@@ -288,28 +452,77 @@ export function AutoSelectDialog({
                   <span>
                     {yearFrom || yearTo ? `${yearOptions[fromIdx] ?? "?"} – ${yearOptions[toIdx] ?? "?"}` : "Any year"}
                     {(yearFrom || yearTo) && (
-                      <button className="ml-2 text-primary" onClick={() => { setYearFrom(""); setYearTo(""); }}>Clear</button>
+                      <button
+                        className="ml-2 text-primary"
+                        onClick={() => {
+                          setYearFrom("");
+                          setYearTo("");
+                        }}
+                      >
+                        Clear
+                      </button>
                     )}
                   </span>
                 </div>
                 {yearOptions.length < 2 ? (
-                  <p className="text-muted-foreground">{yearOptions.length ? `Only ${yearOptions[0]} found.` : "No years tagged for this class and subject."}</p>
+                  <p className="text-muted-foreground">
+                    {yearOptions.length ? `Only ${yearOptions[0]} found.` : "No years tagged for this class and subject."}
+                  </p>
                 ) : (
                   <>
-                    <label className="flex items-center gap-2">From
-                      <input type="range" aria-label="Year from" className="flex-1 accent-primary" min={0} max={yearOptions.length - 1} value={fromIdx}
-                        onChange={(e) => { const i = Number(e.target.value); setYearFrom(yearOptions[i]!); if (i > toIdx) setYearTo(yearOptions[i]!); else if (!yearTo) setYearTo(yearOptions[toIdx]!); }} />
+                    <label className="flex items-center gap-2">
+                      From
+                      <input
+                        type="range"
+                        aria-label="Year from"
+                        className="flex-1 accent-primary"
+                        min={0}
+                        max={yearOptions.length - 1}
+                        value={fromIdx}
+                        onChange={(e) => {
+                          const i = Number(e.target.value);
+                          setYearFrom(yearOptions[i]!);
+                          if (i > toIdx) setYearTo(yearOptions[i]!);
+                          else if (!yearTo) setYearTo(yearOptions[toIdx]!);
+                        }}
+                      />
                     </label>
-                    <label className="flex items-center gap-2">To&nbsp;&nbsp;&nbsp;
-                      <input type="range" aria-label="Year to" className="flex-1 accent-primary" min={0} max={yearOptions.length - 1} value={toIdx}
-                        onChange={(e) => { const i = Number(e.target.value); setYearTo(yearOptions[i]!); if (i < fromIdx) setYearFrom(yearOptions[i]!); else if (!yearFrom) setYearFrom(yearOptions[fromIdx]!); }} />
+                    <label className="flex items-center gap-2">
+                      To&nbsp;&nbsp;&nbsp;
+                      <input
+                        type="range"
+                        aria-label="Year to"
+                        className="flex-1 accent-primary"
+                        min={0}
+                        max={yearOptions.length - 1}
+                        value={toIdx}
+                        onChange={(e) => {
+                          const i = Number(e.target.value);
+                          setYearTo(yearOptions[i]!);
+                          if (i < fromIdx) setYearFrom(yearOptions[i]!);
+                          else if (!yearFrom) setYearFrom(yearOptions[fromIdx]!);
+                        }}
+                      />
                     </label>
                     <p className="text-muted-foreground">Includes a question if any of its years is in the range.</p>
                   </>
                 )}
               </div>
-              <label className="mt-2 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={allowRepeats} onChange={(e) => setAllowRepeats(e.target.checked)} />
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={favoritesOnly}
+                  onChange={(e) => setFavoritesOnly(e.target.checked)}
+                />
+                <Star className="size-3.5 text-amber-500" />
+                <span>Favorites only ({favorites.size} starred)</span>
+              </label>
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={allowRepeats}
+                  onChange={(e) => setAllowRepeats(e.target.checked)}
+                />
                 <span>
                   Allow previously used questions (repeats)
                   {usedIds.size > 0 && !allowRepeats && (
@@ -318,7 +531,13 @@ export function AutoSelectDialog({
                 </span>
               </label>
               <label className="mt-2 flex items-center gap-2 text-xs">
-                Seed <input type="number" className={`${field} w-24`} value={seed} onChange={(e) => setSeed(Number(e.target.value))} />
+                Seed{" "}
+                <input
+                  type="number"
+                  className={`${field} w-24`}
+                  value={seed}
+                  onChange={(e) => setSeed(Number(e.target.value))}
+                />
                 <span className="text-muted-foreground">same seed = same paper</span>
               </label>
             </div>
@@ -335,38 +554,90 @@ export function AutoSelectDialog({
               </select>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => generate()} className="flex-1 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground">Generate selection</button>
-              <button aria-label="New random selection" onClick={() => { const s = Math.floor(Math.random() * 100000); setSeed(s); generate(s); }} className="rounded-md border border-input px-3 py-2 hover:bg-muted"><Shuffle className="size-4" /></button>
+              <button
+                onClick={() => generate()}
+                className="flex-1 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground"
+              >
+                Generate selection
+              </button>
+              <button
+                aria-label="New random selection"
+                onClick={() => {
+                  const s = Math.floor(Math.random() * 100000);
+                  setSeed(s);
+                  generate(s);
+                }}
+                className="rounded-md border border-input px-3 py-2 hover:bg-muted"
+              >
+                <Shuffle className="size-4" />
+              </button>
             </div>
           </div>
 
           <div className="min-w-0 space-y-3">
             {picked === null ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">{pool.length} questions match these settings. Pick chapters and generate.</p>
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                {pool.length} questions match these settings. Pick chapters and generate.
+              </p>
             ) : (
               <>
                 {warnings.length > 0 && (
                   <div className="rounded-md border border-warning/50 bg-warning/10 p-3 text-xs" role="alert">
-                    <p className="mb-1 flex items-center gap-1 font-semibold"><AlertTriangle className="size-4" /> Not enough questions for this request</p>
-                    {warnings.map((w) => <p key={w}>{w}</p>)}
-                    <p className="mt-1">Available difficulty mix: Easy {availableDiff["Easy"]}, Medium {availableDiff["Medium"]}, Hard {availableDiff["Hard"]}.</p>
+                    <p className="mb-1 flex items-center gap-1 font-semibold">
+                      <AlertTriangle className="size-4" /> Not enough questions for this request
+                    </p>
+                    {warnings.map((w) => (
+                      <p key={w}>{w}</p>
+                    ))}
+                    <p className="mt-1">
+                      Available difficulty mix: Easy {availableDiff["Easy"]}, Medium {availableDiff["Medium"]}, Hard{" "}
+                      {availableDiff["Hard"]}.
+                    </p>
                     <label className="mt-2 flex items-center gap-2 font-medium">
-                      <input type="checkbox" checked={acceptedShortfall} onChange={(e) => setAcceptedShortfall(e.target.checked)} /> Accept the shorter selection
+                      <input
+                        type="checkbox"
+                        checked={acceptedShortfall}
+                        onChange={(e) => setAcceptedShortfall(e.target.checked)}
+                      />{" "}
+                      Accept the shorter selection
                     </label>
                   </div>
                 )}
                 <table className="w-full text-xs" data-testid="chapter-summary">
-                  <thead className="text-left text-muted-foreground"><tr><th>Chapter</th><th className="text-right">Available</th><th className="text-right">Selected</th><th className="text-right">Marks</th></tr></thead>
+                  <thead className="text-left text-muted-foreground">
+                    <tr>
+                      <th>Chapter</th>
+                      <th className="text-right">Available</th>
+                      <th className="text-right">Selected</th>
+                      <th className="text-right">Marks</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {summary.map((s) => <tr key={s.c} className="border-t border-border"><td>{s.c}</td><td className="text-right">{s.avail}</td><td className="text-right">{s.sel}</td><td className="text-right">{s.marks}</td></tr>)}
-                    <tr className="border-t border-border font-semibold"><td>Total</td><td className="text-right">{pool.length}</td><td className="text-right">{picked.length}</td><td className="text-right">{pickedMarks} / {totalWanted}</td></tr>
+                    {summary.map((s) => (
+                      <tr key={s.c} className="border-t border-border">
+                        <td>{s.c}</td>
+                        <td className="text-right">{s.avail}</td>
+                        <td className="text-right">{s.sel}</td>
+                        <td className="text-right">{s.marks}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-border font-semibold">
+                      <td>Total</td>
+                      <td className="text-right">{pool.length}</td>
+                      <td className="text-right">{picked.length}</td>
+                      <td className="text-right">
+                        {pickedMarks} / {totalWanted}
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
                 <ol className="space-y-2">
                   {picked.map((q, i) => (
                     <li key={q.id} className="rounded-md border border-border p-2">
                       {grouping === "topic" && q.chapter !== picked[i - 1]?.chapter && (
-                        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-primary">{q.chapter}</p>
+                        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-primary">
+                          {q.chapter}
+                        </p>
                       )}
                       <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
                         <strong>{i + 1}.</strong>
@@ -374,31 +645,75 @@ export function AutoSelectDialog({
                         <span className="rounded-full bg-muted px-2">{q.difficulty}</span>
                         <span className="text-muted-foreground">{q.chapter}</span>
                         <span className="ml-auto flex gap-1">
-                          <button aria-label="Move up" onClick={() => move(i, -1)} className="rounded p-1 hover:bg-muted"><ArrowUp className="size-3.5" /></button>
-                          <button aria-label="Move down" onClick={() => move(i, 1)} className="rounded p-1 hover:bg-muted"><ArrowDown className="size-3.5" /></button>
-                          <button aria-label="Replace" onClick={() => replace(i)} className="rounded p-1 hover:bg-muted"><RefreshCw className="size-3.5" /></button>
-                          <button aria-label="Remove" onClick={() => setPicked(picked.filter((_, j) => j !== i))} className="rounded p-1 hover:bg-muted"><Trash2 className="size-3.5" /></button>
+                          <button
+                            aria-label="Move up"
+                            onClick={() => move(i, -1)}
+                            className="rounded p-1 hover:bg-muted"
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </button>
+                          <button
+                            aria-label="Move down"
+                            onClick={() => move(i, 1)}
+                            className="rounded p-1 hover:bg-muted"
+                          >
+                            <ArrowDown className="size-3.5" />
+                          </button>
+                          <button
+                            aria-label="Replace"
+                            onClick={() => replace(i)}
+                            className="rounded p-1 hover:bg-muted"
+                          >
+                            <RefreshCw className="size-3.5" />
+                          </button>
+                          <button
+                            aria-label="Remove"
+                            onClick={() => setPicked(picked.filter((_, j) => j !== i))}
+                            className="rounded p-1 hover:bg-muted"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
                         </span>
                       </div>
                       <MathText className="text-sm">{q.content}</MathText>
                     </li>
                   ))}
                 </ol>
-                <select className={`${field} w-full`} value="" onChange={(e) => addManual(e.target.value)} aria-label="Add a question manually">
+                <select
+                  className={`${field} w-full`}
+                  value=""
+                  onChange={(e) => addManual(e.target.value)}
+                  aria-label="Add a question manually"
+                >
                   <option value="">+ Add a question manually…</option>
-                  {pool.filter((q) => !picked.some((p) => p.id === q.id)).slice(0, 300).map((q) => (
-                    <option key={q.id} value={q.id}>[{q.marks}m · {q.chapter}] {q.content.slice(0, 90)}</option>
-                  ))}
+                  {pool
+                    .filter((q) => !picked.some((p) => p.id === q.id))
+                    .slice(0, 300)
+                    .map((q) => (
+                      <option key={q.id} value={q.id}>
+                        [{q.marks}m · {q.chapter}] {q.content.slice(0, 90)}
+                      </option>
+                    ))}
                 </select>
               </>
             )}
           </div>
         </div>
         <div className="flex items-center gap-3 border-t border-border px-5 py-3 text-sm">
-          <span className="text-muted-foreground">{picked ? `${picked.length} questions · ${pickedMarks} marks` : ""}</span>
+          <span className="text-muted-foreground">
+            {picked ? `${picked.length} questions · ${pickedMarks} marks` : ""}
+          </span>
           <div className="ml-auto flex gap-2">
-            <button onClick={onClose} className="rounded-md border border-input px-4 py-2">Cancel</button>
-            <button disabled={!picked?.length || (warnings.length > 0 && !acceptedShortfall)} onClick={transfer} className="rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">Add to Paper Designer</button>
+            <button onClick={onClose} className="rounded-md border border-input px-4 py-2">
+              Cancel
+            </button>
+            <button
+              disabled={!picked?.length || (warnings.length > 0 && !acceptedShortfall)}
+              onClick={transfer}
+              className="rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              Add to Paper Designer
+            </button>
           </div>
         </div>
       </div>

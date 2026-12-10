@@ -9,6 +9,7 @@ import { SECTION_KEYS } from "./types";
 
 const QUESTIONS_KEY = "examforge.questions.v1";
 const WORKSHEET_KEY = "examforge.worksheet.v1";
+const FAVORITES_KEY_PREFIX = "examforge.favorites.v1:";
 
 const emptyWorksheet: WorksheetState = {
   config: {
@@ -41,19 +42,53 @@ const emptyWorksheet: WorksheetState = {
 
 let questions: Question[] = [];
 let worksheet: WorksheetState = emptyWorksheet;
+let favoriteIds: ReadonlySet<string> = new Set();
 let hydrated = false;
 /** When set, the question bank is the school's shared cloud bank. */
 let cloudSchoolId: string | null = null;
+let currentUserId: string | null = null;
+let loadSeq = 0;
+let cloudFavoritesSupported = true;
+const diagramFetchInFlight = new Set<string>();
+const diagramCheckedEmpty = new Set<string>();
 const listeners = new Set<() => void>();
 
 function emit() {
   listeners.forEach((l) => l());
 }
 
+function favoritesStorageKey(userId: string | null) {
+  return `${FAVORITES_KEY_PREFIX}${userId || "guest"}`;
+}
+
+function readLocalFavorites(userId: string | null): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(favoritesStorageKey(userId));
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeLocalFavorites(userId: string | null, set: ReadonlySet<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(favoritesStorageKey(userId), JSON.stringify(Array.from(set)));
+  } catch {
+    /* ignore storage quota for favorites */
+  }
+}
+
 function readLocal(): Question[] {
   try {
     const q = window.localStorage.getItem(QUESTIONS_KEY);
-    return q ? (JSON.parse(q) as Question[]) : [];
+    const parsed = q ? (JSON.parse(q) as Question[]) : [];
+    return parsed.map((item) => ({
+      ...item,
+      hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
+    }));
   } catch {
     return [];
   }
@@ -64,6 +99,7 @@ function hydrate() {
   hydrated = true;
   try {
     if (!cloudSchoolId) questions = readLocal();
+    favoriteIds = readLocalFavorites(currentUserId);
     const w = window.localStorage.getItem(WORKSHEET_KEY);
     if (w) {
       const parsed = JSON.parse(w) as WorksheetState;
@@ -128,6 +164,7 @@ type Row = {
 };
 
 function fromRow(r: Row): Question {
+  const diagramDataUrl = repairSvgDataUrl(r.diagram_data_url);
   return {
     id: r.id,
     content: r.content,
@@ -142,8 +179,9 @@ function fromRow(r: Row): Question {
     difficulty: r.difficulty as Difficulty,
     questionType: r.question_type as QuestionType,
     solution: r.solution ?? undefined,
-    diagramDataUrl: repairSvgDataUrl(r.diagram_data_url),
+    diagramDataUrl,
     diagramMimeType: r.diagram_mime_type ?? undefined,
+    hasDiagram: Boolean(diagramDataUrl || r.diagram_mime_type),
     topic: r.topic || undefined,
     subtopic: r.subtopic || undefined,
     source: r.source || undefined,
@@ -173,7 +211,14 @@ function toRow(q: Partial<Question>) {
   if ("solution" in q) out["solution"] = q.solution ?? null;
   if ("diagramDataUrl" in q) out["diagram_data_url"] = q.diagramDataUrl ?? null;
   if ("diagramMimeType" in q) out["diagram_mime_type"] = q.diagramMimeType ?? null;
-  const str: [keyof Question, string][] = [["topic","topic"],["subtopic","subtopic"],["source","source"],["syllabus","syllabus"],["chapterKey","chapter_key"],["importBatch","import_batch"]];
+  const str: [keyof Question, string][] = [
+    ["topic", "topic"],
+    ["subtopic", "subtopic"],
+    ["source", "source"],
+    ["syllabus", "syllabus"],
+    ["chapterKey", "chapter_key"],
+    ["importBatch", "import_batch"],
+  ];
   for (const [k, col] of str) if (k in q) out[col] = (q[k] as string | undefined) ?? "";
   if ("answer" in q) out["answer"] = q.answer ?? null;
   if (q.tags !== undefined) out["tags"] = q.tags;
@@ -186,17 +231,66 @@ function cloudError(error: { message: string } | null, what: string) {
 
 let questionsLoading = false;
 
+async function syncFavoritesFromCloud(schoolId: string | null, userId: string | null, seq: number) {
+  const local = readLocalFavorites(userId);
+  favoriteIds = local;
+  emit();
+
+  if (!schoolId || !userId || !cloudFavoritesSupported) return;
+  try {
+    const { data, error } = await supabase
+      .from("favorite_questions")
+      .select("question_id")
+      .eq("school_id", schoolId)
+      .eq("user_id", userId);
+    if (error) {
+      // Gracefully fall back to localStorage if migration 0012 has not been pushed yet.
+      if (/favorite_questions|relation|does not exist|schema cache/i.test(error.message)) {
+        cloudFavoritesSupported = false;
+      }
+      return;
+    }
+    if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+    const merged = new Set(local);
+    for (const row of data ?? []) {
+      if (row.question_id) merged.add(row.question_id);
+    }
+    favoriteIds = merged;
+    writeLocalFavorites(userId, merged);
+    emit();
+  } catch {
+    /* keep local favorites */
+  }
+}
+
 /** Switches the bank between this device (null) and a school's shared bank. */
-export async function setCloudSchool(schoolId: string | null) {
+export async function setCloudSchool(schoolId: string | null, userId?: string | null, force = false) {
   if (typeof window === "undefined") return;
   hydrate();
+  const nextUserId = userId ?? null;
+  if (!force && schoolId === cloudSchoolId && (schoolId === null ? true : questions.length > 0 || questionsLoading)) {
+    if (nextUserId !== currentUserId) {
+      currentUserId = nextUserId;
+      void syncFavoritesFromCloud(schoolId, currentUserId, loadSeq);
+    }
+    return;
+  }
+
+  const seq = ++loadSeq;
   cloudSchoolId = schoolId;
+  currentUserId = nextUserId;
+  diagramFetchInFlight.clear();
+  diagramCheckedEmpty.clear();
+
+  void syncFavoritesFromCloud(schoolId, currentUserId, seq);
+
   if (!schoolId) {
     questionsLoading = false;
     questions = readLocal();
     emit();
     return;
   }
+
   questionsLoading = true;
   emit();
   const PAGE = 1000;
@@ -210,54 +304,135 @@ export async function setCloudSchool(schoolId: string | null) {
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) {
-      questionsLoading = false;
-      emit();
-      return cloudError(error, "load the school bank");
+      if (seq === loadSeq) {
+        questionsLoading = false;
+        emit();
+        cloudError(error, "load the school bank");
+      }
+      return;
     }
-    if (cloudSchoolId !== schoolId) return;
+    if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
     all.push(...((data ?? []) as unknown as Row[]));
     if (!data || data.length < PAGE) break;
   }
+  if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
   questions = all.map((r) => fromRow({ ...r, diagram_data_url: null }));
   questionsLoading = false;
   emit();
-  void loadDiagrams(schoolId);
+  // Lightweight ID-only check so any legacy rows with diagram_data_url but null diagram_mime_type
+  // still know hasDiagram = true without downloading multi-MB images up front.
+  void markLegacyDiagramIds(schoolId, seq);
 }
 
-// Diagrams can be multi-MB images; load them separately in small batches so
-// the question list never times out.
+// Diagrams can be multi-MB images; load metadata first and fetch image payloads lazily on demand.
 const LIST_COLUMNS =
   "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
 
-async function loadDiagrams(schoolId: string) {
-  const ids: string[] = [];
+async function markLegacyDiagramIds(schoolId: string, seq: number) {
+  const missingMimeIds = new Set<string>();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("questions")
       .select("id")
       .eq("school_id", schoolId)
       .not("diagram_data_url", "is", null)
+      .is("diagram_mime_type", null)
       .order("id", { ascending: true })
       .range(from, from + 999);
-    if (error || cloudSchoolId !== schoolId) return;
-    ids.push(...(data ?? []).map((r) => r.id as string));
+    if (error || seq !== loadSeq || cloudSchoolId !== schoolId) return;
+    for (const r of data ?? []) missingMimeIds.add(r.id as string);
     if (!data || data.length < 1000) break;
   }
-  const BATCH = 4;
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const { data, error } = await supabase
-      .from("questions")
-      .select("id,diagram_data_url,diagram_mime_type")
-      .in("id", ids.slice(i, i + BATCH));
-    if (error || cloudSchoolId !== schoolId) continue;
-    const map = new Map((data ?? []).map((r) => [r.id as string, r]));
-    questions = questions.map((q) => {
-      const r = map.get(q.id);
-      return r
-        ? { ...q, diagramDataUrl: repairSvgDataUrl(r.diagram_data_url), diagramMimeType: r.diagram_mime_type ?? q.diagramMimeType }
-        : q;
-    });
+  if (!missingMimeIds.size || seq !== loadSeq || cloudSchoolId !== schoolId) return;
+  let changed = false;
+  const next = questions.map((q) => {
+    if (!q.hasDiagram && missingMimeIds.has(q.id)) {
+      changed = true;
+      return { ...q, hasDiagram: true };
+    }
+    return q;
+  });
+  if (changed) {
+    questions = next;
     emit();
+  }
+}
+
+/**
+ * Lazily fetches `diagram_data_url` only for the requested visible/exported question IDs
+ * that are known to have a diagram (`hasDiagram`) and aren't already loaded.
+ * Emits at most once per call so views never flicker or re-render repeatedly.
+ */
+export async function ensureDiagramsLoaded(ids: string[]): Promise<void> {
+  const schoolId = cloudSchoolId;
+  if (!schoolId || !ids.length) return;
+  const seq = loadSeq;
+
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  const needed = Array.from(new Set(ids)).filter((id) => {
+    const q = byId.get(id);
+    return (
+      q &&
+      q.hasDiagram &&
+      !q.diagramDataUrl &&
+      !diagramFetchInFlight.has(id) &&
+      !diagramCheckedEmpty.has(id)
+    );
+  });
+  if (!needed.length) return;
+
+  needed.forEach((id) => diagramFetchInFlight.add(id));
+  const CHUNK = 12;
+  const fetched = new Map<string, { diagram_data_url: string | null; diagram_mime_type: string | null }>();
+  try {
+    const batches: string[][] = [];
+    for (let i = 0; i < needed.length; i += CHUNK) batches.push(needed.slice(i, i + CHUNK));
+    const results = await Promise.all(
+      batches.map((batch) =>
+        supabase
+          .from("questions")
+          .select("id,diagram_data_url,diagram_mime_type")
+          .eq("school_id", schoolId)
+          .in("id", batch),
+      ),
+    );
+    if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+    for (const { data, error } of results) {
+      if (error || !data) continue;
+      for (const r of data) {
+        fetched.set(r.id as string, {
+          diagram_data_url: r.diagram_data_url,
+          diagram_mime_type: r.diagram_mime_type,
+        });
+      }
+    }
+    let changed = false;
+    const next = questions.map((q) => {
+      const r = fetched.get(q.id);
+      if (!r) return q;
+      const repaired = repairSvgDataUrl(r.diagram_data_url);
+      if (!repaired) {
+        diagramCheckedEmpty.add(q.id);
+        if (q.hasDiagram) {
+          changed = true;
+          return { ...q, hasDiagram: false };
+        }
+        return q;
+      }
+      changed = true;
+      return {
+        ...q,
+        diagramDataUrl: repaired,
+        diagramMimeType: r.diagram_mime_type ?? q.diagramMimeType,
+        hasDiagram: true,
+      };
+    });
+    if (changed) {
+      questions = next;
+      emit();
+    }
+  } finally {
+    needed.forEach((id) => diagramFetchInFlight.delete(id));
   }
 }
 
@@ -269,9 +444,14 @@ export function getLocalQuestions(): Question[] {
   return typeof window === "undefined" ? [] : readLocal();
 }
 
+const SERVER_QUESTIONS: Question[] = [];
+const SERVER_FAVORITES: ReadonlySet<string> = new Set();
+
 function subscribe(listener: () => void) {
-  hydrate();
   listeners.add(listener);
+  if (!hydrated && typeof window !== "undefined") {
+    queueMicrotask(() => hydrate());
+  }
   return () => listeners.delete(listener);
 }
 
@@ -279,7 +459,7 @@ export function useQuestions(): Question[] {
   return useSyncExternalStore(
     subscribe,
     () => questions,
-    () => questions,
+    () => SERVER_QUESTIONS,
   );
 }
 
@@ -295,8 +475,60 @@ export function useWorksheet(): WorksheetState {
   return useSyncExternalStore(
     subscribe,
     () => worksheet,
-    () => worksheet,
+    () => emptyWorksheet,
   );
+}
+
+export function useFavorites(): ReadonlySet<string> {
+  return useSyncExternalStore(
+    subscribe,
+    () => favoriteIds,
+    () => SERVER_FAVORITES,
+  );
+}
+
+export function isFavorite(id: string): boolean {
+  hydrate();
+  return favoriteIds.has(id);
+}
+
+export function toggleFavorite(id: string): boolean {
+  hydrate();
+  const next = new Set(favoriteIds);
+  const nowFav = !next.has(id);
+  if (nowFav) next.add(id);
+  else next.delete(id);
+  favoriteIds = next;
+  writeLocalFavorites(currentUserId, next);
+  emit();
+
+  const schoolId = cloudSchoolId;
+  const userId = currentUserId;
+  if (schoolId && userId && cloudFavoritesSupported) {
+    if (nowFav) {
+      void supabase
+        .from("favorite_questions")
+        .upsert({ school_id: schoolId, user_id: userId, question_id: id }, { onConflict: "user_id,question_id" })
+        .then(({ error }) => {
+          if (error && /favorite_questions|relation|does not exist|schema cache/i.test(error.message)) {
+            cloudFavoritesSupported = false;
+          }
+        });
+    } else {
+      void supabase
+        .from("favorite_questions")
+        .delete()
+        .eq("school_id", schoolId)
+        .eq("user_id", userId)
+        .eq("question_id", id)
+        .then(({ error }) => {
+          if (error && /favorite_questions|relation|does not exist|schema cache/i.test(error.message)) {
+            cloudFavoritesSupported = false;
+          }
+        });
+    }
+  }
+  return nowFav;
 }
 
 export function getQuestions() {
@@ -324,20 +556,81 @@ async function insertCloud(items: Question[]) {
   return true;
 }
 
-function shrinkLater(id: string, url: string | undefined) {
-  if (!needsCompression(url)) return;
-  void compressDiagram(url!)
+function persistDiagramUpdate(id: string, dataUrl: string, mime?: string) {
+  const patch: Partial<Question> = {
+    diagramDataUrl: dataUrl,
+    diagramMimeType: mime,
+    hasDiagram: true,
+  };
+  questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
+  persistQuestions();
+  const schoolId = cloudSchoolId;
+  if (schoolId) {
+    void supabase
+      .from("questions")
+      .update(toRow(patch) as never)
+      .eq("id", id)
+      .then(({ error }) => {
+        if (error) {
+          cloudError(error, "save the diagram");
+          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
+        }
+      });
+  }
+}
+
+function shrinkLater(id: string, url: string | undefined, mime?: string, mustPersist = false) {
+  if (!url) return;
+  if (!needsCompression(url)) {
+    if (mustPersist) persistDiagramUpdate(id, url, mime);
+    return;
+  }
+  void compressDiagram(url)
     .then((r) => {
-      if (r.dataUrl !== url) updateQuestion(id, { diagramDataUrl: r.dataUrl, diagramMimeType: r.mime });
+      if (mustPersist || r.dataUrl !== url) {
+        persistDiagramUpdate(id, r.dataUrl, r.mime);
+      }
     })
-    .catch(() => undefined);
+    .catch(() => {
+      if (mustPersist) persistDiagramUpdate(id, url, mime);
+    });
+}
+
+export async function addQuestionsAsync(
+  items: Omit<Question, "id" | "createdAt">[],
+): Promise<{ ok: boolean; created: Question[] }> {
+  const created: Question[] = items.map((item, i) => ({
+    ...item,
+    hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
+    id: newId(i),
+    createdAt: Date.now() + i,
+  }));
+  if (!created.length) return { ok: true, created: [] };
+
+  questions = [...created, ...questions];
+  persistQuestions();
+  const schoolId = cloudSchoolId;
+  if (schoolId) {
+    const ok = await insertCloud(created);
+    if (!ok) {
+      const createdIds = new Set(created.map((q) => q.id));
+      questions = questions.filter((q) => !createdIds.has(q.id));
+      emit();
+      return { ok: false, created: [] };
+    }
+    created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl, q.diagramMimeType, false));
+    return { ok: true, created };
+  }
+  created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl, q.diagramMimeType, false));
+  return { ok: true, created };
 }
 
 export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
-  const created = items.map((item, i) => ({
+  const created: Question[] = items.map((item, i) => ({
     ...item,
+    hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
     id: newId(i),
-    createdAt: Date.now(),
+    createdAt: Date.now() + i,
   }));
   questions = [...created, ...questions];
   persistQuestions();
@@ -345,69 +638,97 @@ export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   if (schoolId) {
     void insertCloud(created).then((ok) => {
       if (!ok) {
-        if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+        const createdIds = new Set(created.map((q) => q.id));
+        questions = questions.filter((q) => !createdIds.has(q.id));
+        emit();
         return;
       }
-      created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
+      created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl, q.diagramMimeType, false));
     });
   } else {
-    created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl));
+    created.forEach((q) => shrinkLater(q.id, q.diagramDataUrl, q.diagramMimeType, false));
   }
   return created;
 }
 
-/** Copies questions saved on this device into the school bank. */
+/** Copies unique questions saved on this device into the school bank. */
 export async function importLocalToSchool() {
   const local = readLocal();
-  const copies = local.map((q, i) => ({ ...q, id: crypto.randomUUID(), createdAt: Date.now() + i }));
-  for (let i = 0; i < copies.length; i += 200) {
-    const ok = await insertCloud(copies.slice(i, i + 200));
-    if (!ok) return 0;
+  const existingKeys = new Set(questions.map((q) => dupKey(q)));
+  const uniqueLocal: Question[] = [];
+  for (const q of local) {
+    const key = dupKey(q);
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    uniqueLocal.push(q);
   }
-  if (cloudSchoolId) await setCloudSchool(cloudSchoolId);
-  return copies.length;
+  if (!uniqueLocal.length) return 0;
+
+  const copies = uniqueLocal.map((q, i) => ({
+    ...q,
+    id: crypto.randomUUID(),
+    createdAt: Date.now() + i,
+  }));
+  let inserted = 0;
+  for (let i = 0; i < copies.length; i += 200) {
+    const batch = copies.slice(i, i + 200);
+    const ok = await insertCloud(batch);
+    if (!ok) break;
+    inserted += batch.length;
+  }
+  if (cloudSchoolId) await setCloudSchool(cloudSchoolId, currentUserId, true);
+  return inserted;
 }
 
 export function updateQuestion(id: string, patch: Partial<Question>) {
-  if (needsCompression(patch.diagramDataUrl)) {
-    // Show it immediately on screen, but only save the compressed copy.
-    questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
+  const normalizedPatch: Partial<Question> = { ...patch };
+  if ("diagramDataUrl" in normalizedPatch) {
+    normalizedPatch.hasDiagram = Boolean(normalizedPatch.diagramDataUrl);
+    if (normalizedPatch.diagramDataUrl) diagramCheckedEmpty.delete(id);
+  }
+  if (needsCompression(normalizedPatch.diagramDataUrl)) {
+    // Show immediately on screen, save non-diagram fields now, and ALWAYS persist compressed or original diagram.
+    questions = questions.map((q) => (q.id === id ? { ...q, ...normalizedPatch } : q));
     emit();
-    const { diagramDataUrl, diagramMimeType: _m, ...rest } = patch;
+    const { diagramDataUrl, diagramMimeType, hasDiagram: _h, ...rest } = normalizedPatch;
     if (Object.keys(rest).length) updateQuestion(id, rest);
-    shrinkLater(id, diagramDataUrl);
+    shrinkLater(id, diagramDataUrl, diagramMimeType, true);
     return;
   }
-  questions = questions.map((q) => (q.id === id ? { ...q, ...patch } : q));
+  questions = questions.map((q) => (q.id === id ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
   const schoolId = cloudSchoolId;
   if (schoolId)
     void supabase
       .from("questions")
-      .update(toRow(patch) as never)
+      .update(toRow(normalizedPatch) as never)
       .eq("id", id)
       .then(({ error }) => {
         if (error) {
           cloudError(error, "save the change");
-          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
         }
       });
 }
 
 export function updateMany(ids: string[], patch: Partial<Question>) {
+  const normalizedPatch: Partial<Question> = { ...patch };
+  if ("diagramDataUrl" in normalizedPatch) {
+    normalizedPatch.hasDiagram = Boolean(normalizedPatch.diagramDataUrl);
+  }
   const set = new Set(ids);
-  questions = questions.map((q) => (set.has(q.id) ? { ...q, ...patch } : q));
+  questions = questions.map((q) => (set.has(q.id) ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
   const schoolId = cloudSchoolId;
   if (schoolId && ids.length)
     void supabase
       .from("questions")
-      .update(toRow(patch) as never)
+      .update(toRow(normalizedPatch) as never)
       .in("id", ids)
       .then(({ error }) => {
         if (error) {
           cloudError(error, "save the changes");
-          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
         }
       });
 }
@@ -416,6 +737,39 @@ export function deleteQuestions(ids: string[]) {
   const set = new Set(ids);
   const removed = questions.filter((q) => set.has(q.id));
   questions = questions.filter((q) => !set.has(q.id));
+
+  // Prune deleted IDs from the current worksheet draft so no orphan IDs remain.
+  let worksheetChanged = false;
+  const nextSections = { ...worksheet.sections };
+  for (const s of SECTION_KEYS) {
+    const filtered = nextSections[s].filter((qid) => !set.has(qid));
+    if (filtered.length !== nextSections[s].length) {
+      nextSections[s] = filtered;
+      worksheetChanged = true;
+    }
+  }
+  if (worksheetChanged) {
+    worksheet = { ...worksheet, sections: nextSections };
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // Also prune removed questions from local favorites.
+  let favChanged = false;
+  const nextFavs = new Set(favoriteIds);
+  for (const id of ids) {
+    if (nextFavs.delete(id)) favChanged = true;
+  }
+  if (favChanged) {
+    favoriteIds = nextFavs;
+    writeLocalFavorites(currentUserId, nextFavs);
+  }
+
   persistQuestions();
   if (cloudSchoolId && ids.length) {
     const schoolId = cloudSchoolId;
@@ -427,7 +781,7 @@ export function deleteQuestions(ids: string[]) {
       .then(({ data, error }) => {
         if (error || (data?.length ?? 0) < ids.length) {
           toast.error(error ? error.message : "Only school admins can delete questions.");
-          void setCloudSchool(schoolId);
+          void setCloudSchool(schoolId, currentUserId, true);
         }
       });
   }
@@ -440,7 +794,7 @@ export function restoreQuestions(items: Question[]) {
   const schoolId = cloudSchoolId;
   if (schoolId) {
     void insertCloud(items).then((ok) => {
-      if (!ok && cloudSchoolId === schoolId) void setCloudSchool(schoolId);
+      if (!ok && cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
     });
   }
 }
@@ -472,18 +826,24 @@ export function getWorksheetSections(): Record<SectionKey, string[]> {
   return worksheet.sections;
 }
 
-export function addToWorksheet(question: Question) {
+export function addToWorksheetChecked(question: Question): { section: SectionKey; added: boolean } {
   const key = sectionForMarks(question.marks);
   const existingIds = new Set(SECTION_KEYS.flatMap((s) => worksheet.sections[s]));
-  if (existingIds.has(question.id)) return key;
+  if (existingIds.has(question.id)) return { section: key, added: false };
   const targetKey = dupKey(question);
-  if (questions.some((q) => existingIds.has(q.id) && dupKey(q) === targetKey)) return key;
+  if (questions.some((q) => existingIds.has(q.id) && dupKey(q) === targetKey)) {
+    return { section: key, added: false };
+  }
   worksheet = {
     ...worksheet,
     sections: { ...worksheet.sections, [key]: [...worksheet.sections[key], question.id] },
   };
   persistWorksheet();
-  return key;
+  return { section: key, added: true };
+}
+
+export function addToWorksheet(question: Question): SectionKey {
+  return addToWorksheetChecked(question).section;
 }
 
 export function removeFromWorksheet(id: string) {
@@ -531,5 +891,7 @@ export function repairSvgDataUrl(url: string | null | undefined): string | undef
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
     const svg = new TextDecoder().decode(bytes);
     return /xmlns=/.test(svg) ? url : svgToDataUrl(svg);
-  } catch { return url; }
+  } catch {
+    return url;
+  }
 }

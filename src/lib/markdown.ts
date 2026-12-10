@@ -230,7 +230,7 @@ export function parseMarkdown(markdown: string, context: ImportContext): ParsedQ
       if (cur) cur.mode = "options";
       continue;
     }
-    const ans = line.match(/^\s*(?:\*\*)?(?:answer|ans|correct answer)\.?\s*[:\-]\s*(?:\*\*)?\s*(.*)$/i);
+    const ans = line.match(/^\s*(?:\*\*)?(?:answer|ans|correct answer)\.?\s*[:-]\s*(?:\*\*)?\s*(.*)$/i);
     if (ans && cur) {
       cur.mode = "answer";
       if (ans[1]) cur.answer.push(ans[1]);

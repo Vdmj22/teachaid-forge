@@ -38,15 +38,30 @@ export interface ImportedFigure {
   mime: string;
 }
 
-/** Removes scripts, embedded objects, event handlers, and non-fragment links from SVG markup. */
+/** Removes scripts, style/SMIL/embedded elements, event handlers, and non-fragment links from SVG markup. */
 export function sanitizeSvg(svg: string): string {
-  return svg
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<script\b[^>]*\/?>/gi, "")
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/<(?:iframe|object|embed)\b[\s\S]*?(?:<\/(?:iframe|object|embed)>|\/>)/gi, "")
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!(?:#|"|'))[^\s>]+)/gi, "");
+  let prev = "";
+  let clean = svg;
+  const blockedPaired =
+    /<(script|foreignObject|iframe|object|embed|style|animate|animateTransform|animateMotion|set|meta|link)\b[\s\S]*?<\/\1\s*>/gi;
+  const blockedSingle =
+    /<\/?(script|foreignObject|iframe|object|embed|style|animate|animateTransform|animateMotion|set|meta|link)\b[^>]*\/?>/gi;
+  const eventHandler = /([\s/])on[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+  const badHref =
+    /([\s/])(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!(?:#|"|'))[^\s>]+)/gi;
+  const badProto = /(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi;
+
+  // Iterate until stable so nested/reconstructed tags (e.g. <scr<script></script>ipt>) cannot survive.
+  for (let pass = 0; pass < 6 && clean !== prev; pass++) {
+    prev = clean;
+    clean = clean
+      .replace(blockedPaired, "")
+      .replace(blockedSingle, "")
+      .replace(eventHandler, "$1")
+      .replace(badHref, "$1")
+      .replace(badProto, "");
+  }
+  return clean;
 }
 
 function utf8ToBase64(text: string): string {
@@ -57,22 +72,83 @@ function utf8ToBase64(text: string): string {
   return btoa(binary);
 }
 
+function base64ToUtf8(b64: string): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(b64, "base64").toString("utf8");
+  const binary = atob(b64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
 export function svgToDataUrl(svg: string) {
   let clean = sanitizeSvg(svg.trim());
   if (!/xmlns=/.test(clean)) clean = clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   return `data:image/svg+xml;base64,${utf8ToBase64(clean)}`;
 }
 
+const ALLOWED_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
+export const MAX_IMAGE_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Validates and sanitizes an image data URL (including uploaded/pasted/imported SVGs).
+ * Returns null if the image is invalid, unsupported, or exceeds maxBytes.
+ */
+export function sanitizeImageDataUrl(
+  rawUrl: string,
+  maxBytes = MAX_IMAGE_UPLOAD_BYTES,
+): { dataUrl: string; mime: string } | null {
+  const url = rawUrl.trim();
+  const comma = url.indexOf(",");
+  if (comma === -1) return null;
+  const maxEncodedChars = Math.ceil((maxBytes * 4) / 3) + 128;
+  if (url.length > maxEncodedChars && !/^data:image\/svg\+xml/i.test(url)) return null;
+
+  const svgBase64 = url.match(/^data:image\/svg\+xml(?:;charset=[^;,]+)?;base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (svgBase64) {
+    try {
+      const cleanB64 = svgBase64[1]!.replace(/\s+/g, "");
+      if (Math.floor((cleanB64.replace(/=+$/, "").length * 3) / 4) > maxBytes) return null;
+      const decoded = base64ToUtf8(cleanB64);
+      const match = decoded.match(/<svg\b[\s\S]*?<\/svg>/i);
+      if (!match) return null;
+      return { dataUrl: svgToDataUrl(match[0]), mime: "image/svg+xml" };
+    } catch {
+      return null;
+    }
+  }
+
+  const svgPlain = url.match(/^data:image\/svg\+xml(?:;charset=[^;,]+)?,([\s\S]+)$/i);
+  if (svgPlain) {
+    try {
+      const decoded = decodeURIComponent(svgPlain[1]!);
+      if (new TextEncoder().encode(decoded).length > maxBytes) return null;
+      const match = decoded.match(/<svg\b[\s\S]*?<\/svg>/i);
+      if (!match) return null;
+      return { dataUrl: svgToDataUrl(match[0]), mime: "image/svg+xml" };
+    } catch {
+      return null;
+    }
+  }
+
+  const raster = url.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (raster) {
+    const mime = raster[1]!.toLowerCase();
+    if (!ALLOWED_RASTER_MIMES.has(mime)) return null;
+    const cleanB64 = raster[2]!.replace(/\s+/g, "");
+    if (Math.floor((cleanB64.replace(/=+$/, "").length * 3) / 4) > maxBytes) return null;
+    return { dataUrl: `data:${mime};base64,${cleanB64}`, mime };
+  }
+
+  return null;
+}
+
 function extractDiagram(block: string): { dataUrl: string; mime: string } | null {
   const svg = block.match(/<svg\b[\s\S]*?<\/svg>/i);
   if (svg) return { dataUrl: svgToDataUrl(svg[0]), mime: "image/svg+xml" };
   const img =
-    block.match(/!\[[^\]]*\]\(\s*(data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+|https?:\/\/[^\s)]+)\s*\)/i) ??
-    block.match(/<img\b[^>]*\bsrc=["'](data:image\/[^"']+|https?:\/\/[^"']+)["']/i);
+    block.match(/!\[[^\]]*\]\(\s*(data:image\/[a-z0-9.+-]+(?:;charset=[^;,]+)?(?:;base64)?,[^\s)]+)\s*\)/i) ??
+    block.match(/<img\b[^>]*\bsrc=["'](data:image\/[^"']+)["']/i);
   if (img) {
-    const url = img[1]!.replace(/\s+/g, "");
-    const mime = url.match(/^data:(image\/[a-z0-9.+-]+)/i)?.[1] ?? "image/png";
-    return { dataUrl: url, mime };
+    return sanitizeImageDataUrl(img[1]!);
   }
   return null;
 }

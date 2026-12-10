@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { ExtractedQuestion } from "./types";
 
 const EXTRACTION_RULES = `You are a strict school and entrance-exam question extraction engine.
@@ -74,14 +75,15 @@ const ExtractInput = z.object({
 });
 
 export const extractQuestions = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => ExtractInput.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const [{ generateStructured, AiServiceError }, { enforceRateLimit }] = await Promise.all([
       import("./ai.server"),
       import("./rate-limit.server"),
     ]);
     try {
-      enforceRateLimit("ai:extract", 25, 10 * 60_000);
+      enforceRateLimit("ai:extract", 25, 10 * 60_000, context.userId);
       const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
         instruction: EXTRACTION_RULES,
         prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
@@ -115,13 +117,14 @@ const SolutionInput = z.object({
 });
 
 export const generateSolution = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => SolutionInput.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
       import("./ai.server"),
       import("./rate-limit.server"),
     ]);
-    enforceRateLimit("ai:solution", 40, 10 * 60_000);
+    enforceRateLimit("ai:solution", 40, 10 * 60_000, context.userId);
     const result = await generateStructured<{ solution: string }>({
       instruction: `Write a step-by-step marking-scheme style solution for a ${data.classLevel} ${data.subject} question worth ${data.marks} marks. Use $...$ / $$...$$ LaTeX and \\dfrac. Number each step and end with the final answer.`,
       prompt: data.content,
@@ -144,13 +147,14 @@ const SimilarInput = z.object({
 });
 
 export const suggestSimilar = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => SimilarInput.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
       import("./ai.server"),
       import("./rate-limit.server"),
     ]);
-    enforceRateLimit("ai:similar", 25, 10 * 60_000);
+    enforceRateLimit("ai:similar", 25, 10 * 60_000, context.userId);
     const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
       instruction: `${EXTRACTION_RULES}\n\nGenerate exactly 3 NEW practice questions of the same pattern, chapter and marks as the given question. Keep the same difficulty band.`,
       prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nChapter: ${data.chapter}\nMarks: ${data.marks}\n\nReference question:\n${data.content}`,
@@ -162,13 +166,14 @@ export const suggestSimilar = createServerFn({ method: "POST" })
 const RefineInput = z.object({ contents: z.array(z.string().max(20_000)).max(100) });
 
 export const refineQuestions = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => RefineInput.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const [{ generateStructured }, { enforceRateLimit }] = await Promise.all([
       import("./ai.server"),
       import("./rate-limit.server"),
     ]);
-    enforceRateLimit("ai:refine", 25, 10 * 60_000);
+    enforceRateLimit("ai:refine", 25, 10 * 60_000, context.userId);
     const result = await generateStructured<{ refined: string[] }>({
       instruction: `${EXTRACTION_RULES}\n\nClean up the wording and LaTeX of each given question without changing its meaning. Return the refined text in the same order.`,
       prompt: JSON.stringify(data.contents),
@@ -188,12 +193,13 @@ const DiagramInput = z.object({
 });
 
 export const generateQuestionDiagram = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => DiagramInput.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const [{ generateDiagram }, { enforceRateLimit }] = await Promise.all([
       import("./ai.server"),
       import("./rate-limit.server"),
     ]);
-    enforceRateLimit("ai:diagram", 30, 10 * 60_000);
+    enforceRateLimit("ai:diagram", 30, 10 * 60_000, context.userId);
     return generateDiagram(data.figureDescription, data.content);
   });

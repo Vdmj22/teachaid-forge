@@ -350,3 +350,37 @@ describe("conservative deduplication and used-question exclusion", () => {
     expect(autoSelect([mcq, other], criteria).picked.map((x) => x.id).sort()).toEqual([mcq.id, other.id]);
   });
 });
+
+import { dedupeUniqueQuestions } from "./qbank";
+describe("unique questions, lazy diagram metadata, and normalized pool filters", () => {
+  it("dedupeUniqueQuestions keeps the richest copy for each dupKey", () => {
+    const bare = { ...q("bare", "Matrices", 2), content: "Find A^2" };
+    const rich = { ...q("rich", "Matrices", 2), content: "Find A^2", solution: "Step 1: multiply A by A" };
+    const distinct = { ...q("distinct", "Matrices", 2), content: "Find A^3" };
+    expect(dedupeUniqueQuestions([bare, rich, distinct]).map((x) => x.id)).toEqual(["rich", "distinct"]);
+  });
+
+  it("needsFigureImage treats lazy hasDiagram metadata as already having a diagram", () => {
+    expect(needsFigureImage({ figureDescription: "Circle with chord AB", hasDiagram: true })).toBe(false);
+    expect(needsFigureImage({ figureDescription: "Circle with chord AB", hasDiagram: false })).toBe(true);
+  });
+
+  it("eligiblePool normalizes class labels and matches subject/board case-insensitively", () => {
+    const raw = { ...q("norm-1", "Matrices", 2), classLevel: "12", subject: "mathematics", board: "cbse" };
+    const pool = eligiblePool([raw], {
+      board: "CBSE",
+      classLevel: "Class 12",
+      subject: "Mathematics",
+      chapters: ["Matrices"],
+      topics: [],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 2: 1 },
+      difficulty: null,
+      excludeIds: [],
+      seed: 1,
+    });
+    expect(pool.map((x) => x.id)).toEqual(["norm-1"]);
+  });
+});

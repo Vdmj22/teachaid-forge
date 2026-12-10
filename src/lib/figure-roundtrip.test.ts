@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
+import { sanitizeImageDataUrl, sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
 
 describe("sanitizeSvg", () => {
   it("strips script tags, foreignObject, and embedded objects", () => {
@@ -13,18 +13,20 @@ describe("sanitizeSvg", () => {
     expect(clean).toContain('<circle cx="50" cy="50" r="20"/>');
   });
 
-  it("strips double-quoted, single-quoted, and unquoted event handlers", () => {
-    const dirty = `<svg onload="alert(1)" onclick='alert(2)' onmouseover=alert(3)><rect width="10" height="10"/></svg>`;
+  it("strips double-quoted, single-quoted, unquoted, and slash-delimited event handlers", () => {
+    const dirty = `<svg onload="alert(1)" onclick='alert(2)' onmouseover=alert(3)><rect/onload="alert(4)" width="10" height="10"/></svg>`;
     const clean = sanitizeSvg(dirty);
-    expect(clean).not.toMatch(/\son\w+=/i);
-    expect(clean).toContain('<rect width="10" height="10"/>');
+    expect(clean).not.toMatch(/on\w+=/i);
+    expect(clean).toContain('width="10"');
   });
 
-  it("strips external and javascript hrefs while keeping internal # fragment refs", () => {
+  it("strips animate, style, object, embed, and external hrefs while keeping internal # fragment refs", () => {
     const dirty =
-      '<svg><defs><path id="p" d="M0 0"/></defs><use href="#p"/><use xlink:href="javascript:alert(1)"/><image href="https://evil.test/x.png"/></svg>';
+      '<svg><style>.a{background:url(javascript:alert(1))}</style><animate attributeName="href" to="javascript:alert(1)"/><defs><path id="p" d="M0 0"/></defs><use href="#p"/><use xlink:href="javascript:alert(1)"/><image href="https://evil.test/x.png"/></svg>';
     const clean = sanitizeSvg(dirty);
     expect(clean).toContain('href="#p"');
+    expect(clean).not.toMatch(/<style/i);
+    expect(clean).not.toMatch(/<animate/i);
     expect(clean).not.toMatch(/javascript:/i);
     expect(clean).not.toMatch(/evil\.test/i);
   });
@@ -35,5 +37,29 @@ describe("sanitizeSvg", () => {
     const decoded = Buffer.from(url.split(",")[1]!, "base64").toString("utf8");
     expect(decoded).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(decoded).toContain("θ = 90°");
+  });
+});
+
+describe("sanitizeImageDataUrl", () => {
+  it("allows safe raster data URLs and rejects external URLs or non-image data URLs", () => {
+    expect(sanitizeImageDataUrl("data:image/png;base64,AAAA")).toEqual({
+      dataUrl: "data:image/png;base64,AAAA",
+      mime: "image/png",
+    });
+    expect(sanitizeImageDataUrl("https://evil.test/pic.png")).toBeNull();
+    expect(sanitizeImageDataUrl("data:text/html;base64,PHNjcmlwdD4=")).toBeNull();
+  });
+
+  it("sanitizes inline SVG data URLs and rejects oversized payloads", () => {
+    const dirtySvg = Buffer.from('<svg onload="alert(1)"><script>x()</script><circle r="5"/></svg>').toString("base64");
+    const cleaned = sanitizeImageDataUrl(`data:image/svg+xml;base64,${dirtySvg}`);
+    expect(cleaned).not.toBeNull();
+    expect(cleaned!.mime).toBe("image/svg+xml");
+    const decoded = Buffer.from(cleaned!.dataUrl.split(",")[1]!, "base64").toString("utf8");
+    expect(decoded).not.toMatch(/onload|<script/i);
+    expect(decoded).toContain('<circle r="5"/>');
+
+    const huge = `data:image/png;base64,${"A".repeat(200)}`;
+    expect(sanitizeImageDataUrl(huge, 50)).toBeNull();
   });
 });

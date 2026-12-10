@@ -35,8 +35,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-paper md:size-9">
               <BookOpenCheck className="size-4 md:size-5" />
             </span>
-            <span className="whitespace-nowrap font-display text-sm font-bold tracking-tight sm:text-base md:text-lg">
-              ExamForge <span className="text-primary">Studio</span>
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="whitespace-nowrap font-display text-sm font-bold tracking-tight sm:text-base md:text-lg">
+                ExamForge <span className="text-primary">Studio</span>
+              </span>
+              <span className="hidden truncate text-[10px] font-medium tracking-wide text-muted-foreground sm:block">
+                for Mathematics by Ved Sir
+              </span>
             </span>
           </Link>
           <nav className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto md:flex">
@@ -69,8 +74,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/90 backdrop-blur-md md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <div className="mx-auto flex max-w-lg items-stretch justify-around px-2">
-          {nav.filter((n) => n.to !== "/ingest").map(({ to, label, icon: Icon }) => (
+        <div className="mx-auto flex max-w-lg items-stretch justify-around px-1">
+          {nav.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
@@ -78,10 +83,16 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="group flex min-w-0 flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium text-muted-foreground"
               activeProps={{ className: "text-primary" }}
             >
-              <span className="flex h-7 w-12 items-center justify-center rounded-full transition-colors group-aria-[current=page]:bg-secondary">
+              <span className="flex h-7 w-11 items-center justify-center rounded-full transition-colors group-aria-[current=page]:bg-secondary">
                 <Icon className="size-5" />
               </span>
-              <span className="truncate">{to === "/designer" && role === "parent" ? "Worksheet" : label.replace("Question ", "").replace("Paper ", "").replace("My ", "")}</span>
+              <span className="truncate">
+                {to === "/designer" && role === "parent"
+                  ? "Worksheet"
+                  : to === "/ingest"
+                    ? "Ingest"
+                    : label.replace("Question ", "").replace("Paper ", "").replace("My ", "")}
+              </span>
             </Link>
           ))}
         </div>
@@ -134,8 +145,8 @@ function AccountArea() {
 /** Hides a page from teachers the school admin has not given access to. */
 export function Guard({ need, children }: { need: "canDirectBank" | "canIngest" | "canSlides"; children: ReactNode }) {
   const { ready, perms } = useSchool();
-  if (!ready && need === "canDirectBank") return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
-  if (!ready || perms[need]) return <>{children}</>;
+  if (!ready) return <AppShell><p className="text-sm text-muted-foreground">Loading…</p></AppShell>;
+  if (perms[need]) return <>{children}</>;
   return (
     <AppShell>
       <div className="mx-auto max-w-md rounded-lg border border-border bg-card p-6 text-center">

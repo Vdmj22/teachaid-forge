@@ -168,11 +168,14 @@ export async function removeCustomChapter(key: string) {
 }
 
 function subscribe(l: () => void) {
+  listeners.add(l);
   if (!loaded && typeof window !== "undefined") {
     loaded = true;
-    loadLocal();
+    queueMicrotask(() => {
+      loadLocal();
+      emit();
+    });
   }
-  listeners.add(l);
   return () => listeners.delete(l);
 }
 const EMPTY: Chapter[] = [];

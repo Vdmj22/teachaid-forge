@@ -78,24 +78,55 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "ExamForge Studio" },
+      { title: "ExamForge Studio — Mathematics by Ved Sir" },
       {
         name: "description",
-        content: "CBSE/ICSE question bank, AI ingestion and exam paper designer for teachers.",
+        content:
+          "CBSE & ICSE question bank, AI paper ingestion, classroom slide generator, and parent practice worksheets — ExamForge Studio for Mathematics by Ved Sir.",
       },
-      { property: "og:title", content: "ExamForge Studio" },
+      { property: "og:site_name", content: "ExamForge Studio — Mathematics by Ved Sir" },
+      { property: "og:title", content: "ExamForge Studio — Mathematics by Ved Sir" },
       {
         property: "og:description",
-        content: "CBSE/ICSE question bank, AI ingestion and exam paper designer for teachers.",
+        content:
+          "CBSE & ICSE question bank, AI paper ingestion, classroom slides, and parent practice worksheets for Mathematics by Ved Sir.",
       },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://exam.mathematicsbyvedsir.in/" },
+      { property: "og:image", content: "https://exam.mathematicsbyvedsir.in/og-image.svg" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "ExamForge Studio — Mathematics by Ved Sir" },
+      {
+        name: "twitter:description",
+        content:
+          "CBSE & ICSE question bank, AI paper ingestion, classroom slides, and parent practice worksheets for Mathematics by Ved Sir.",
+      },
+      { name: "twitter:image", content: "https://exam.mathematicsbyvedsir.in/og-image.svg" },
+      {
+        "script:ld+json": {
+          "@context": "https://schema.org",
+          "@type": "WebApplication",
+          name: "ExamForge Studio — Mathematics by Ved Sir",
+          alternateName: "ExamForge Studio",
+          url: "https://exam.mathematicsbyvedsir.in/",
+          applicationCategory: "EducationalApplication",
+          operatingSystem: "All",
+          description:
+            "CBSE and ICSE question bank, AI paper ingestion, classroom slide generator, board exam paper designer, and parent practice worksheet portal for Mathematics by Ved Sir.",
+          publisher: {
+            "@type": "EducationalOrganization",
+            name: "Mathematics by Ved Sir",
+            url: "https://exam.mathematicsbyvedsir.in/",
+          },
+        },
+      },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
+      { rel: "canonical", href: "https://exam.mathematicsbyvedsir.in/" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
@@ -113,11 +144,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
-      <body>
+      <body suppressHydrationWarning>
         {children}
         <Scripts />
       </body>

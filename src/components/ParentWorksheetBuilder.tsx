@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { BookOpenCheck, Download, FilePlus, KeyRound, Loader2, Printer, Sparkles } from "lucide-react";
+import { BookOpenCheck, Download, FilePlus, Info, KeyRound, Loader2, Printer, Sparkles } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import { supabase } from "@/integrations/supabase/client";
+import { toPngDataUrl } from "@/lib/diagram";
 import { exportDocx } from "@/lib/export.functions";
 import {
   bucketParentQuestions,
@@ -15,7 +16,13 @@ import {
 } from "@/lib/parent-portal";
 import { autoSelect, formatMcqOption, mcqAnswerIndex, orderSectionA, scaleDistribution } from "@/lib/qbank";
 import { useSchool } from "@/lib/school";
-import { clearWorksheet, useQuestions } from "@/lib/store";
+import {
+  clearWorksheet,
+  ensureDiagramsLoaded,
+  getQuestions,
+  useQuestions,
+  useQuestionsLoading,
+} from "@/lib/store";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
 import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { notifySavedPapersChanged, useUsedQuestionIds } from "@/lib/used-questions";
@@ -40,6 +47,7 @@ interface GeneratedWorksheet {
 export function ParentWorksheetBuilder() {
   const { school, user, perms, parentProfile } = useSchool();
   const allQuestions = useQuestions();
+  const questionsLoading = useQuestionsLoading();
   const customChapters = useCustomChapters();
   const { usedIds: ownUsedIds } = useUsedQuestionIds();
   const runDocx = useServerFn(exportDocx);
@@ -51,12 +59,20 @@ export function ParentWorksheetBuilder() {
   const excludeTeacherUsed = parentProfile?.excludeTeacherUsed ?? true;
   const logoDataUrl = school?.logoDataUrl ?? null;
 
-  const subjectOptions = useMemo(
-    () => (perms.subjects.length ? perms.subjects : ["Mathematics"]),
-    [perms.subjects],
+  const classBoardBank = useMemo(
+    () => filterParentEligibleBank(allQuestions, { assignedClass, assignedBoard, subjects: [] }),
+    [allQuestions, assignedClass, assignedBoard],
   );
+
+  const subjectOptions = useMemo(() => {
+    if (perms.subjects.length) return perms.subjects;
+    const fromBank = Array.from(new Set(classBoardBank.map((q) => q.subject).filter(Boolean))).sort();
+    return fromBank.length ? fromBank : ["Mathematics"];
+  }, [perms.subjects, classBoardBank]);
+
   const [subject, setSubject] = useState(subjectOptions[0] ?? "Mathematics");
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
+  const [includePracticed, setIncludePracticed] = useState(false);
   const [dist, setDist] = useState<Record<number, number>>(() => scaleDistribution(30));
   const [teacherUsedIds, setTeacherUsedIds] = useState<Set<string>>(new Set());
   const [generated, setGenerated] = useState<GeneratedWorksheet | null>(null);
@@ -96,12 +112,15 @@ export function ParentWorksheetBuilder() {
   );
 
   const excludedIds = useMemo(() => {
-    const merged = new Set<string>(ownUsedIds);
+    const merged = new Set<string>();
+    if (!includePracticed) {
+      for (const id of ownUsedIds) merged.add(id);
+    }
     if (excludeTeacherUsed) {
       for (const id of teacherUsedIds) merged.add(id);
     }
     return Array.from(merged);
-  }, [ownUsedIds, teacherUsedIds, excludeTeacherUsed]);
+  }, [ownUsedIds, teacherUsedIds, excludeTeacherUsed, includePracticed]);
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds]);
 
@@ -112,14 +131,22 @@ export function ParentWorksheetBuilder() {
     return [...new Set([...syl, ...fromBank])];
   }, [assignedBoard, assignedClass, subject, customChapters, scopedBank]);
 
-  const chapterCounts = useMemo(() => {
-    const map = new Map<string, number>();
+  const chapterStats = useMemo(() => {
+    const fresh = new Map<string, number>();
+    const total = new Map<string, number>();
     for (const q of scopedBank) {
-      if (excludedSet.has(q.id)) continue;
-      map.set(q.chapter, (map.get(q.chapter) ?? 0) + 1);
+      total.set(q.chapter, (total.get(q.chapter) ?? 0) + 1);
+      if (!excludedSet.has(q.id)) {
+        fresh.set(q.chapter, (fresh.get(q.chapter) ?? 0) + 1);
+      }
     }
-    return map;
+    return { fresh, total };
   }, [scopedBank, excludedSet]);
+
+  const totalFreshAvailable = useMemo(
+    () => scopedBank.filter((q) => !excludedSet.has(q.id)).length,
+    [scopedBank, excludedSet],
+  );
 
   const targetMarks = MARK_VALUES.reduce((sum, m) => sum + m * (dist[m] ?? 0), 0);
 
@@ -156,12 +183,21 @@ export function ParentWorksheetBuilder() {
       });
 
       if (!res.picked.length) {
-        toast.error("No fresh questions are available for the selected chapters. Try selecting more chapters.");
+        toast.error(
+          includePracticed
+            ? "No questions are available for the selected chapters yet."
+            : "No fresh questions remain for the selected chapters. Try selecting more chapters or enable previously practiced questions.",
+        );
         return;
       }
 
-      const sectionIds = bucketParentQuestions(res.picked);
-      const byId = new Map(res.picked.map((q) => [q.id, q]));
+      // Lazily fetch diagrams for the generated questions before displaying or exporting.
+      await ensureDiagramsLoaded(res.picked.map((q) => q.id));
+      const latestById = new Map(getQuestions().map((q) => [q.id, q]));
+      const hydratedPicked = res.picked.map((q) => latestById.get(q.id) ?? q);
+
+      const sectionIds = bucketParentQuestions(hydratedPicked);
+      const byId = new Map(hydratedPicked.map((q) => [q.id, q]));
       const sections: Record<SectionKey, Question[]> = {
         A: orderSectionA(sectionIds.A.map((id) => byId.get(id)!).filter(Boolean)),
         B: sectionIds.B.map((id) => byId.get(id)!).filter(Boolean),
@@ -170,7 +206,7 @@ export function ParentWorksheetBuilder() {
         E: sectionIds.E.map((id) => byId.get(id)!).filter(Boolean),
       };
 
-      const totalMarks = res.picked.reduce((s, q) => s + q.marks, 0);
+      const totalMarks = hydratedPicked.reduce((s, q) => s + q.marks, 0);
       const config = buildParentWorksheetConfig({
         childName,
         classLevel: assignedClass,
@@ -210,14 +246,14 @@ export function ParentWorksheetBuilder() {
         config,
         sections,
         totalMarks,
-        totalQuestions: res.picked.length,
+        totalQuestions: hydratedPicked.length,
         saved,
       });
       setView("worksheet");
       if (res.warnings.length) {
-        toast.info(`Generated ${res.picked.length} fresh questions (${totalMarks} marks).`);
+        toast.info(`Generated ${hydratedPicked.length} questions (${totalMarks} marks).`);
       } else {
-        toast.success(`Practice Worksheet ready (${res.picked.length} questions · ${totalMarks} marks) and saved.`);
+        toast.success(`Practice Worksheet ready (${hydratedPicked.length} questions · ${totalMarks} marks) and saved.`);
       }
     } finally {
       setBusy(false);
@@ -228,22 +264,38 @@ export function ParentWorksheetBuilder() {
     if (!generated) return;
     setExporting(true);
     try {
-      let num = 1;
-      const sections = SECTION_KEYS.map((k) => ({
-        heading: `${SECTION_META[k].title} (${SECTION_META[k].hint})`,
-        questions: generated.sections[k].map((q) => ({
-          number: num++,
-          content:
-            q.content +
-            (q.options.length ? "\n" + q.options.map((o, i) => formatMcqOption(o, i)).join("\n") : ""),
-          marks: q.marks,
-          ...(q.diagramDataUrl ? { diagramDataUrl: q.diagramDataUrl } : {}),
-          answer: q.answer ?? "",
-          solution: q.solution ?? "",
-        })),
-      })).filter((s) => s.questions.length > 0);
+      const allIds = SECTION_KEYS.flatMap((k) => generated.sections[k].map((q) => q.id));
+      await ensureDiagramsLoaded(allIds);
+      const latestById = new Map(getQuestions().map((q) => [q.id, q]));
 
-      const { base64, filename } = await runDocx({
+      let num = 1;
+      const sections = await Promise.all(
+        SECTION_KEYS.map(async (k) => {
+          const items = await Promise.all(
+            generated.sections[k].map(async (orig) => {
+              const q = latestById.get(orig.id) ?? orig;
+              const diagramDataUrl = q.diagramDataUrl ? await toPngDataUrl(q.diagramDataUrl) : undefined;
+              return {
+                number: num++,
+                content:
+                  q.content +
+                  (q.options.length ? "\n" + q.options.map((o, i) => formatMcqOption(o, i)).join("\n") : ""),
+                marks: q.marks,
+                ...(diagramDataUrl ? { diagramDataUrl } : {}),
+                answer: q.answer ?? "",
+                solution: q.solution ?? "",
+              };
+            }),
+          );
+          return {
+            heading: `${SECTION_META[k].title} (${SECTION_META[k].hint})`,
+            questions: items,
+          };
+        }),
+      );
+      const nonEmptySections = sections.filter((s) => s.questions.length > 0);
+
+      const { base64, fileName } = await runDocx({
         data: {
           title: generated.config.examTitle,
           school: generated.config.school,
@@ -265,7 +317,7 @@ export function ParentWorksheetBuilder() {
           showPageNumbers: true,
           footerText: generated.config.footerText ?? "",
           instructions: generated.config.instructions,
-          sections,
+          sections: nonEmptySections,
         },
       });
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -274,7 +326,7 @@ export function ParentWorksheetBuilder() {
       );
       const a = document.createElement("a");
       a.href = url;
-      a.download = filename;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -302,7 +354,11 @@ export function ParentWorksheetBuilder() {
         <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
           <div className="flex flex-wrap items-center gap-3">
             {logoDataUrl ? (
-              <img src={logoDataUrl} alt={PARENT_DEFAULT_INSTITUTION} className="h-12 max-w-36 rounded-md border border-border bg-white object-contain p-1" />
+              <img
+                src={logoDataUrl}
+                alt={PARENT_DEFAULT_INSTITUTION}
+                className="h-12 max-w-36 rounded-md border border-border bg-white object-contain p-1"
+              />
             ) : (
               <span className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                 <BookOpenCheck className="size-5" />
@@ -310,7 +366,9 @@ export function ParentWorksheetBuilder() {
             )}
             <div>
               <h1 className="font-display text-2xl font-bold">Create Practice Worksheet</h1>
-              <p className="text-xs text-muted-foreground">{PARENT_DEFAULT_INSTITUTION} · {PARENT_DEFAULT_WATERMARK}</p>
+              <p className="text-xs text-muted-foreground">
+                {PARENT_DEFAULT_INSTITUTION} · {PARENT_DEFAULT_WATERMARK}
+              </p>
             </div>
           </div>
 
@@ -324,33 +382,97 @@ export function ParentWorksheetBuilder() {
               <select
                 aria-label="Subject"
                 value={subject}
-                onChange={(e) => { setSubject(e.target.value); setSelectedChapters([]); }}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  setSelectedChapters([]);
+                }}
                 className="rounded-full border border-input bg-background px-3 py-1 font-medium"
               >
-                {subjectOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+                {subjectOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
               </select>
+            )}
+            {!questionsLoading && (
+              <span className="rounded-full bg-primary/10 px-3 py-1 font-medium text-primary">
+                {totalFreshAvailable} available / {scopedBank.length} assigned
+              </span>
             )}
           </div>
         </div>
 
+        {questionsLoading ? (
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground shadow-paper">
+            <Loader2 className="size-4 animate-spin text-primary" />
+            Loading assigned questions for {assignedClass} ({assignedBoard})…
+          </div>
+        ) : scopedBank.length === 0 ? (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm shadow-paper">
+            <div className="flex items-start gap-2.5">
+              <Info className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+              <div className="space-y-1">
+                <p className="font-semibold text-foreground">
+                  No assigned questions found for {assignedClass} ({assignedBoard} · {subject})
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {allQuestions.length === 0
+                    ? "Your school admin may need to add questions for this grade or apply the latest database permission update so parent accounts can read assigned questions."
+                    : `Found ${allQuestions.length} school question(s), but none match Class "${assignedClass}", Board "${assignedBoard}", and Subject "${subject}". Ask your school admin to check your assigned class, board, or subjects.`}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold">1. Choose chapters / topics ({selectedChapters.length} selected)</h2>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-bold">
+              1. Choose chapters / topics ({selectedChapters.length} selected)
+            </h2>
             <span className="flex gap-3 text-xs">
-              <button type="button" className="text-primary hover:underline" onClick={() => setSelectedChapters(chapterOptions.filter((c) => (chapterCounts.get(c) ?? 0) > 0))}>
+              <button
+                type="button"
+                className="text-primary hover:underline"
+                onClick={() =>
+                  setSelectedChapters(chapterOptions.filter((c) => (chapterStats.fresh.get(c) ?? 0) > 0))
+                }
+              >
                 Select available
               </button>
-              <button type="button" className="text-muted-foreground hover:underline" onClick={() => setSelectedChapters([])}>
+              <button
+                type="button"
+                className="text-muted-foreground hover:underline"
+                onClick={() => setSelectedChapters([])}
+              >
                 Clear
               </button>
             </span>
           </div>
+
+          {ownUsedIds.size > 0 && (
+            <label className="mb-2.5 flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={includePracticed}
+                onChange={(e) => setIncludePracticed(e.target.checked)}
+              />
+              <span>
+                Include previously practiced questions ({ownUsedIds.size} already practiced)
+              </span>
+            </label>
+          )}
+
           <div className="max-h-60 space-y-1.5 overflow-auto pr-2">
             {chapterOptions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No chapters available yet for {assignedClass} ({assignedBoard}).</p>
+              <p className="text-sm text-muted-foreground">
+                No chapters available yet for {assignedClass} ({assignedBoard}).
+              </p>
             ) : (
               chapterOptions.map((c) => {
-                const count = chapterCounts.get(c) ?? 0;
+                const count = chapterStats.fresh.get(c) ?? 0;
+                const total = chapterStats.total.get(c) ?? 0;
                 const checked = selectedChapters.includes(c);
                 return (
                   <label
@@ -363,11 +485,16 @@ export function ParentWorksheetBuilder() {
                       type="checkbox"
                       checked={checked}
                       onChange={(e) =>
-                        setSelectedChapters(e.target.checked ? [...selectedChapters, c] : selectedChapters.filter((x) => x !== c))
+                        setSelectedChapters(
+                          e.target.checked ? [...selectedChapters, c] : selectedChapters.filter((x) => x !== c),
+                        )
                       }
                     />
                     <span className="flex-1">{c}</span>
-                    <span className="text-xs text-muted-foreground">{count} fresh</span>
+                    <span className="text-xs text-muted-foreground">
+                      {count} {includePracticed ? "available" : "fresh"}
+                      {total > count ? ` / ${total}` : ""}
+                    </span>
                   </label>
                 );
               })
@@ -384,7 +511,9 @@ export function ParentWorksheetBuilder() {
                 type="button"
                 onClick={() => setDist(scaleDistribution(m))}
                 className={`rounded-full border px-3.5 py-1.5 text-sm font-medium ${
-                  targetMarks === m ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"
+                  targetMarks === m
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border hover:bg-muted"
                 }`}
               >
                 {m} Marks
@@ -410,7 +539,7 @@ export function ParentWorksheetBuilder() {
 
         <button
           type="button"
-          disabled={busy || selectedChapters.length === 0 || targetMarks <= 0}
+          disabled={busy || questionsLoading || selectedChapters.length === 0 || targetMarks <= 0}
           onClick={() => void handleGenerate()}
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground shadow-paper transition-opacity hover:opacity-95 disabled:opacity-50"
         >
@@ -430,14 +559,18 @@ export function ParentWorksheetBuilder() {
           <button
             type="button"
             onClick={() => setView("worksheet")}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium ${view === "worksheet" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"}`}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium ${
+              view === "worksheet" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
+            }`}
           >
             Practice Worksheet
           </button>
           <button
             type="button"
             onClick={() => setView("key")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${view === "key" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"}`}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+              view === "key" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
+            }`}
           >
             <KeyRound className="size-4" /> Answer Key
           </button>
@@ -473,11 +606,11 @@ export function ParentWorksheetBuilder() {
 
       <p className="no-print rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
         This Practice Worksheet is <strong>view-once &amp; read-only</strong>
-        {generated.saved ? " and has been automatically saved" : ""}. Print or download it now — refreshing or logging in again opens a clean screen for your next worksheet.
+        {generated.saved ? " and has been automatically saved" : ""}. Print or download it now — refreshing or logging in
+        again opens a clean screen for your next worksheet.
       </p>
 
       <div className="print-sheet relative overflow-hidden rounded-xl border border-border bg-white p-8 text-slate-900 shadow-paper">
-        {/* Fixed non-removable watermark */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center opacity-[0.07] print:fixed"
@@ -488,7 +621,6 @@ export function ParentWorksheetBuilder() {
         </div>
 
         <div className="relative z-10">
-          {/* Fixed Header: Logo + Mathematics by Ved Sir + Child Name + Locked Class/Board + Auto Title/Marks */}
           <header className="border-b-2 border-slate-800 pb-4 text-center">
             <div className="flex flex-col items-center justify-center gap-2 sm:flex-row">
               {logoDataUrl && (
@@ -504,11 +636,21 @@ export function ParentWorksheetBuilder() {
               </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-2 text-xs font-medium text-slate-800">
-              <span><strong>Student:</strong> {childName}</span>
-              <span><strong>Class:</strong> {generated.config.classLevel} ({generated.config.board})</span>
-              <span><strong>Subject:</strong> {generated.config.subject}</span>
-              <span><strong>Time:</strong> {generated.config.time}</span>
-              <span><strong>Max. Marks:</strong> {generated.config.maxMarks}</span>
+              <span>
+                <strong>Student:</strong> {childName}
+              </span>
+              <span>
+                <strong>Class:</strong> {generated.config.classLevel} ({generated.config.board})
+              </span>
+              <span>
+                <strong>Subject:</strong> {generated.config.subject}
+              </span>
+              <span>
+                <strong>Time:</strong> {generated.config.time}
+              </span>
+              <span>
+                <strong>Max. Marks:</strong> {generated.config.maxMarks}
+              </span>
             </div>
           </header>
 
@@ -560,7 +702,9 @@ export function ParentWorksheetBuilder() {
                   <div key={q.id} className="print-question rounded-md border border-slate-200 p-3 text-sm">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-bold">Q{idx + 1}.</span>
-                      <span className="text-xs font-semibold text-slate-600">[{q.marks} {q.marks === 1 ? "mark" : "marks"}]</span>
+                      <span className="text-xs font-semibold text-slate-600">
+                        [{q.marks} {q.marks === 1 ? "mark" : "marks"}]
+                      </span>
                     </div>
                     {answerDisplay && (
                       <div className="mt-1 font-semibold text-emerald-800">
@@ -580,11 +724,14 @@ export function ParentWorksheetBuilder() {
             </div>
           )}
 
-          {/* Fixed Footer: Child Name + Teacher Signature + Watermark URL */}
           <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-3 text-xs text-slate-700">
-            <span><strong>Student:</strong> {childName}</span>
+            <span>
+              <strong>Student:</strong> {childName}
+            </span>
             <span>{PARENT_DEFAULT_WATERMARK}</span>
-            <span><strong>Signed by:</strong> {signedBy}</span>
+            <span>
+              <strong>Signed by:</strong> {signedBy}
+            </span>
           </footer>
         </div>
       </div>

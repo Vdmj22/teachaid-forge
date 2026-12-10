@@ -1,4 +1,5 @@
 import type { Difficulty, Question, QuestionType } from "./types";
+import { normaliseClass } from "./syllabus";
 
 export function normaliseText(s: string) {
   return s
@@ -55,6 +56,29 @@ export function findDuplicateIds(bank: Question[], protectedIds: ReadonlySet<str
     }
   }
   return redundant;
+}
+
+/**
+ * Returns one canonical copy per dupKey (preferring the richest, earliest question) while
+ * preserving the original list order of the kept items.
+ */
+export function dedupeUniqueQuestions(items: Question[]): Question[] {
+  const bestByKey = new Map<string, Question>();
+  for (const q of items) {
+    if (!normaliseText(q.content)) continue;
+    const key = dupKey(q);
+    const cur = bestByKey.get(key);
+    if (!cur) {
+      bestByKey.set(key, q);
+      continue;
+    }
+    const diff = questionQualityScore(q) - questionQualityScore(cur);
+    if (diff > 0 || (diff === 0 && q.createdAt < cur.createdAt)) {
+      bestByKey.set(key, q);
+    }
+  }
+  const keepIds = new Set(Array.from(bestByKey.values()).map((q) => q.id));
+  return items.filter((q) => !normaliseText(q.content) || keepIds.has(q.id));
 }
 
 /** Collects every question ID used in any saved paper's sections. */
@@ -144,11 +168,16 @@ export function defaultQuestionPickerBoard(_paperBoard?: string): string {
   return ALL_BOARDS;
 }
 
-/** Supports single boards, All, and saved mixed-paper labels such as "CBSE, JEE". */
+/** Supports single boards, All, and saved mixed-paper labels such as "CBSE, JEE" (case-insensitive). */
 export function matchesBoardFilter(questionBoard: string, filter: string): boolean {
   const selected = filter.trim();
-  if (!selected || selected === ALL_BOARDS) return true;
-  return selected.split(",").map((board) => board.trim()).filter(Boolean).includes(questionBoard.trim());
+  if (!selected || selected.toLowerCase() === ALL_BOARDS.toLowerCase()) return true;
+  const target = questionBoard.trim().toLowerCase();
+  return selected
+    .split(",")
+    .map((board) => board.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(target);
 }
 
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
@@ -156,6 +185,8 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const topics = new Set(c.topics);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
+  const targetClass = normaliseClass(c.classLevel);
+  const targetSubject = c.subject.trim().toLowerCase();
   const excludeKeys = new Set<string>();
   if (exclude.size) {
     for (const q of bank) {
@@ -165,7 +196,8 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   return bank.filter((q) => {
     if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
     if (!matchesBoardFilter(q.board, c.board)) return false;
-    if (q.classLevel !== c.classLevel || q.subject !== c.subject) return false;
+    if (normaliseClass(q.classLevel) !== targetClass) return false;
+    if (q.subject.trim().toLowerCase() !== targetSubject) return false;
     if (!chapters.has(q.chapter)) return false;
     if (topics.size && !topics.has(q.topic ?? "")) return false;
     if (types.size && !types.has(q.questionType)) return false;
@@ -272,8 +304,12 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
 }
 
 /** True when a question describes a figure but has no image attached yet. */
-export function needsFigureImage(q: { figureDescription?: string; diagramDataUrl?: string | undefined }): boolean {
-  return Boolean(q.figureDescription?.trim()) && !q.diagramDataUrl;
+export function needsFigureImage(q: {
+  figureDescription?: string;
+  diagramDataUrl?: string | undefined;
+  hasDiagram?: boolean | undefined;
+}): boolean {
+  return Boolean(q.figureDescription?.trim()) && !q.diagramDataUrl && !q.hasDiagram;
 }
 
 const SUBPART = /(?:^|\n)\s*(?=\((?:i{1,3}|iv|v|vi{0,3}|ix|x|[a-h])\)\s)/;

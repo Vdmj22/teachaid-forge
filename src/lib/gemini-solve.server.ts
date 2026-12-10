@@ -14,9 +14,9 @@ ${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
     const generationConfig = model.startsWith("gemini-2.5-")
       ? { temperature: 0.2, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 0 } }
       : { temperature: 0.2, maxOutputTokens: 4096 };
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig }),
     });
     if (!r.ok) {
