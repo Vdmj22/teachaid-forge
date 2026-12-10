@@ -93,7 +93,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { property: "og:url", content: "https://exam.mathematicsbyvedsir.in/" },
-      { property: "og:image", content: "https://exam.mathematicsbyvedsir.in/og-image.svg" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: "ExamForge Studio — Mathematics by Ved Sir" },
       {
@@ -101,7 +100,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         content:
           "CBSE & ICSE question bank, AI paper ingestion, classroom slides, and parent practice worksheets for Mathematics by Ved Sir.",
       },
-      { name: "twitter:image", content: "https://exam.mathematicsbyvedsir.in/og-image.svg" },
       {
         "script:ld+json": {
           "@context": "https://schema.org",

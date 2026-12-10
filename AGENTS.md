@@ -28,3 +28,5 @@
 - Register browser tools only in their owning screen and wrap execution in webmcp-telemetry; this keeps results scoped to visible content.
 
 - Use qbank.dupKey for destructive deduplication, import skipping and paper selection; include options and classification metadata, and freshly check every saved-paper page plus the current draft before duplicate cleanup so distinct questions and referenced IDs survive.
+- Teacher dashboard reads owner-filtered, paginated saved papers through the authenticated browser client and opens them via the designer's paper search parameter; this preserves full saved formats and existing RLS without duplicating paper loading.
+- Keep dashboard billing unconnected until a payment provider and verified purchase records exist; this avoids inventing subscriptions or granting unverified paid access.

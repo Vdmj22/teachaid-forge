@@ -85,6 +85,13 @@
       "when": 1796737200000,
       "tag": "0011_parent_portal_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796928060908,
+      "tag": "0012_parent_assigned_questions_and_favorites",
+      "breakpoints": true
     }
   ]
 }

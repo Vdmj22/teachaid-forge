@@ -3,12 +3,13 @@ import { JoinSchoolGate } from "@/components/JoinSchoolGate";
 import { ReportIssueButton } from "@/components/ReportIssueDialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useSchool } from "@/lib/school";
-import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, Moon, Sun, LogOut, School, Presentation, KeyRound, Keyboard, X } from "lucide-react";
+import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, LayoutDashboard, Moon, Sun, LogOut, School, Presentation, KeyRound, Keyboard, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTheme } from "@/lib/theme";
 
 const NAV = [
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/", label: "Question Bank", icon: FileStack },
   { to: "/ingest", label: "Ingestion Terminal", icon: ScanLine },
   { to: "/designer", label: "Paper Designer", icon: LayoutTemplate },
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const nav = NAV.filter(
     (n) =>
+      (n.to !== "/dashboard" || role === "teacher") &&
       (n.to !== "/" || perms.canDirectBank) &&
       (n.to !== "/ingest" || perms.canIngest) &&
       (n.to !== "/slides" || perms.canSlides) &&
@@ -51,7 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-background pb-20 md:pb-0">
       <header className="no-print sticky top-0 z-40 border-b border-border/70 bg-card/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1400px] items-center gap-2 px-3 py-2.5 md:gap-3 md:px-6 md:py-3">
-          <Link to={perms.canDirectBank || !user ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2">
+          <Link to={role === "teacher" ? "/dashboard" : perms.canDirectBank || !user ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-paper md:size-9">
               <BookOpenCheck className="size-4 md:size-5" />
             </span>

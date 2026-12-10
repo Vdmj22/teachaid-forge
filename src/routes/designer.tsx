@@ -74,6 +74,8 @@ interface SavedPaper {
 const PAPERS_KEY = "examforge.papers.v1";
 
 export const Route = createFileRoute("/designer")({
+  validateSearch: (search: Record<string, unknown>): { paper?: string } =>
+    typeof search["paper"] === "string" ? { paper: search["paper"] } : {},
   head: () => ({
     meta: [
       { title: "Paper Designer · ExamForge Studio — Mathematics by Ved Sir" },
@@ -98,6 +100,8 @@ const fieldClass =
   "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
 function DesignerPage() {
+  const { paper: requestedPaper } = Route.useSearch();
+  const loadedRequestedPaper = useRef<string | null>(null);
   const { perms } = useSchool();
   const questions = useQuestions();
   const worksheet = useWorksheet();
@@ -364,6 +368,16 @@ function DesignerPage() {
     setTab("build");
     toast.success(`Loaded "${p.title}".`);
   }
+
+  useEffect(() => {
+    if (!requestedPaper || loadedRequestedPaper.current === requestedPaper) return;
+    const paper = savedPapers.find((saved) => saved.id === requestedPaper);
+    if (!paper) return;
+    loadedRequestedPaper.current = requestedPaper;
+    loadPaper(paper);
+    // The saved-paper list arrives after school membership is ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedPaper, savedPapers]);
 
   async function confirmDeletePaper(p: SavedPaper) {
     if (school.school) {

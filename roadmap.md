@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Add teacher login dashboard, owner-only saved-paper counts and open actions, and honest unconnected subscription/purchase sections; 11 tests pass, signed-in owner dashboard shows 29 papers, saved paper opens with 29 questions, mobile has no horizontal overflow.
+- [x] Apply missing parent assigned-question read permission and favorites schema; confirmed policy and table exist, preview build passes. Parent-account browser flow was not exercised.
+
 - [x] Enable protected assistant access, consent/login return handling, read-only school tools and visible-page browser tools; manifest generated, 83 tests pass, anonymous MCP blocked, consent UI approve/deny/error paths tested with provider fixtures.
 - [ ] Verify hosted OAuth consent → assistant tool calls after republishing. Blocked: managed OAuth rejects localhost as an unauthorized request origin; current published revision does not contain the new consent page.
 

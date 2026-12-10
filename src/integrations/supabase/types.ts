@@ -14,6 +14,43 @@ export type Database = {
   }
   public: {
     Tables: {
+      favorite_questions: {
+        Row: {
+          created_at: string
+          question_id: string
+          school_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          question_id: string
+          school_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          question_id?: string
+          school_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "favorite_questions_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "favorite_questions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       questions: {
         Row: {
           answer: string | null
@@ -522,6 +559,15 @@ export type Database = {
     }
     Functions: {
       accept_invite: { Args: Record<PropertyKey, never>; Returns: string }
+      can_parent_read_question: {
+        Args: {
+          _board: string
+          _class: string
+          _school: string
+          _subject: string
+        }
+        Returns: boolean
+      }
       can_read_subject: {
         Args: { _school: string; _subject: string }
         Returns: boolean

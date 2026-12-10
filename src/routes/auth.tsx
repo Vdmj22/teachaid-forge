@@ -6,6 +6,7 @@ import { lovable } from "@/integrations/lovable";
 import { AppShell } from "@/components/AppShell";
 import { oauthReturnPath } from "@/lib/oauth-return-path";
 import { useSchool, refreshSchool } from "@/lib/school";
+import { loginHome } from "@/lib/teacher-dashboard";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -37,7 +38,7 @@ function AuthPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const next = oauthReturnPath(search.next);
-  const { user } = useSchool();
+  const { user, role, ready } = useSchool();
   const [portal, setPortal] = useState<Portal>(
     search.role === "parent" || search.role === "admin" || search.role === "teacher" ? search.role : "teacher",
   );
@@ -63,13 +64,13 @@ function AuthPage() {
   }, []);
 
   useEffect(() => {
-    if (!user || mode === "reset") return;
+    if (!ready || !user || mode === "reset") return;
     void (async () => {
       await refreshSchool();
       if (next !== "/") window.location.replace(next);
-      else void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
+      else void navigate({ to: loginHome(role, portal), replace: true });
     })();
-  }, [user, navigate, portal, mode, next]);
+  }, [ready, user, role, navigate, portal, mode, next]);
 
   function rememberCode() {
     if (portal !== "admin") localStorage.setItem(PENDING, JSON.stringify({ code: code.trim(), role: portal }));
@@ -89,7 +90,7 @@ function AuthPage() {
         setMode("in");
         await refreshSchool();
         if (next !== "/") window.location.replace(next);
-        else void navigate({ to: portal === "admin" ? "/school" : "/designer", replace: true });
+        else void navigate({ to: loginHome(role, portal), replace: true });
       } else if (mode === "up") {
         const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL(next !== "/" ? next : "/auth", window.location.origin).href } });
         if (error) throw error;
