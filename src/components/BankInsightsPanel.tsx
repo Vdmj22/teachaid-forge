@@ -3,8 +3,8 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ScanLine } from "lucide-react";
 import { matchesBoardFilter, needsFigureImage } from "@/lib/qbank";
 import { useQuestions } from "@/lib/store";
-import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
+import { chaptersFor, classList, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
+import { boardList, BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
 const selectClass = "rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground";
 
@@ -15,8 +15,14 @@ export function BankInsightsPanel() {
   const defaultScope = useMemo(() => {
     const counts = new Map<string, number>();
     for (const q of bank) {
-      const k = `${q.board || "CBSE"}|||${q.classLevel || "Class 10"}|||${q.subject || "Mathematics"}`;
-      counts.set(k, (counts.get(k) ?? 0) + 1);
+      const bs = boardList(q.board);
+      const cs = classList(q.classLevel);
+      for (const b of bs.length ? bs : ["CBSE"]) {
+        for (const c of cs.length ? cs : ["Class 10"]) {
+          const k = `${b}|||${c}|||${q.subject || "Mathematics"}`;
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+      }
     }
     let bestKey = "CBSE|||Class 10|||Mathematics";
     let bestCount = -1;
@@ -39,7 +45,7 @@ export function BankInsightsPanel() {
       bank.filter(
         (q) =>
           matchesBoardFilter(q.board, board) &&
-          (!classLevel || q.classLevel === classLevel) &&
+          (!classLevel || matchesClassFilter(q.classLevel, classLevel)) &&
           (!subject || q.subject === subject),
       ),
     [bank, board, classLevel, subject],

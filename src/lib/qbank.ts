@@ -1,5 +1,5 @@
-import type { Difficulty, Question, QuestionType } from "./types";
-import { normaliseClass } from "./syllabus";
+import { boardList, type Difficulty, type Question, type QuestionType } from "./types";
+import { matchesClassFilter } from "./syllabus";
 
 export function normaliseText(s: string) {
   return s
@@ -168,16 +168,14 @@ export function defaultQuestionPickerBoard(_paperBoard?: string): string {
   return ALL_BOARDS;
 }
 
-/** Supports single boards, All, and saved mixed-paper labels such as "CBSE, JEE" (case-insensitive). */
+/** Supports single boards, All, and multi-course comma-separated labels on questions or papers. */
 export function matchesBoardFilter(questionBoard: string, filter: string): boolean {
   const selected = filter.trim();
   if (!selected || selected.toLowerCase() === ALL_BOARDS.toLowerCase()) return true;
-  const target = questionBoard.trim().toLowerCase();
-  return selected
-    .split(",")
-    .map((board) => board.trim().toLowerCase())
-    .filter(Boolean)
-    .includes(target);
+  const wanted = boardList(selected).map((b) => b.toLowerCase());
+  if (!wanted.length) return true;
+  const target = boardList(questionBoard).map((b) => b.toLowerCase());
+  return wanted.some((w) => target.includes(w));
 }
 
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
@@ -185,7 +183,6 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const topics = new Set(c.topics);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
-  const targetClass = normaliseClass(c.classLevel);
   const targetSubject = c.subject.trim().toLowerCase();
   const excludeKeys = new Set<string>();
   if (exclude.size) {
@@ -196,7 +193,7 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   return bank.filter((q) => {
     if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
     if (!matchesBoardFilter(q.board, c.board)) return false;
-    if (normaliseClass(q.classLevel) !== targetClass) return false;
+    if (!matchesClassFilter(q.classLevel, c.classLevel)) return false;
     if (q.subject.trim().toLowerCase() !== targetSubject) return false;
     if (!chapters.has(q.chapter)) return false;
     if (topics.size && !topics.has(q.topic ?? "")) return false;
@@ -211,7 +208,30 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
 
 /** Splits a year field like "2018, 2020 / 2023" into clean individual years. */
 export function yearList(year: string | undefined | null): string[] {
-  return Array.from(new Set(String(year ?? "").split(/[,;/|]+/).map((y) => y.trim()).filter(Boolean)));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(year ?? "").split(/[,;/|]+/)) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/** Formats one or more year values into a deduplicated sorted comma-separated string. */
+export function formatYearList(years: readonly (string | undefined | null)[]): string {
+  return Array.from(new Set(years.flatMap((y) => yearList(y)))).sort().join(", ");
+}
+
+/** Combines existing and incoming year values without duplicating years. */
+export function mergeYearLists(
+  existingYear: string | undefined | null,
+  incomingYear: string | undefined | null,
+): string {
+  return formatYearList([existingYear, incomingYear]);
 }
 
 /** Year-filter match: "All", "No Year" (blank), or any one of the question's years. */

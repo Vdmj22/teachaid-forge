@@ -1,0 +1,512 @@
+{
+  "CBSE": {
+    "Class 11": {
+      "Applied Mathematics": {
+        "Numbers and Quantification": {
+          "unit": "Unit I: Numbers, Quantification and Numerical Applications",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Binary Number System and Decimal Conversions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Indices, Logarithms and Antilogarithms",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Bhartiya System of Numeration",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Numerical Applications": {
+          "unit": "Unit I: Numbers, Quantification and Numerical Applications",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Clocks (Angle Between Hands and Coincidence Time)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Calendar (Odd Days and Day of the Week)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Time and Work",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Speed, Distance and Time",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Seating Arrangement (Linear and Circular)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Sets": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 18,
+          "topics": [
+            {
+              "name": "Introduction to Sets, Roster and Set-Builder Forms, Types of Sets",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Subsets, Power Set, Universal Set and Real Intervals",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Venn Diagrams and Operations on Sets",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Relations": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 18,
+          "topics": [
+            {
+              "name": "Ordered Pairs and Cartesian Product of Two Sets",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Relations, Domain and Range",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Mathematical Logic": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 18,
+          "topics": [
+            {
+              "name": "Odd Man Out, Syllogism, Blood Relations and Coding-Decoding",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Sequences and Series": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 18,
+          "topics": [
+            {
+              "name": "Sequences, Series and Arithmetic Mean (A.M.)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Geometric Progression (G.P.) — General Term, Finite and Infinite Sum",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Geometric Mean (G.M.) and Relation Between A.M. and G.M.",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Functions": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Functions, Domain, Co-domain, Range and Types of Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Graphical Representation of Functions and Business Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Limits, Continuity and Derivatives": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Limit and Continuity of a Function",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Instantaneous Rate of Change and Definition of Derivative",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Algebra of Derivatives (Sum, Difference, Product, Quotient)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Differentiation of Composite Functions (Chain Rule)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Permutations and Combinations": {
+          "unit": "Unit IV: Combinatorics and Probability",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Fundamental Principle of Counting and Factorial Notation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Permutations and Applications",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Combinations and Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability": {
+          "unit": "Unit IV: Combinatorics and Probability",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Random Experiment, Sample Space, Events and Basic Probability",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Concept of Conditional Probability",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Measures of Dispersion and Percentiles": {
+          "unit": "Unit V: Descriptive Statistics",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Range, Mean Deviation, Variance and Standard Deviation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Percentile Rank of Ungrouped Data",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Correlation": {
+          "unit": "Unit V: Descriptive Statistics",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Karl Pearson's Coefficient of Correlation (Ungrouped Data)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Spearman's Rank Correlation Coefficient (Ungrouped Data)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Regression": {
+          "unit": "Unit V: Descriptive Statistics",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Regression Analysis, Coefficients and Regression Equations",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Interests and Annuities": {
+          "unit": "Unit VI: Basics of Financial Mathematics",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Simple and Compound Interest; Nominal, Effective and Real Interest Rates",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Annuities (Immediate, Due, Deferred) — Present and Future Value",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Tax and Utility Bills": {
+          "unit": "Unit VI: Basics of Financial Mathematics",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Income Tax and GST Calculations",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Utility Bills (Electricity, Water and PNG Bills)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Straight Lines": {
+          "unit": "Unit VII: Coordinate Geometry",
+          "unit_marks": 5,
+          "topics": [
+            {
+              "name": "Slope of a Line and Various Forms of Equation of a Line",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Circles and Parabola": {
+          "unit": "Unit VII: Coordinate Geometry",
+          "unit_marks": 5,
+          "topics": [
+            {
+              "name": "Equations of a Circle (Standard, Central, Diameter, General Forms)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Standard Equations and Properties of a Parabola",
+              "assessment": "Summative"
+            }
+          ]
+        }
+      }
+    },
+    "Class 12": {
+      "Applied Mathematics": {
+        "Numbers and Quantification": {
+          "unit": "Unit I: Numbers, Quantification and Numerical Applications",
+          "unit_marks": 11,
+          "topics": [
+            {
+              "name": "Modulo Arithmetic (Addition and Subtraction)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Congruence Modulo and Equivalence Class",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Numerical Applications": {
+          "unit": "Unit I: Numbers, Quantification and Numerical Applications",
+          "unit_marks": 11,
+          "topics": [
+            {
+              "name": "Alligation and Mixture",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Boats and Streams (Upstream and Downstream)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Pipes and Cisterns",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Races and Games",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Numerical Inequalities": {
+          "unit": "Unit I: Numbers, Quantification and Numerical Applications",
+          "unit_marks": 11,
+          "topics": [
+            {
+              "name": "Numerical Inequalities and Algebraic Solutions",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Matrices": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Matrices, Order, Types and Equality of Matrices",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Transpose, Symmetric and Skew-Symmetric Matrices",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Algebra of Matrices (Addition, Subtraction, Scalar and Matrix Multiplication)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Determinants": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Determinants, Singular/Non-Singular Matrices and Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Inverse of a Square Matrix Using Cofactors",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Solving Simultaneous Linear Equations (Matrix Method and Cramer's Rule)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Differentiation and its Applications": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Higher-Order Derivatives (Parametric and Implicit Functions up to 2nd Order)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Rate of Change of Quantities",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Marginal Cost and Marginal Revenue Using Derivatives",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Increasing and Decreasing Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Maxima, Minima and Optimization of Cost, Revenue and Profit",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Integration and its Applications": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Indefinite Integrals (Substitution, Partial Fractions, Integration by Parts)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Definite Integrals as Area Under Algebraic Curves (up to 2nd Degree)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Consumer Surplus and Producer Surplus",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Differential Equations and Modeling": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Order, Degree and Formation of Differential Equations",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Solving Differential Equations (Variable Separable / Direct Integration)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability Distributions": {
+          "unit": "Unit IV: Probability Distributions",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Random Variables and Discrete Probability Distributions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Mathematical Expectation and Variance of a Random Variable",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Binomial Distribution (Mean, Variance and Standard Deviation)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Poisson Distribution (Mean and Variance)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Normal Distribution and Standard Normal Variate (Z-score)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Inferential Statistics": {
+          "unit": "Unit V: Inferential Statistics",
+          "unit_marks": 5,
+          "topics": [
+            {
+              "name": "Population and Sample (Simple Random and Systematic Sampling)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Parameter, Statistic, Statistical Significance and Central Limit Theorem",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Hypothesis Testing and One-Sample t-Test",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Time Series": {
+          "unit": "Unit VI: Time-based Data",
+          "unit_marks": 6,
+          "topics": [
+            {
+              "name": "Time Series and Components (Secular, Seasonal, Cyclical, Irregular)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Measuring Secular Trend (Moving Average and Method of Least Squares)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Financial Mathematics": {
+          "unit": "Unit VII: Financial Mathematics",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Perpetuity and Sinking Funds",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Valuation of Bonds (Present Value Approach)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Calculation of EMI (Flat-Rate and Reducing-Balance Methods)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Compound Annual Growth Rate (CAGR)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Linear Method of Depreciation",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Linear Programming": {
+          "unit": "Unit VIII: Linear Programming",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Terminology and Mathematical Formulation of LPP (up to 3 Non-Trivial Constraints)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Graphical Method (Corner Point Method, Feasible/Infeasible/Bounded/Unbounded Regions)",
+              "assessment": "Summative"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

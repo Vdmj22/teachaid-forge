@@ -1,0 +1,1364 @@
+[
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "1. Number Systems",
+    "topic": "Rational numbers and decimal expansions"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "1. Number Systems",
+    "topic": "Irrational numbers and locating irrational numbers on the number line"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "1. Number Systems",
+    "topic": "Operations on real numbers and rationalisation of denominators"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "1. Number Systems",
+    "topic": "Laws of exponents for real numbers"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "2. Polynomials",
+    "topic": "Polynomials in one variable, degree, terms and coefficients"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "2. Polynomials",
+    "topic": "Zeroes of a polynomial"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "2. Polynomials",
+    "topic": "Remainder Theorem and Factor Theorem"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "2. Polynomials",
+    "topic": "Factorisation of polynomials"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "2. Polynomials",
+    "topic": "Algebraic identities and their applications"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "3. Coordinate Geometry",
+    "topic": "Cartesian system, axes, origin and quadrants"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "3. Coordinate Geometry",
+    "topic": "Coordinates of a point and plotting a point in the plane"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "4. Linear Equations in Two Variables",
+    "topic": "Linear equations in two variables (standard form ax + by + c = 0)"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "4. Linear Equations in Two Variables",
+    "topic": "Solutions of a linear equation in two variables"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "4. Linear Equations in Two Variables",
+    "topic": "Graph of a linear equation in two variables"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "5. Introduction to Euclid's Geometry",
+    "topic": "Euclid's definitions, axioms and postulates"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "5. Introduction to Euclid's Geometry",
+    "topic": "Equivalent versions of Euclid's fifth postulate"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "6. Lines and Angles",
+    "topic": "Basic terms and definitions (collinear points, types of angles)"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "6. Lines and Angles",
+    "topic": "Intersecting lines, non-intersecting lines, linear pair and vertically opposite angles"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "6. Lines and Angles",
+    "topic": "Parallel lines and a transversal (corresponding, alternate and co-interior angles)"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "6. Lines and Angles",
+    "topic": "Lines parallel to the same line and angle sum property of a triangle"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "7. Triangles",
+    "topic": "Congruence of triangles and SAS, ASA, AAS congruence rules"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "7. Triangles",
+    "topic": "Properties of isosceles triangles"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "7. Triangles",
+    "topic": "SSS and RHS congruence criteria"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "7. Triangles",
+    "topic": "Inequalities in a triangle"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "8. Quadrilaterals",
+    "topic": "Angle sum property of a quadrilateral and types of quadrilaterals"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "8. Quadrilaterals",
+    "topic": "Properties of a parallelogram"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "8. Quadrilaterals",
+    "topic": "Conditions for a quadrilateral to be a parallelogram"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "8. Quadrilaterals",
+    "topic": "The Mid-point Theorem and its converse"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "9. Circles",
+    "topic": "Angle subtended by a chord at a point"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "9. Circles",
+    "topic": "Perpendicular from the centre to a chord"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "9. Circles",
+    "topic": "Equal chords and their distances from the centre"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "9. Circles",
+    "topic": "Angle subtended by an arc of a circle"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "9. Circles",
+    "topic": "Cyclic quadrilaterals and their properties"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "10. Heron's Formula",
+    "topic": "Area of a triangle by Heron's formula"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "10. Heron's Formula",
+    "topic": "Application of Heron's formula in finding areas of quadrilaterals"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "11. Surface Areas and Volumes",
+    "topic": "Surface area of a right circular cone"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "11. Surface Areas and Volumes",
+    "topic": "Surface area of a sphere and hemisphere"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "11. Surface Areas and Volumes",
+    "topic": "Volume of a right circular cone"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "11. Surface Areas and Volumes",
+    "topic": "Volume of a sphere and hemisphere"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "12. Statistics",
+    "topic": "Graphical representation of data — Bar graphs"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "12. Statistics",
+    "topic": "Graphical representation of data — Histograms (uniform and varying widths)"
+  },
+  {
+    "board": "CBSE",
+    "class": "9",
+    "chapter": "12. Statistics",
+    "topic": "Graphical representation of data — Frequency polygons"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "1. Real Numbers",
+    "topic": "The Fundamental Theorem of Arithmetic (prime factorisation, HCF and LCM)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "1. Real Numbers",
+    "topic": "Revisiting irrational numbers and proofs of irrationality (√2, √3, √5)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "2. Polynomials",
+    "topic": "Geometrical meaning of the zeroes of a polynomial"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "2. Polynomials",
+    "topic": "Relationship between zeroes and coefficients of a quadratic polynomial"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "3. Pair of Linear Equations in Two Variables",
+    "topic": "Pair of linear equations in two variables and graphical method of solution"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "3. Pair of Linear Equations in Two Variables",
+    "topic": "Consistency, inconsistency and algebraic conditions for number of solutions"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "3. Pair of Linear Equations in Two Variables",
+    "topic": "Algebraic solution by substitution method"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "3. Pair of Linear Equations in Two Variables",
+    "topic": "Algebraic solution by elimination method"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "4. Quadratic Equations",
+    "topic": "Standard form of a quadratic equation ax² + bx + c = 0"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "4. Quadratic Equations",
+    "topic": "Solution of a quadratic equation by factorisation"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "4. Quadratic Equations",
+    "topic": "Solution of a quadratic equation by quadratic formula"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "4. Quadratic Equations",
+    "topic": "Nature of roots using discriminant (D = b² - 4ac)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "5. Arithmetic Progressions",
+    "topic": "Arithmetic Progressions — definition, first term and common difference"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "5. Arithmetic Progressions",
+    "topic": "nth term of an Arithmetic Progression"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "5. Arithmetic Progressions",
+    "topic": "Sum of first n terms of an Arithmetic Progression"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "6. Triangles",
+    "topic": "Similar figures and similarity of triangles"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "6. Triangles",
+    "topic": "Basic Proportionality Theorem (Thales Theorem) and its converse"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "6. Triangles",
+    "topic": "Criteria for similarity of triangles (AAA/AA, SSS, SAS)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "7. Coordinate Geometry",
+    "topic": "Distance formula and its applications"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "7. Coordinate Geometry",
+    "topic": "Section formula (internal division) and mid-point formula"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "8. Introduction to Trigonometry",
+    "topic": "Trigonometric ratios of an acute angle in a right triangle"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "8. Introduction to Trigonometry",
+    "topic": "Trigonometric ratios of specific angles (0°, 30°, 45°, 60°, 90°)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "8. Introduction to Trigonometry",
+    "topic": "Trigonometric identities (sin²A + cos²A = 1, 1 + tan²A = sec²A, 1 + cot²A = cosec²A)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "9. Some Applications of Trigonometry",
+    "topic": "Heights and distances — angle of elevation and angle of depression (30°, 45°, 60°)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "10. Circles",
+    "topic": "Tangent to a circle and perpendicularity to radius at point of contact"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "10. Circles",
+    "topic": "Number of tangents from a point to a circle and equality of tangent lengths"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "11. Areas Related to Circles",
+    "topic": "Areas of sector and segment of a circle (central angles 60°, 90°, 120°)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "12. Surface Areas and Volumes",
+    "topic": "Surface area of a combination of solids"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "12. Surface Areas and Volumes",
+    "topic": "Volume of a combination of solids"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "13. Statistics",
+    "topic": "Mean of grouped data (direct, assumed mean and step-deviation methods)"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "13. Statistics",
+    "topic": "Mode of grouped data"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "13. Statistics",
+    "topic": "Median of grouped data"
+  },
+  {
+    "board": "CBSE",
+    "class": "10",
+    "chapter": "14. Probability",
+    "topic": "Probability — a theoretical approach (elementary, complementary, sure and impossible events)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "1. Sets",
+    "topic": "Sets and their representations (roster and set-builder forms)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "1. Sets",
+    "topic": "Empty set, finite and infinite sets, equal sets"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "1. Sets",
+    "topic": "Subsets, subsets of real numbers and intervals"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "1. Sets",
+    "topic": "Universal set and Venn diagrams"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "1. Sets",
+    "topic": "Operations on sets (union, intersection, difference) and complement of a set"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "2. Relations and Functions",
+    "topic": "Cartesian product of sets"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "2. Relations and Functions",
+    "topic": "Relations — domain, co-domain and range"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "2. Relations and Functions",
+    "topic": "Functions, standard real-valued functions and their graphs"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "2. Relations and Functions",
+    "topic": "Algebra of real functions (addition, subtraction, multiplication, quotient)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "3. Trigonometric Functions",
+    "topic": "Angles in degree and radian measures and conversions"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "3. Trigonometric Functions",
+    "topic": "Trigonometric functions, unit circle, signs, domain, range and graphs"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "3. Trigonometric Functions",
+    "topic": "Trigonometric functions of sum and difference of two angles"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "3. Trigonometric Functions",
+    "topic": "Multiple, sub-multiple angles and sum-to-product / product-to-sum identities"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "4. Complex Numbers and Quadratic Equations",
+    "topic": "Complex numbers and algebra of complex numbers"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "4. Complex Numbers and Quadratic Equations",
+    "topic": "Modulus and conjugate of a complex number"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "4. Complex Numbers and Quadratic Equations",
+    "topic": "Argand plane"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "5. Linear Inequalities",
+    "topic": "Linear inequalities in one variable — algebraic solutions and number line representation"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "6. Permutations and Combinations",
+    "topic": "Fundamental principle of counting"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "6. Permutations and Combinations",
+    "topic": "Permutations and factorial notation"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "6. Permutations and Combinations",
+    "topic": "Combinations and their relationship with permutations"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "7. Binomial Theorem",
+    "topic": "Binomial theorem for positive integral indices and Pascal's triangle"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "8. Sequences and Series",
+    "topic": "Sequences and series"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "8. Sequences and Series",
+    "topic": "Geometric Progression (G.P.) — general term and sum to n terms"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "8. Sequences and Series",
+    "topic": "Sum of infinite G.P., Geometric Mean (G.M.) and relationship between A.M. and G.M."
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "9. Straight Lines",
+    "topic": "Slope of a line and angle between two lines"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "9. Straight Lines",
+    "topic": "Various forms of the equation of a line (point-slope, slope-intercept, two-point, intercept)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "9. Straight Lines",
+    "topic": "Distance of a point from a line"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "10. Conic Sections",
+    "topic": "Sections of a cone and standard equations of a circle"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "10. Conic Sections",
+    "topic": "Parabola — standard equations and latus rectum"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "10. Conic Sections",
+    "topic": "Ellipse — standard equations, eccentricity and latus rectum"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "10. Conic Sections",
+    "topic": "Hyperbola — standard equations, eccentricity and latus rectum"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "11. Introduction to Three Dimensional Geometry",
+    "topic": "Coordinate axes and coordinate planes in three-dimensional space"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "11. Introduction to Three Dimensional Geometry",
+    "topic": "Coordinates of a point in space and distance between two points"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "12. Limits and Derivatives",
+    "topic": "Intuitive idea of derivatives and limits"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "12. Limits and Derivatives",
+    "topic": "Limits of polynomial, rational and trigonometric functions"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "12. Limits and Derivatives",
+    "topic": "Derivatives and algebra of derivatives of functions"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "13. Statistics",
+    "topic": "Measures of dispersion — range and mean deviation"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "13. Statistics",
+    "topic": "Variance and standard deviation of ungrouped and grouped data"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "14. Probability",
+    "topic": "Events — occurrence, 'not', 'and', 'or', exhaustive and mutually exclusive events"
+  },
+  {
+    "board": "CBSE",
+    "class": "11",
+    "chapter": "14. Probability",
+    "topic": "Axiomatic approach to probability and probability of 'not', 'and', 'or' events"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "1. Numbers and Quantification",
+    "topic": "Binary number system and decimal conversions"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "1. Numbers and Quantification",
+    "topic": "Indices, logarithms and antilogarithms"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "1. Numbers and Quantification",
+    "topic": "Bhartiya system of numeration"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "2. Numerical Applications",
+    "topic": "Clocks and calendar"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "2. Numerical Applications",
+    "topic": "Time and work, speed, distance and time"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "2. Numerical Applications",
+    "topic": "Seating arrangement (linear and circular)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "3. Sets",
+    "topic": "Types of sets, subsets, intervals, Venn diagrams and set operations"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "4. Relations",
+    "topic": "Ordered pairs, Cartesian product, relations, domain and range"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "5. Sequences and Series",
+    "topic": "Arithmetic Progression (A.M.), Geometric Progression (G.P., G.M.) and A.M.-G.M. relation"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "6. Permutations and Combinations",
+    "topic": "Factorial notation, fundamental principle of counting, permutations and combinations"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "7. Mathematical Logic",
+    "topic": "Odd man out, syllogism, blood relations and coding-decoding"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "8. Functions",
+    "topic": "Domain, co-domain, range, types of functions and graphical representation"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "9. Limits, Continuity and Derivatives",
+    "topic": "Limits, continuity, instantaneous rate of change, differentiation and chain rule"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "10. Probability",
+    "topic": "Random experiment, sample space, events, probability and conditional probability"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "11. Descriptive Statistics",
+    "topic": "Range, mean deviation, variance, standard deviation, percentile rank, correlation and regression"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "12. Compound Interest and Annuity",
+    "topic": "Nominal/effective/real interest rates, simple/compound interest and annuities"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "13. Taxation, Bills and Charges",
+    "topic": "Income tax, GST and utility bills (electricity, water, PNG)"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "14. Straight Lines",
+    "topic": "Slope of a line and various forms of equation of a line"
+  },
+  {
+    "board": "CBSE",
+    "class": "11 (Applied Maths)",
+    "chapter": "15. Circles and Parabola",
+    "topic": "Equations of a circle (standard, central, diameter, general) and standard parabola"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "1. Relations and Functions",
+    "topic": "Types of relations (reflexive, symmetric, transitive and equivalence relations)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "1. Relations and Functions",
+    "topic": "Types of functions (one-one and onto functions)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "2. Inverse Trigonometric Functions",
+    "topic": "Basic concepts — domain, range and principal value branches"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "2. Inverse Trigonometric Functions",
+    "topic": "Graphs of inverse trigonometric functions"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "3. Matrices",
+    "topic": "Matrix — order, equality and types of matrices"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "3. Matrices",
+    "topic": "Operations on matrices (addition, scalar multiplication and matrix multiplication)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "3. Matrices",
+    "topic": "Transpose of a matrix, symmetric and skew-symmetric matrices"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "3. Matrices",
+    "topic": "Invertible matrices and uniqueness of inverse"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "4. Determinants",
+    "topic": "Determinant of a square matrix (up to order 3)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "4. Determinants",
+    "topic": "Area of a triangle using determinants"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "4. Determinants",
+    "topic": "Minors and cofactors"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "4. Determinants",
+    "topic": "Adjoint and inverse of a matrix"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "4. Determinants",
+    "topic": "Applications of determinants and matrices (consistency and solving linear equations)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Continuity and differentiability"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Chain rule and derivatives of inverse trigonometric functions"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Implicit differentiation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Exponential and logarithmic functions and logarithmic differentiation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Derivatives of functions in parametric forms"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Second-order derivatives"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "6. Application of Derivatives",
+    "topic": "Rate of change of quantities"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "6. Application of Derivatives",
+    "topic": "Increasing and decreasing functions"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "6. Application of Derivatives",
+    "topic": "Maxima and minima (first derivative test and second derivative test)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Integration as an inverse process of differentiation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Methods of integration (substitution, trigonometric identities, special integrals)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Integration by partial fractions"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Integration by parts"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Definite integral and Fundamental Theorem of Calculus"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "7. Integrals",
+    "topic": "Evaluation of definite integrals by substitution and properties of definite integrals"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "8. Application of Integrals",
+    "topic": "Area under simple curves (lines, standard circles, parabolas and ellipses)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "9. Differential Equations",
+    "topic": "Basic concepts — order and degree of a differential equation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "9. Differential Equations",
+    "topic": "General and particular solutions of a differential equation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "9. Differential Equations",
+    "topic": "Differential equations with variables separable"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "9. Differential Equations",
+    "topic": "Homogeneous differential equations"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "9. Differential Equations",
+    "topic": "Linear differential equations (dy/dx + Py = Q and dx/dy + Px = Q)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "10. Vector Algebra",
+    "topic": "Basic concepts, magnitude, direction cosines, direction ratios and types of vectors"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "10. Vector Algebra",
+    "topic": "Addition of vectors, multiplication by a scalar and section formula"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "10. Vector Algebra",
+    "topic": "Product of two vectors — scalar (dot) product and vector (cross) product"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "11. Three Dimensional Geometry",
+    "topic": "Direction cosines and direction ratios of a line"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "11. Three Dimensional Geometry",
+    "topic": "Equation of a line in space (vector and Cartesian forms)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "11. Three Dimensional Geometry",
+    "topic": "Angle between two lines"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "11. Three Dimensional Geometry",
+    "topic": "Shortest distance between two lines (skew and parallel lines)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "12. Linear Programming",
+    "topic": "Linear programming problem and its mathematical formulation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "12. Linear Programming",
+    "topic": "Graphical method of solution (bounded and unbounded feasible regions)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "13. Probability",
+    "topic": "Conditional probability"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "13. Probability",
+    "topic": "Multiplication theorem on probability"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "13. Probability",
+    "topic": "Independent events"
+  },
+  {
+    "board": "CBSE",
+    "class": "12",
+    "chapter": "13. Probability",
+    "topic": "Bayes' theorem and theorem of total probability"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "1. Numbers, Quantification and Numerical Applications",
+    "topic": "Modulo arithmetic and congruence modulo"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "1. Numbers, Quantification and Numerical Applications",
+    "topic": "Alligation and mixture"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "1. Numbers, Quantification and Numerical Applications",
+    "topic": "Boats and streams, pipes and cisterns, races and games"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "1. Numbers, Quantification and Numerical Applications",
+    "topic": "Numerical inequalities"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "2. Algebra",
+    "topic": "Matrices, types, equality, transpose, symmetric and skew-symmetric matrices"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "2. Algebra",
+    "topic": "Algebra of matrices and determinants"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "2. Algebra",
+    "topic": "Inverse of a matrix and solving simultaneous linear equations (Matrix Method & Cramer's Rule)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "3. Calculus",
+    "topic": "Higher-order derivatives (parametric and implicit functions up to 2nd order)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "3. Calculus",
+    "topic": "Rate of change, marginal cost and marginal revenue"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "3. Calculus",
+    "topic": "Increasing/decreasing functions and maxima/minima"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "3. Calculus",
+    "topic": "Indefinite and definite integrals, area under curves, consumer and producer surplus"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "3. Calculus",
+    "topic": "Differential equations — order, degree, formation and variable separable solutions"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "4. Probability Distributions",
+    "topic": "Random variables, discrete probability distributions, expectation and variance"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "4. Probability Distributions",
+    "topic": "Binomial, Poisson and Normal distributions (Z-score)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "5. Inferential Statistics",
+    "topic": "Population, sample, parameter, statistic, Central Limit Theorem and one-sample t-test"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "6. Index Numbers and Time-based Data",
+    "topic": "Time series components and secular trend (moving average and least squares)"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "7. Financial Mathematics",
+    "topic": "Perpetuity, sinking funds, bond valuation, EMI, CAGR and linear depreciation"
+  },
+  {
+    "board": "CBSE",
+    "class": "12 (Applied Maths)",
+    "chapter": "8. Linear Programming",
+    "topic": "Mathematical formulation and graphical method (corner point method)"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "1. Algebra",
+    "topic": "Matrices, types, equality, transpose, symmetric and skew-symmetric matrices"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "1. Algebra",
+    "topic": "Algebra of matrices, determinants, inverse and simultaneous equations using matrix method"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "2. Calculus",
+    "topic": "Higher-order derivatives (up to 2nd order), increasing/decreasing functions and maxima/minima"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "3. Integration and its Applications",
+    "topic": "Indefinite integrals, definite integrals and area under simple curves"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "4. Differential Equations",
+    "topic": "Order, degree and solving differential equations with variable separable"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "5. Probability Distributions",
+    "topic": "Simple probability"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section A1",
+    "chapter": "6. Linear Programming",
+    "topic": "Graphical method in two variables, feasible/infeasible regions and optimal feasible solution"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "1. Relations and Functions",
+    "topic": "Reflexive, symmetric, transitive, equivalence relations; one-to-one and onto functions"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "2. Inverse Trigonometric Functions",
+    "topic": "Definition, range, domain, principal value branches and graphs"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "3. Matrices",
+    "topic": "Order, equality, types, operations, transpose, symmetric/skew-symmetric and invertible matrices"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "4. Determinants",
+    "topic": "Determinant up to 3x3, minors, cofactors, triangle area, adjoint, inverse and linear equations"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "5. Continuity and Differentiability",
+    "topic": "Continuity, differentiability, chain rule, inverse trig, implicit, log/exp, parametric and 2nd-order derivatives"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "6. Applications of Derivatives",
+    "topic": "Rate of change, increasing/decreasing functions and maxima/minima (1st and 2nd derivative tests)"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "7. Integrals",
+    "topic": "Substitution, partial fractions, by parts, standard integral forms, Fundamental Theorem and definite integrals"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "8. Applications of the Integrals",
+    "topic": "Area under simple curves (lines, standard circles, parabolas, ellipses)"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "9. Differential Equations",
+    "topic": "Order, degree, general/particular solutions, variable separable, homogeneous and linear DEs"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "10. Vectors",
+    "topic": "Scalars/vectors, magnitude, direction cosines/ratios, types, operations, section formula, dot and cross products"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "11. Three-Dimensional Geometry",
+    "topic": "Direction cosines/ratios, Cartesian and vector line equations, angle between lines and shortest distance"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "12. Linear Programming",
+    "topic": "Constraints, objective function, graphical method in two variables, feasible/infeasible and optimal solutions"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B1",
+    "chapter": "13. Probability",
+    "topic": "Conditional probability, multiplication theorem, independent events, total probability and Bayes' theorem"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "1. Numbers, Quantification and Numerical Applications",
+    "topic": "Modulo arithmetic, congruence modulo, alligation & mixture, boats/streams, pipes/cisterns, races & inequalities"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "2. Algebra",
+    "topic": "Matrices, transpose, symmetric/skew-symmetric, determinants, inverse and simultaneous equations"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "3. Calculus",
+    "topic": "Higher-order derivatives, marginal cost/revenue, increasing/decreasing, maxima/minima, integrals, CS/PS and DEs"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "4. Probability Distributions",
+    "topic": "Random variables, expectation, variance, binomial, Poisson and normal distributions"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "5. Inferential Statistics",
+    "topic": "Population, sample, parameter, statistic, Central Limit Theorem, hypothesis testing and one-sample t-test"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "6. Time-based Data",
+    "topic": "Time series components and secular trend (moving average and least squares)"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "7. Financial Mathematics",
+    "topic": "Perpetuity, sinking funds, bond valuation, EMI, CAGR and linear depreciation"
+  },
+  {
+    "board": "CUET",
+    "class": "CUET UG - Section B2",
+    "chapter": "8. Linear Programming",
+    "topic": "Mathematical formulation and graphical method (corner point method)"
+  }
+]

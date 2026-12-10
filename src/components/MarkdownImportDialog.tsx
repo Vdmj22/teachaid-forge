@@ -4,9 +4,9 @@ import { CheckCircle2, FileUp, Loader2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MathText } from "@/components/MathText";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
-import { addQuestions, updateQuestion, useQuestions } from "@/lib/store";
+import { addQuestions, bulkPatchQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
-import { dupKey, mcqAnswerIndex, formatMcqOption } from "@/lib/qbank";
+import { dupKey, formatMcqOption, formatYearList, mcqAnswerIndex, mergeYearLists } from "@/lib/qbank";
 import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
 
 const field =
@@ -23,10 +23,16 @@ interface Summary {
   detected: number;
   imported: number;
   replaced: number;
+  yearsMerged: number;
   skipped: number;
   duplicates: number;
   failed: number;
   batch: string;
+}
+
+function addsNewYear(existing: Pick<Question, "year">, incomingYear: string | undefined): boolean {
+  const incoming = formatYearList([incomingYear]);
+  return Boolean(incoming && mergeYearLists(existing.year, incoming) !== formatYearList([existing.year]));
 }
 
 function validate(row: Row, custom: Chapter[]): Row {
@@ -94,15 +100,19 @@ export function MarkdownImportDialog({
         dupAction: "skip" as DupAction,
       })),
     );
-    const seen = new Set<string>();
+    const seenYears = new Map<string, string>();
     setRows(
       parsed.map((r) => {
         const v = validate(r, custom);
         const k = dupKey(v);
-        const dupInFile = seen.has(k);
-        seen.add(k);
-        if (dupInFile) v.issues = [...v.issues, "Repeated within the file"];
-        return { ...v, include: rowStatus(v) === "ok" && !dupInFile };
+        const prevFileYear = seenYears.get(k);
+        const dupInFile = prevFileYear !== undefined;
+        const fileAddsYear = dupInFile && Boolean(formatYearList([v.year]) && mergeYearLists(prevFileYear, v.year) !== formatYearList([prevFileYear]));
+        if (!dupInFile) seenYears.set(k, formatYearList([v.year]));
+        else if (fileAddsYear) seenYears.set(k, mergeYearLists(prevFileYear, v.year));
+        const sameInFile = dupInFile && !fileAddsYear;
+        if (sameInFile) v.issues = [...v.issues, "Repeated within the file"];
+        return { ...v, include: rowStatus(v) === "ok" && !sameInFile };
       }),
     );
     setSummary(null);
@@ -134,6 +144,9 @@ export function MarkdownImportDialog({
       let failed = 0;
       let replaced = 0;
       let duplicates = 0;
+      const currentYearById = new Map<string, string>();
+      const yearUpdates = new Map<string, { id: string; patch: { year: string } }>();
+      const batchByKey = new Map<string, Omit<Question, "id" | "createdAt">>();
       const toAdd: Omit<Question, "id" | "createdAt">[] = [];
       for (const r of rows) {
         if (rowStatus(r) === "error") {
@@ -146,33 +159,59 @@ export function MarkdownImportDialog({
         }
         const { rowId: _r, include: _i, dupAction, number: _n, chapterNumber: _c, issues: _x, ...q } = r;
         const existing = dupOf(r);
-        const item = { ...q, importBatch: batch, tags: q.tags ?? [] };
+        const normalizedYear = formatYearList([q.year]);
+        const item = { ...q, year: normalizedYear, importBatch: batch, tags: q.tags ?? [] };
         if (existing && dupKey(existing) === dupKey(r)) {
           duplicates++;
           if (dupAction === "skip") {
-            skipped++;
+            const prevYear = currentYearById.get(existing.id) ?? existing.year;
+            const merged = mergeYearLists(prevYear, normalizedYear);
+            if (merged !== formatYearList([prevYear])) {
+              currentYearById.set(existing.id, merged);
+              yearUpdates.set(existing.id, { id: existing.id, patch: { year: merged } });
+            } else {
+              skipped++;
+            }
             continue;
           }
           if (dupAction === "replace") {
-            updateQuestion(existing.id, item);
+            const merged = mergeYearLists(existing.year, normalizedYear) || normalizedYear;
+            updateQuestion(existing.id, { ...item, year: merged });
+            currentYearById.set(existing.id, merged);
             replaced++;
             continue;
           }
         }
+        if (dupAction !== "keep") {
+          const k = dupKey(item);
+          const queued = batchByKey.get(k);
+          if (queued) {
+            const merged = mergeYearLists(queued.year, normalizedYear);
+            if (merged !== queued.year) queued.year = merged;
+            else skipped++;
+            continue;
+          }
+          batchByKey.set(k, item);
+        }
         toAdd.push(item);
       }
+      if (yearUpdates.size > 0) await bulkPatchQuestions(Array.from(yearUpdates.values()));
       if (toAdd.length) addQuestions(toAdd);
+      const yearsMerged = yearUpdates.size;
       setSummary({
         detected: rows.length,
         imported: toAdd.length,
         replaced,
+        yearsMerged,
         skipped,
         duplicates,
         failed,
         batch,
       });
-      if (toAdd.length + replaced) onImported(batch);
-      toast.success(`${toAdd.length} imported${replaced ? `, ${replaced} replaced` : ""}.`);
+      if (toAdd.length + replaced + yearsMerged > 0) onImported(batch);
+      toast.success(
+        `${toAdd.length} imported${replaced ? `, ${replaced} replaced` : ""}${yearsMerged ? `, ${yearsMerged} year-merged` : ""}.`,
+      );
     } finally {
       setBusy(false);
     }
@@ -191,7 +230,12 @@ export function MarkdownImportDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, bankByKey]);
 
-  const toImport = rows.filter((r) => r.include && rowStatus(r) !== "error" && !(dupOf(r) && r.dupAction === "skip")).length;
+  const toImport = rows.filter((r) => {
+    if (!r.include || rowStatus(r) === "error") return false;
+    const dup = dupOf(r);
+    if (!dup) return true;
+    return r.dupAction !== "skip" || addsNewYear(dup, r.year);
+  }).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3" role="dialog" aria-label="Import Markdown">
@@ -324,7 +368,7 @@ Solution: ...`}</pre>
                       <td className="p-1">
                         <select className={`${field} mb-1 w-28`} value={r.classLevel} onChange={(e) => patch(r.rowId, { classLevel: e.target.value })}>
                           <option value="">—</option>
-                          {CLASS_LEVELS.map((c) => <option key={c}>{c}</option>)}
+                          {[...new Set([...CLASS_LEVELS, r.classLevel].filter(Boolean))].map((c) => <option key={c}>{c}</option>)}
                         </select>
                         <select className={`${field} w-28`} value={r.subject} onChange={(e) => patch(r.rowId, { subject: e.target.value })}>
                           <option value="">—</option>
@@ -357,9 +401,13 @@ Solution: ...`}</pre>
                         {r.issues.map((i) => <p key={i} className="mt-1 text-muted-foreground">{i}</p>)}
                         {dup && (
                           <div className="mt-1">
-                            <p className="font-medium text-warning-foreground">Duplicate in bank</p>
+                            <p className="font-medium text-warning-foreground">
+                              {r.dupAction === "skip" && addsNewYear(dup, r.year)
+                                ? `Adds year ${formatYearList([r.year])} to existing (${dup.year || "No year"})`
+                                : "Duplicate in bank"}
+                            </p>
                             <select className={`${field} mt-1`} value={r.dupAction} onChange={(e) => setRows((p) => p.map((x) => x.rowId === r.rowId ? { ...x, dupAction: e.target.value as DupAction } : x))}>
-                              <option value="skip">Skip</option>
+                              <option value="skip">{addsNewYear(dup, r.year) ? "Merge year (no duplicate)" : "Skip"}</option>
                               <option value="keep">Keep both</option>
                               <option value="replace">Replace existing</option>
                             </select>
@@ -380,6 +428,7 @@ Solution: ...`}</pre>
               <CheckCircle2 className="size-5 text-success" />
               <span>Detected {summary.detected}</span>
               <span>Imported {summary.imported}</span>
+              {summary.yearsMerged > 0 && <span>Merged years {summary.yearsMerged}</span>}
               {summary.replaced > 0 && <span>Replaced {summary.replaced}</span>}
               <span>Skipped {summary.skipped}</span>
               <span>Duplicates {summary.duplicates}</span>

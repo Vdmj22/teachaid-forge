@@ -1,0 +1,398 @@
+{
+  "CBSE": {
+    "Class 9": {
+      "Mathematics": {
+        "Number System": {
+          "unit": "Unit I: Number System",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Rational Numbers and Decimal Representations",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Irrational Numbers and Proof of Irrationality (√2, √3, √5)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Real Numbers on Number Line and Square Root Spiral",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Rationalisation of Denominators and Laws of Exponents for Real Numbers",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Introduction to Polynomials": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Definition, Degree, Terms, Coefficients and Types of Polynomials",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Zeroes of a Polynomial and Linear Polynomial Modelling",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Sequences and Progressions": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Arithmetic Progressions (A.P.) — Recursive/Explicit Rules and nth Term",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Geometric Progressions (G.P.) — nth Term, Visualisation and Fractals",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Exploring Algebraic Identities": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Standard Algebraic Identities and Visual Factorisation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Remainder Theorem, Factor Theorem and Factorisation of Polynomials",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Linear Equations in Two Variables": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Linear Equations in Two Variables, Slope-Intercept Form and Graphs",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Pair of Linear Equations — Graphical and Substitution Methods",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Coordinate Geometry": {
+          "unit": "Unit III: Coordinate Geometry",
+          "unit_marks": 4,
+          "topics": [
+            {
+              "name": "2D Cartesian Coordinate System, Quadrants and Plotting Points",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Distance Between Two Points in 2D Plane",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Introduction to Euclid's Geometry": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Euclid's Definitions, Axioms and Postulates",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Lines and Angles": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Intersecting Lines, Linear Pair and Vertically Opposite Angles",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Parallel Lines, Transversal and Angle Sum Property of a Triangle",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Triangles": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Congruence of Triangles (SAS, ASA, AAS, SSS, RHS)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Properties of Isosceles Triangles and Triangle Inequalities",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Quadrilaterals": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Properties of Parallelograms and Special Quadrilaterals",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Mid-Point Theorem and Its Converse",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Circles": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Chords, Perpendicular from Centre and Equal Chords Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Angle Subtended by an Arc and Cyclic Quadrilaterals",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Areas (Heron's Formula)": {
+          "unit": "Unit V: Mensuration",
+          "unit_marks": 13,
+          "topics": [
+            {
+              "name": "Area of a Triangle Using Heron's Formula and Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Surface Areas and Volumes": {
+          "unit": "Unit V: Mensuration",
+          "unit_marks": 13,
+          "topics": [
+            {
+              "name": "Surface Area and Volume of Right Circular Cones",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Surface Area and Volume of Spheres and Hemispheres",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Statistics": {
+          "unit": "Unit VI: Statistics and Probability",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Graphical Representation of Data (Bar Graphs, Histograms, Frequency Polygons)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability": {
+          "unit": "Unit VI: Statistics and Probability",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Introduction to Experimental and Theoretical Probability",
+              "assessment": "Summative"
+            }
+          ]
+        }
+      }
+    },
+    "Class 10": {
+      "Mathematics": {
+        "Real Numbers": {
+          "unit": "Unit I: Number Systems",
+          "unit_marks": 6,
+          "topics": [
+            {
+              "name": "Fundamental Theorem of Arithmetic and Applications",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Proofs of Irrationality (√2, √3, √5 and Composite Forms)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Polynomials": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Geometrical Meaning of Zeroes of a Polynomial",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Relationship Between Zeroes and Coefficients of Quadratic Polynomials",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Pair of Linear Equations in Two Variables": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Graphical Method of Solution and Consistency Conditions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Algebraic Solution by Substitution and Elimination Methods",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Quadratic Equations": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "Standard Form and Solution by Factorisation and Quadratic Formula",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Discriminant, Nature of Roots and Situational Word Problems",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Arithmetic Progressions": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 20,
+          "topics": [
+            {
+              "name": "nth Term of an Arithmetic Progression",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Sum of First n Terms of an A.P. and Daily-Life Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Coordinate Geometry": {
+          "unit": "Unit III: Coordinate Geometry",
+          "unit_marks": 6,
+          "topics": [
+            {
+              "name": "Distance Formula and Applications",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Section Formula (Internal Division) and Mid-Point Formula",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Triangles": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Basic Proportionality Theorem (Thales Theorem) and Converse",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Criteria for Similarity of Triangles (AAA/AA, SSS, SAS)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Circles": {
+          "unit": "Unit IV: Geometry",
+          "unit_marks": 15,
+          "topics": [
+            {
+              "name": "Tangent to a Circle Perpendicular to Radius at Point of Contact",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Lengths of Tangents Drawn from an External Point to a Circle",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Introduction to Trigonometry": {
+          "unit": "Unit V: Trigonometry",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Trigonometric Ratios of Acute Angles and Standard Angles (0°, 30°, 45°, 60°, 90°)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Trigonometric Identities (sin²A + cos²A = 1 and Related Identities)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Some Applications of Trigonometry": {
+          "unit": "Unit V: Trigonometry",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Heights and Distances — Angles of Elevation and Depression (30°, 45°, 60°)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Areas Related to Circles": {
+          "unit": "Unit VI: Mensuration",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Area and Perimeter of Sector and Segment of a Circle (60°, 90°, 120°)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Surface Areas and Volumes": {
+          "unit": "Unit VI: Mensuration",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Surface Area of Combinations of Solids (Cube, Cuboid, Sphere, Hemisphere, Cylinder, Cone)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Volume of Combinations of Solids",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Statistics": {
+          "unit": "Unit VII: Statistics and Probability",
+          "unit_marks": 11,
+          "topics": [
+            {
+              "name": "Mean of Grouped Data (Direct, Assumed Mean and Step-Deviation Methods)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Median and Mode of Grouped Data",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability": {
+          "unit": "Unit VII: Statistics and Probability",
+          "unit_marks": 11,
+          "topics": [
+            {
+              "name": "Classical Definition of Probability and Single-Event Problems",
+              "assessment": "Summative"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

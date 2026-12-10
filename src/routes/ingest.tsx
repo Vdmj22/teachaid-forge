@@ -6,11 +6,19 @@ import { AlertCircle, Check, Columns2, Loader2, Send, Sparkles, Trash2, Upload }
 import { AppShell, Guard } from "@/components/AppShell";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
-import { dupKey, formatMcqOption, normaliseMcqAnswer } from "@/lib/qbank";
+import { dupKey, formatMcqOption, formatYearList, mergeYearLists, normaliseMcqAnswer } from "@/lib/qbank";
 import { classify, similarity } from "@/lib/similarity";
 import { useSchool } from "@/lib/school";
-import { addQuestionsAsync, getQuestions } from "@/lib/store";
-import { chaptersFor, matchChapter, normaliseClass, useCustomChapters } from "@/lib/syllabus";
+import { addQuestionsAsync, bulkPatchQuestions, getQuestions } from "@/lib/store";
+import { getTelegramBotStatus } from "@/lib/telegram-admin.functions";
+import {
+  chaptersFor,
+  matchChapter,
+  normaliseClass,
+  resolveExtractedChapterTopic,
+  syllabusPromptBlock,
+  useCustomChapters,
+} from "@/lib/syllabus";
 import {
   BOARDS,
   CLASS_LEVELS,
@@ -67,8 +75,10 @@ const EXTRACTION_STAGES = [
 ] as const;
 
 function IngestPage() {
-  const { role } = useSchool();
+  const { role, school } = useSchool();
   const runExtract = useServerFn(extractQuestions);
+  const fetchBotStatus = useServerFn(getTelegramBotStatus);
+  const [botUsername, setBotUsername] = useState("VedSirExamBot");
   const custom = useCustomChapters();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
@@ -83,6 +93,19 @@ function IngestPage() {
   const [matchesByTempId, setMatchesByTempId] = useState<Record<string, { existing: Question; score: number }>>({});
   const [comparingIds, setComparingIds] = useState<Set<string>>(new Set());
   const [extractionError, setExtractionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!school?.id) return;
+    let active = true;
+    void fetchBotStatus({ data: { schoolId: school.id } })
+      .then((res) => {
+        if (active && res?.botUsername) setBotUsername(res.botUsername);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [school?.id, fetchBotStatus]);
 
   useEffect(() => {
     if (!loading) {
@@ -149,7 +172,15 @@ function IngestPage() {
     setLoading(true);
     try {
       const result = await runExtract({
-        data: { text, files, subject, classLevel, board, year },
+        data: {
+          text,
+          files,
+          subject,
+          classLevel,
+          board,
+          year,
+          syllabusPrompt: syllabusPromptBlock(board, classLevel, subject, custom),
+        },
       });
       if (result.error) {
         setExtractionError(result.error);
@@ -165,12 +196,17 @@ function IngestPage() {
         const normBoard = normaliseBoard(q.board || board) || board;
         const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
         const normSubject = q.subject || subject;
-        const matchedChapter = matchChapter(
-          q.chapter ?? "",
-          null,
-          chaptersFor(normBoard, normClass, normSubject, custom),
-        );
         const options = q.options ?? [];
+        const normalizedTax = resolveExtractedChapterTopic(
+          {
+            board: normBoard,
+            classLevel: normClass,
+            subject: normSubject,
+            chapter: q.chapter ?? "",
+            topic: q.topic,
+          },
+          custom,
+        );
         const answer = normaliseMcqAnswer(q.answer, options) ?? q.answer;
         const candidateKey = dupKey({
           content: q.content,
@@ -178,7 +214,7 @@ function IngestPage() {
           subject: normSubject,
           classLevel: normClass,
           board: normBoard,
-          chapter: matchedChapter?.name ?? q.chapter ?? "",
+          chapter: normalizedTax.chapter,
           marks: Math.max(1, Number(q.marks) || 1),
           questionType: q.questionType,
           figureDescription: q.figureDescription ?? "",
@@ -202,19 +238,25 @@ function IngestPage() {
         if (match && status !== "UNIQUE") {
           nextMatches[tempId] = { existing: match, score: best };
         }
+        const itemYear = formatYearList([q.year ?? year]) || q.year || year;
+        const addsNewYear =
+          status === "EXACT" &&
+          Boolean(match && itemYear && mergeYearLists(match.year, itemYear) !== formatYearList([match.year]));
         return {
           ...q,
           board: normBoard,
           classLevel: normClass,
           subject: normSubject,
-          chapter: matchedChapter?.name ?? q.chapter ?? "",
-          chapterKey: matchedChapter?.key,
+          year: itemYear,
+          chapter: normalizedTax.chapter,
+          chapterKey: normalizedTax.chapterKey,
+          topic: normalizedTax.topic,
           answer,
           marks: Math.max(1, Number(q.marks) || 1),
           options,
           figureDescription: q.figureDescription ?? "",
           tempId,
-          selected: status !== "EXACT",
+          selected: status !== "EXACT" || addsNewYear,
           status,
           matchId: match?.id,
           matchPreview: status === "UNIQUE" ? undefined : match?.content.slice(0, 120),
@@ -223,9 +265,10 @@ function IngestPage() {
       setMatchesByTempId(nextMatches);
       setComparingIds(new Set());
       setItems(reviewed);
-      const exactCount = reviewed.filter((r) => r.status === "EXACT").length;
+      const exactCount = reviewed.filter((r) => r.status === "EXACT" && !r.selected).length;
+      const mergeCount = reviewed.filter((r) => r.status === "EXACT" && r.selected).length;
       toast.success(
-        `${reviewed.length} questions extracted${exactCount ? ` (${exactCount} exact duplicate${exactCount === 1 ? "" : "s"} deselected)` : ""}.`,
+        `${reviewed.length} questions extracted${exactCount ? ` (${exactCount} exact duplicate${exactCount === 1 ? "" : "s"} deselected)` : ""}${mergeCount ? ` · ${mergeCount} will add a new year` : ""}.`,
       );
     } catch (error) {
       const message =
@@ -252,56 +295,96 @@ function IngestPage() {
     }
     setSaving(true);
     try {
-      const existingKeys = new Set(getQuestions().map((q) => dupKey(q)));
-      const toInsert = chosen
-        .map((q) => {
-          const normBoard = normaliseBoard(q.board || board) || board;
-          const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
-          const normSubject = q.subject || subject;
-          const matched = matchChapter(
-            q.chapter ?? "",
-            null,
-            chaptersFor(normBoard, normClass, normSubject, custom),
-          );
-          return {
-            content: q.content,
-            options: q.options,
-            figureDescription: q.figureDescription,
-            subject: normSubject,
-            classLevel: normClass,
-            board: normBoard,
-            year: q.year ?? year,
-            answer: normaliseMcqAnswer(q.answer, q.options) ?? q.answer,
-            solution: q.solution,
-            chapter: matched?.name ?? q.chapter,
-            chapterKey: matched?.key ?? q.chapterKey,
-            marks: Math.max(1, Number(q.marks) || 1),
-            difficulty: q.difficulty,
-            questionType: q.questionType,
-          };
-        })
-        .filter((q) => {
-          const key = dupKey(q);
-          if (existingKeys.has(key)) return false;
-          existingKeys.add(key);
-          return true;
-        });
+      const existingByKey = new Map<string, Question>();
+      for (const existing of getQuestions()) {
+        if (!existingByKey.has(dupKey(existing))) existingByKey.set(dupKey(existing), existing);
+      }
 
-      if (!toInsert.length) {
+      const currentYearById = new Map<string, string>();
+      const yearUpdates = new Map<string, { id: string; patch: { year: string } }>();
+      const batchByKey = new Map<string, Omit<Question, "id" | "createdAt">>();
+      const toInsert: Omit<Question, "id" | "createdAt">[] = [];
+      let skipped = 0;
+
+      for (const q of chosen) {
+        const normBoard = normaliseBoard(q.board || board) || board;
+        const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
+        const normSubject = q.subject || subject;
+        const matched = matchChapter(
+          q.chapter ?? "",
+          null,
+          chaptersFor(normBoard, normClass, normSubject, custom),
+        );
+        const candidate: Omit<Question, "id" | "createdAt"> = {
+          content: q.content,
+          options: q.options,
+          figureDescription: q.figureDescription,
+          subject: normSubject,
+          classLevel: normClass,
+          board: normBoard,
+          year: formatYearList([q.year ?? year]),
+          answer: normaliseMcqAnswer(q.answer, q.options) ?? q.answer,
+          solution: q.solution,
+          chapter: matched?.name ?? q.chapter,
+          chapterKey: matched?.key ?? q.chapterKey,
+          topic: q.topic || undefined,
+          marks: Math.max(1, Number(q.marks) || 1),
+          difficulty: q.difficulty,
+          questionType: q.questionType,
+        };
+
+        const key = dupKey(candidate);
+        const existing = existingByKey.get(key);
+        if (existing) {
+          const prevYear = currentYearById.get(existing.id) ?? existing.year;
+          const mergedYear = mergeYearLists(prevYear, candidate.year);
+          if (mergedYear !== formatYearList([prevYear])) {
+            currentYearById.set(existing.id, mergedYear);
+            yearUpdates.set(existing.id, { id: existing.id, patch: { year: mergedYear } });
+          } else {
+            skipped++;
+          }
+          continue;
+        }
+
+        const queued = batchByKey.get(key);
+        if (queued) {
+          const mergedYear = mergeYearLists(queued.year, candidate.year);
+          if (mergedYear !== queued.year) queued.year = mergedYear;
+          else skipped++;
+          continue;
+        }
+
+        batchByKey.set(key, candidate);
+        toInsert.push(candidate);
+      }
+
+      if (!toInsert.length && !yearUpdates.size) {
         toast.info("All chosen questions already exist in your question bank.");
         return;
       }
 
-      const { ok, created } = await addQuestionsAsync(toInsert);
-      if (!ok) return;
+      if (yearUpdates.size > 0) {
+        await bulkPatchQuestions(Array.from(yearUpdates.values()));
+      }
 
-      const skipped = chosen.length - created.length;
+      let createdCount = 0;
+      if (toInsert.length > 0) {
+        const { ok, created } = await addQuestionsAsync(toInsert);
+        if (!ok) return;
+        createdCount = created.length;
+      }
+
       setItems([]);
       setText("");
       setFiles([]);
-      toast.success(
-        `${created.length} questions saved to your question bank${skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)` : ""}.`,
-      );
+      const parts: string[] = [];
+      if (createdCount > 0) parts.push(`${createdCount} new question${createdCount === 1 ? "" : "s"} saved`);
+      if (yearUpdates.size > 0) {
+        parts.push(`added year to ${yearUpdates.size} existing question${yearUpdates.size === 1 ? "" : "s"}`);
+      }
+      if (skipped > 0) parts.push(`${skipped} duplicate${skipped === 1 ? "" : "s"} skipped`);
+      toast.success(parts.join(" · "));
     } finally {
       setSaving(false);
     }
@@ -320,8 +403,8 @@ function IngestPage() {
           <Send className="size-3.5 shrink-0 text-primary" />
           <span>
             On mobile? Snap photos directly via{" "}
-            <a href="https://t.me/VedSirExamBot" target="_blank" rel="noreferrer" className="font-medium text-foreground underline">
-              @VedSirExamBot
+            <a href={`https://t.me/${botUsername}`} target="_blank" rel="noreferrer" className="font-medium text-foreground underline">
+              @{botUsername}
             </a>
             {role === "admin" ? (
               <>
@@ -495,16 +578,80 @@ function IngestPage() {
                       {item.marks} mark{item.marks === 1 ? "" : "s"}
                     </span>
                     <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
-                    <input
-                      value={item.chapter}
-                      onChange={(e) => patch(item.tempId, { chapter: e.target.value })}
-                      placeholder="Chapter"
-                      className="rounded-full border border-input bg-card px-2 py-0.5 text-xs"
-                    />
+                    {(() => {
+                      const itemChapters = chaptersFor(
+                        item.board || board,
+                        item.classLevel || classLevel,
+                        item.subject || subject,
+                        custom,
+                      );
+                      const matchedCh =
+                        itemChapters.find((c) => c.name === item.chapter) ??
+                        matchChapter(item.chapter, null, itemChapters);
+                      const topicList = matchedCh?.topics ?? [];
+                      return (
+                        <>
+                          {itemChapters.length > 0 ? (
+                            <select
+                              aria-label="Chapter"
+                              value={item.chapter}
+                              onChange={(e) => {
+                                const nextName = e.target.value;
+                                const nextCh = itemChapters.find((c) => c.name === nextName);
+                                patch(item.tempId, {
+                                  chapter: nextName,
+                                  chapterKey: nextCh?.key,
+                                  topic:
+                                    nextCh && item.topic && nextCh.topics.includes(item.topic)
+                                      ? item.topic
+                                      : undefined,
+                                });
+                              }}
+                              className="rounded-md border border-input bg-card px-2 py-0.5 text-xs"
+                            >
+                              <option value="">Select chapter…</option>
+                              {item.chapter && !itemChapters.some((c) => c.name === item.chapter) && (
+                                <option value={item.chapter}>{item.chapter} (unmatched)</option>
+                              )}
+                              {itemChapters.map((c) => (
+                                <option key={c.key} value={c.name}>
+                                  {c.number}. {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              value={item.chapter}
+                              onChange={(e) => patch(item.tempId, { chapter: e.target.value })}
+                              placeholder="Chapter"
+                              className="rounded-md border border-input bg-card px-2 py-0.5 text-xs"
+                            />
+                          )}
+                          {topicList.length > 0 && (
+                            <select
+                              aria-label="Topic"
+                              value={item.topic ?? ""}
+                              onChange={(e) => patch(item.tempId, { topic: e.target.value || undefined })}
+                              className="rounded-md border border-input bg-card px-2 py-0.5 text-xs"
+                            >
+                              <option value="">Topic…</option>
+                              {item.topic && !topicList.includes(item.topic) && (
+                                <option value={item.topic}>{item.topic} (legacy)</option>
+                              )}
+                              {topicList.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </>
+                      );
+                    })()}
                     <select
                       value={item.difficulty}
                       onChange={(e) => patch(item.tempId, { difficulty: e.target.value as Difficulty })}
-                      className="rounded-full border border-input bg-card px-2 py-0.5 text-xs"
+                      className="rounded-md border border-input bg-card px-2 py-0.5 text-xs"
                     >
                       {DIFFICULTIES.map((d) => (
                         <option key={d}>{d}</option>
@@ -515,7 +662,14 @@ function IngestPage() {
                       min={1}
                       value={item.marks}
                       onChange={(e) => patch(item.tempId, { marks: Math.max(1, Number(e.target.value) || 1) })}
-                      className="w-16 rounded-full border border-input bg-card px-2 py-0.5 text-xs"
+                      className="w-16 rounded-md border border-input bg-card px-2 py-0.5 text-xs"
+                    />
+                    <input
+                      aria-label="Year"
+                      value={item.year ?? ""}
+                      onChange={(e) => patch(item.tempId, { year: e.target.value })}
+                      placeholder="Year (e.g. 2023)"
+                      className="w-28 rounded-md border border-input bg-card px-2 py-0.5 text-xs"
                     />
                   </div>
                   <MathText>{item.content}</MathText>
@@ -537,9 +691,23 @@ function IngestPage() {
                     const matchInfo = matchesByTempId[item.tempId];
                     const isComparing = comparingIds.has(item.tempId);
                     const pct = matchInfo ? Math.round(matchInfo.score * 100) : null;
+                    const incomingYr = formatYearList([item.year ?? year]);
+                    const addsYear =
+                      item.status === "EXACT" &&
+                      Boolean(
+                        matchInfo &&
+                          incomingYr &&
+                          mergeYearLists(matchInfo.existing.year, incomingYr) !==
+                            formatYearList([matchInfo.existing.year]),
+                      );
                     return (
                       <div className="mt-2 space-y-2">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          {addsYear && matchInfo ? (
+                            <span className="rounded bg-primary/10 px-2 py-0.5 font-medium text-primary">
+                              Will add year {incomingYr} to existing ({matchInfo.existing.year || "No year"}) instead of duplicating
+                            </span>
+                          ) : null}
                           <span>
                             Closest existing{pct !== null ? ` (${pct}% match)` : ""}: “{item.matchPreview}…”
                           </span>

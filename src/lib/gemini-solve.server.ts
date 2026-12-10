@@ -1,32 +1,70 @@
-// Solves questions with the school's own free Gemini key, so no Lovable AI credits are used.
-const MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"];
+// Solves questions with the school's own Gemini key, so no Lovable AI credits are used.
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { getGeminiApiKeys, isInvalidKeyError } from "./gemini-keys.server";
+
+const MODELS = [
+  { id: "gemini-4-hydrogen", mode: "gemini4" as const },
+  { id: "gemini-3.5-flash-lite", mode: "gemini3" as const },
+];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function geminiSolve(q: { content: string; options?: string[]; subject: string; classLevel: string; marks: number }) {
-  const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
-  if (!key) throw new Error("Gemini key is not set up yet.");
+  const keys = getGeminiApiKeys();
+  if (!keys.length) throw new Error("Gemini key is not set up yet.");
   const prompt = `You are a CBSE ${q.classLevel} ${q.subject} examiner. Write the marking-scheme solution for this ${q.marks}-mark question.
-Rules: number each step; show formulas, substitutions and units; use $...$ LaTeX for maths (\\dfrac for fractions); end with "Final answer: ...". For an MCQ, start with the correct option letter like "(b)" and give a short reason. Return only the solution text.
+Rules: number each step; show formulas, substitutions and units; use $...$ LaTeX for maths (\\dfrac for fractions); end with "Final answer: ...". For an MCQ, start with the correct option letter like "(b)" and give a short reason. Keep the solution clear and concise. Return only the solution text.
 
 Question:
 ${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
-  let lastErr = "Gemini request failed.";
-  for (const model of MODELS) {
-    const generationConfig = model.startsWith("gemini-2.5-")
-      ? { temperature: 0.2, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 0 } }
-      : { temperature: 0.2, maxOutputTokens: 4096 };
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig }),
+  const errors: string[] = [];
+  for (let keyIdx = 0; keyIdx < keys.length; keyIdx++) {
+    const ai = new GoogleGenAI({
+      apiKey: keys[keyIdx]!,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
-    if (!r.ok) {
-      lastErr = r.status === 429 ? "Gemini free daily limit reached. Try again tomorrow." : `Gemini request failed (${r.status}).`;
-      continue;
+    let keyInvalid = false;
+    for (const model of MODELS) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const config =
+            model.mode === "gemini4"
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+              : {};
+          const response = await ai.models.generateContent({
+            model: model.id,
+            contents: prompt,
+            config,
+          });
+          const text = (response.text ?? "").trim();
+          if (text) return text;
+          errors.push(`${model.id}: returned an empty solution.`);
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isInvalidKeyError(msg)) {
+            keyInvalid = true;
+            errors.push(`${model.id}: API key rejected.`);
+            break;
+          }
+          if (/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE/i.test(msg) && attempt === 0) {
+            await sleep(1000);
+            continue;
+          }
+          errors.push(
+            /429|RESOURCE_EXHAUSTED/i.test(msg)
+              ? `${model.id}: Gemini free daily limit reached.`
+              : `${model.id}: ${msg.slice(0, 180)}`,
+          );
+          break;
+        }
+      }
+      if (keyInvalid) break;
     }
-    const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
-    const text = j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
-    if (text) return text;
-    lastErr = "Gemini returned an empty solution.";
+    if (!keyInvalid) break;
   }
-  throw new Error(lastErr);
+  if (errors.length && errors.every((e) => /API key rejected/i.test(e))) {
+    throw new Error("Gemini API key is invalid or expired. Please check your key in Settings > Secrets.");
+  }
+  throw new Error(errors.join(" ; ") || "Gemini request failed.");
 }

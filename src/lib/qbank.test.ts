@@ -219,13 +219,20 @@ describe("auto-select difficulty backfill", () => {
   });
 });
 
-import { yearList as _yl, matchesYear as _my } from "./qbank";
+import { yearList as _yl, matchesYear as _my, formatYearList as _fyl, mergeYearLists as _myl } from "./qbank";
 describe("multi-year questions", () => {
   it("splits comma years", () => expect(_yl("2018, 2020,2023")).toEqual(["2018", "2020", "2023"]));
   it("matches any listed year", () => expect(_my("2018, 2020", "2020")).toBe(true));
   it("No Year matches blank only", () => {
     expect(_my("", "No Year")).toBe(true);
     expect(_my("2019", "No Year")).toBe(false);
+  });
+  it("formats and merges years without creating duplicates", () => {
+    expect(_fyl(["2026", "2023, 2026"])).toBe("2023, 2026");
+    expect(_myl("2026", "2023")).toBe("2023, 2026");
+    expect(_myl("2023, 2026", "2026")).toBe("2023, 2026");
+    expect(_myl("2026", "")).toBe("2026");
+    expect(_myl("", "2023")).toBe("2023");
   });
 });
 
@@ -382,5 +389,36 @@ describe("unique questions, lazy diagram metadata, and normalized pool filters",
       seed: 1,
     });
     expect(pool.map((x) => x.id)).toEqual(["norm-1"]);
+  });
+
+  it("matches multi-class and multi-course assigned questions under every assigned filter", () => {
+    const shared = {
+      ...q("multi-1", "Probability", 1),
+      classLevel: "Class 11, Class 12",
+      board: "CBSE, CUET",
+    };
+    expect(matchesBoardFilter(shared.board, "CBSE")).toBe(true);
+    expect(matchesBoardFilter(shared.board, "CUET")).toBe(true);
+    expect(matchesBoardFilter(shared.board, "ICSE")).toBe(false);
+
+    const baseCriteria = {
+      subject: "Mathematics",
+      chapters: ["Probability"],
+      topics: [],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 1: 1 },
+      difficulty: null,
+      excludeIds: [],
+      seed: 1,
+    };
+    expect(eligiblePool([shared], { ...baseCriteria, board: "CUET", classLevel: "Class 11" }).map((x) => x.id)).toEqual([
+      "multi-1",
+    ]);
+    expect(eligiblePool([shared], { ...baseCriteria, board: "CBSE", classLevel: "Class 12" }).map((x) => x.id)).toEqual([
+      "multi-1",
+    ]);
+    expect(eligiblePool([shared], { ...baseCriteria, board: "ICSE", classLevel: "Class 12" })).toEqual([]);
   });
 });

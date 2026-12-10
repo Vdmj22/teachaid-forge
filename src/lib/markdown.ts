@@ -1,6 +1,5 @@
-import type { Difficulty, Question, QuestionType } from "./types";
-import { DIFFICULTIES, normaliseBoard } from "./types";
-import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "./syllabus";
+import { boardList, DIFFICULTIES, formatBoardList, type Difficulty, type Question, type QuestionType } from "./types";
+import { chaptersFor, classList, formatClassList, matchChapter, type Chapter } from "./syllabus";
 
 export const QUESTION_TYPES: QuestionType[] = [
   "MCQ",
@@ -330,8 +329,8 @@ function finalise(d: Draft, context: ImportContext): ParsedQuestion {
     content = content.replace(ym[0], "").trim();
   }
 
-  const board = normaliseBoard(m["board"] ?? "", context.board);
-  const classLevel = normaliseClass(m["class"] ?? "") || context.classLevel;
+  const board = formatBoardList(boardList(m["board"] ?? "")) || context.board;
+  const classLevel = formatClassList(classList(m["class"] ?? "")) || context.classLevel;
   const subject =
     (m["subject"] && matchSubject(m["subject"])) || context.subject;
   const chapterName = m["chapter"] ?? "";

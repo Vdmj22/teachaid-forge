@@ -48,6 +48,7 @@ export interface ExtractedQuestion {
   options: string[];
   figureDescription: string;
   chapter: string;
+  topic?: string | undefined;
   marks: number;
   difficulty: Difficulty;
   questionType: QuestionType;
@@ -139,6 +140,25 @@ export const BOARDS = ["CBSE", "ICSE", "ISC", "State Board", "CUET", "JEE", "NEE
 export function normaliseBoard(value: string, fallback = ""): string {
   const clean = value.trim();
   return BOARDS.find((board) => board.toLowerCase() === clean.toLowerCase()) ?? (clean || fallback);
+}
+
+/** Splits a single or comma-separated course/board value into canonical unique names. */
+export function boardList(value: string | undefined | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(value ?? "").split(/[,;/|]+/)) {
+    const norm = normaliseBoard(part);
+    if (!norm) continue;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+  }
+  return out;
+}
+
+export function formatBoardList(boards: readonly string[]): string {
+  return boardList(boards.join(", ")).join(", ");
 }
 
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];

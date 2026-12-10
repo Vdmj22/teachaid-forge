@@ -5,9 +5,12 @@ import {
   dedupeUniqueQuestions,
   findDuplicateIds,
   formatMcqOption,
+  formatYearList,
   hasRawBrMarkup,
+  matchesBoardFilter,
   matchesYear,
   mcqAnswerIndex,
+  mergeYearLists,
   missingAnswer,
   needsFigureImage,
   NO_YEAR,
@@ -23,22 +26,27 @@ import {
   ArrowRight,
   BookOpen,
   BrainCircuit,
+  Check,
   ChevronDown,
   Copy,
   Eye,
   FileDown,
   Filter,
   ImageIcon,
+  Layers,
   Loader2,
   MoreHorizontal,
   Pencil,
+  Plus,
   PlusCircle,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
   Trash2,
   Upload,
   Wand2,
+  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -60,9 +68,15 @@ const AutoSelectDialog = lazy(() =>
 import {
   addCustomChapters,
   chaptersFor,
+  classList,
+  formatClassList,
+  hasBuiltInSyllabus,
   matchChapter,
-  normaliseClass,
+  matchesClassFilter,
   removeCustomChapter,
+  renameSyllabusChapter,
+  resetCustomChapters,
+  updateChapterTopics,
   useCustomChapters,
 } from "@/lib/syllabus";
 import { canDelete, useSchool } from "@/lib/school";
@@ -84,6 +98,7 @@ import {
 import {
   addQuestions,
   addToWorksheetChecked,
+  bulkPatchQuestions,
   deleteQuestions,
   ensureDiagramsLoaded,
   restoreQuestions,
@@ -97,8 +112,10 @@ import {
 } from "@/lib/store";
 import {
   BOARDS,
+  boardList,
   CLASS_LEVELS,
   DIFFICULTIES,
+  formatBoardList,
   SUBJECTS,
   type Difficulty,
   type Question,
@@ -250,10 +267,12 @@ function StatCard({
 
 function ChapterManager({
   initial,
+  questions,
   canEdit,
   onClose,
 }: {
   initial: { board: string; classLevel: string; subject: string };
+  questions: Question[];
   canEdit: boolean;
   onClose: () => void;
 }) {
@@ -262,8 +281,40 @@ function ChapterManager({
   const [session, setSession] = useState("2025-26");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [addingTopicKey, setAddingTopicKey] = useState<string | null>(null);
+  const [topicDraft, setTopicDraft] = useState("");
+
   const list = chaptersFor(ctx.board, ctx.classLevel, ctx.subject, custom);
   const usingCustom = list.some((c) => c.custom);
+  const hasBuiltIn = hasBuiltInSyllabus(ctx.board, ctx.classLevel, ctx.subject);
+
+  const scopeQuestions = useMemo(
+    () =>
+      questions.filter(
+        (q) =>
+          matchesBoardFilter(q.board, ctx.board) &&
+          matchesClassFilter(q.classLevel, ctx.classLevel) &&
+          q.subject === ctx.subject,
+      ),
+    [questions, ctx],
+  );
+
+  const statsByChapter = useMemo(() => {
+    const map = new Map<string, { count: number; topics: string[] }>();
+    for (const q of scopeQuestions) {
+      if (!q.chapter) continue;
+      const entry = map.get(q.chapter) ?? { count: 0, topics: [] };
+      entry.count++;
+      if (q.topic?.trim() && !entry.topics.some((t) => t.toLowerCase() === q.topic!.trim().toLowerCase())) {
+        entry.topics.push(q.topic.trim());
+      }
+      map.set(q.chapter, entry);
+    }
+    return map;
+  }, [scopeQuestions]);
+
   async function save() {
     const names = text
       .split("\n")
@@ -276,32 +327,131 @@ function ChapterManager({
         names.map((name, i) => ({
           ...ctx,
           session,
-          number: (usingCustom ? list.length : 0) + i + 1,
+          number: list.length + i + 1,
           name,
           topics: [],
         })),
       );
       setText("");
-      toast.success(`${names.length} chapters saved.`);
+      toast.success(`${names.length} chapter${names.length === 1 ? "" : "s"} added.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save chapters.");
     } finally {
       setBusy(false);
     }
   }
+
+  async function commitRename(oldName: string) {
+    const nextName = renameValue.trim();
+    if (!nextName || nextName === oldName) {
+      setRenamingKey(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      const { chapter: updated, previousName } = await renameSyllabusChapter(ctx, oldName, nextName);
+      const affected = scopeQuestions.filter((q) => q.chapter === previousName);
+      if (affected.length) {
+        await bulkPatchQuestions(
+          affected.map((q) => ({
+            id: q.id,
+            patch: { chapter: updated.name, chapterKey: updated.key },
+          })),
+        );
+      }
+      setRenamingKey(null);
+      toast.success(
+        affected.length
+          ? `Renamed to “${updated.name}” and updated ${affected.length} question${affected.length === 1 ? "" : "s"}.`
+          : `Renamed to “${updated.name}”.`,
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not rename chapter.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addTopicToChapter(chapterName: string, currentTopics: string[], newTopic: string) {
+    const clean = newTopic.trim();
+    if (!clean) return;
+    setBusy(true);
+    try {
+      await updateChapterTopics(ctx, chapterName, [...currentTopics, clean]);
+      setTopicDraft("");
+      setAddingTopicKey(null);
+      toast.success(`Added topic “${clean}”.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add topic.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeTopicFromChapter(chapterName: string, currentTopics: string[], topicToRemove: string) {
+    setBusy(true);
+    try {
+      await updateChapterTopics(
+        ctx,
+        chapterName,
+        currentTopics.filter((t) => t !== topicToRemove),
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not remove topic.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetBuiltIn() {
+    setBusy(true);
+    try {
+      await resetCustomChapters(ctx);
+      setRenamingKey(null);
+      setAddingTopicKey(null);
+      toast.success("Restored built-in syllabus for this board, class and subject.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not reset syllabus.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
       role="dialog"
-      aria-label="Syllabus chapters"
+      aria-label="Syllabus chapters and topics"
     >
-      <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
-        <h2 className="font-display text-lg font-bold">Syllabus chapters</h2>
+      <div className="max-h-[88vh] w-full max-w-3xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-bold">Syllabus chapters &amp; topics</h2>
+            <p className="text-xs text-muted-foreground">
+              View topics under every chapter, rename chapters across your bank, or manage custom chapters.
+            </p>
+          </div>
+          {canEdit && usingCustom && hasBuiltIn && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleResetBuiltIn()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+            >
+              <RotateCcw className="size-3.5" /> Reset to built-in
+            </button>
+          )}
+        </div>
+
         <div className="mt-3 grid grid-cols-3 gap-2">
           <select
             className={fieldClass}
             value={ctx.board}
-            onChange={(e) => setCtx({ ...ctx, board: e.target.value })}
+            onChange={(e) => {
+              setCtx({ ...ctx, board: e.target.value });
+              setRenamingKey(null);
+              setAddingTopicKey(null);
+            }}
           >
             {BOARDS.map((b) => (
               <option key={b}>{b}</option>
@@ -310,7 +460,11 @@ function ChapterManager({
           <select
             className={fieldClass}
             value={ctx.classLevel}
-            onChange={(e) => setCtx({ ...ctx, classLevel: e.target.value })}
+            onChange={(e) => {
+              setCtx({ ...ctx, classLevel: e.target.value });
+              setRenamingKey(null);
+              setAddingTopicKey(null);
+            }}
           >
             {CLASS_LEVELS.map((b) => (
               <option key={b}>{b}</option>
@@ -319,46 +473,221 @@ function ChapterManager({
           <select
             className={fieldClass}
             value={ctx.subject}
-            onChange={(e) => setCtx({ ...ctx, subject: e.target.value })}
+            onChange={(e) => {
+              setCtx({ ...ctx, subject: e.target.value });
+              setRenamingKey(null);
+              setAddingTopicKey(null);
+            }}
           >
             {SUBJECTS.map((b) => (
               <option key={b}>{b}</option>
             ))}
           </select>
         </div>
+
         <p className="mt-3 text-xs text-muted-foreground">
           {list.length === 0
-            ? "No syllabus configured yet."
+            ? "No syllabus configured yet for this board, class and subject."
             : usingCustom
-              ? "Your school’s custom chapter list:"
-              : `Built-in ${list[0]?.board} syllabus (${list[0]?.session}):`}
+              ? `School syllabus (${list.length} chapters) · changes sync across filters and questions:`
+              : `Built-in ${list[0]?.board} syllabus (${list[0]?.session} · ${list.length} chapters):`}
         </p>
-        <ol className="mt-1 max-h-60 space-y-0.5 overflow-auto text-sm">
-          {list.map((c) => (
-            <li key={c.key} className="flex items-center gap-2">
-              <span className="w-6 text-right text-muted-foreground">{c.number}.</span>
-              <span className="flex-1">{c.name}</span>
-              {c.custom && canEdit && (
-                <button
-                  aria-label={`Remove ${c.name}`}
-                  onClick={() => void removeCustomChapter(c.key)}
-                  className="text-destructive"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              )}
-            </li>
-          ))}
+
+        <ol className="mt-2 max-h-80 divide-y divide-border overflow-auto rounded-lg border border-border bg-background/50">
+          {list.map((c) => {
+            const chapterStat = statsByChapter.get(c.name);
+            const qCount = chapterStat?.count ?? 0;
+            const topicSet = new Set(c.topics.map((t) => t.toLowerCase()));
+            const bankOnlyTopics = (chapterStat?.topics ?? []).filter((t) => !topicSet.has(t.toLowerCase()));
+            const isRenaming = renamingKey === c.key;
+            const isAddingTopic = addingTopicKey === c.key;
+
+            return (
+              <li key={c.key} className="px-3 py-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-6 text-right text-xs font-medium text-muted-foreground tabular-nums">
+                    {c.number}.
+                  </span>
+                  {isRenaming ? (
+                    <form
+                      className="flex flex-1 flex-wrap items-center gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void commitRename(c.name);
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        className={`${fieldClass} h-8 flex-1 px-2 py-1 text-sm`}
+                        aria-label={`Rename ${c.name}`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !renameValue.trim()}
+                        className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                      >
+                        <Check className="size-3.5" /> Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingKey(null)}
+                        className="inline-flex h-8 items-center rounded-md border border-input px-2 text-xs hover:bg-muted"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="flex-1 font-medium">{c.name}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {qCount} {qCount === 1 ? "question" : "questions"}
+                      </span>
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setRenamingKey(c.key);
+                              setRenameValue(c.name);
+                            }}
+                            title="Rename chapter"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                          >
+                            <Pencil className="size-3" /> Rename
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setAddingTopicKey(isAddingTopic ? null : c.key);
+                              setTopicDraft("");
+                            }}
+                            title="Add topic to this chapter"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                          >
+                            <Plus className="size-3" /> Topic
+                          </button>
+                        </>
+                      )}
+                      {c.custom && canEdit && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`Remove ${c.name}`}
+                          onClick={() => void removeCustomChapter(c.key)}
+                          className="rounded p-1 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {(c.topics.length > 0 || bankOnlyTopics.length > 0 || isAddingTopic) && (
+                  <div className="mt-1.5 pl-8 text-xs">
+                    {c.topics.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                        <span className="font-medium text-foreground/80">Topics:</span>
+                        {c.topics.map((t, idx) => (
+                          <span key={t} className="inline-flex items-center gap-1">
+                            <span>
+                              {t}
+                              {!canEdit && idx < c.topics.length - 1 ? " ·" : ""}
+                            </span>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void removeTopicFromChapter(c.name, c.topics, t)}
+                                aria-label={`Remove topic ${t}`}
+                                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
+                            {canEdit && idx < c.topics.length - 1 && (
+                              <span aria-hidden="true" className="text-border">
+                                ·
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {bankOnlyTopics.length > 0 && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                        <span>In questions:</span>
+                        {bankOnlyTopics.map((t) => (
+                          <span key={t} className="inline-flex items-center gap-1">
+                            <span>{t}</span>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void addTopicToChapter(c.name, c.topics, t)}
+                                className="font-medium text-primary hover:underline"
+                              >
+                                + Add
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {isAddingTopic && canEdit && (
+                      <form
+                        className="mt-1.5 flex items-center gap-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void addTopicToChapter(c.name, c.topics, topicDraft);
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          value={topicDraft}
+                          onChange={(e) => setTopicDraft(e.target.value)}
+                          placeholder="New topic name…"
+                          className={`${fieldClass} h-7 flex-1 px-2 py-1 text-xs`}
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy || !topicDraft.trim()}
+                          className="h-7 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingTopicKey(null);
+                            setTopicDraft("");
+                          }}
+                          className="h-7 rounded-md border border-input px-2 text-xs hover:bg-muted"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ol>
+
         {canEdit ? (
           <div className="mt-4">
-            <p className="text-xs font-semibold">
-              Add chapters (one per line). A custom list replaces the built-in one for this board, class and subject.
-            </p>
+            <p className="text-xs font-semibold">Add chapters (one per line)</p>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              rows={5}
+              rows={3}
               className={`${fieldClass} mt-1 w-full`}
               placeholder={"1. Relations and Functions\n2. Inverse Trigonometric Functions"}
             />
@@ -370,11 +699,12 @@ function ChapterManager({
                 aria-label="Session"
               />
               <button
-                disabled={busy}
+                type="button"
+                disabled={busy || !text.trim()}
                 onClick={() => void save()}
                 className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
               >
-                Save chapters
+                Add chapters
               </button>
             </div>
           </div>
@@ -463,6 +793,7 @@ function BankPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [editing, setEditing] = useState<Question | null>(null);
+  const [assigningTargets, setAssigningTargets] = useState<Question[] | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
@@ -506,9 +837,12 @@ function BankPage() {
     for (const q of questions) {
       if (q.chapter) chapterSet.add(q.chapter);
       if (q.subject) subjectMap.set(q.subject, (subjectMap.get(q.subject) ?? 0) + 1);
-      const cls = normaliseClass(q.classLevel);
-      if (cls) classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
-      if (q.board) boardMap.set(q.board, (boardMap.get(q.board) ?? 0) + 1);
+      for (const cls of classList(q.classLevel)) {
+        classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
+      }
+      for (const b of boardList(q.board)) {
+        boardMap.set(b, (boardMap.get(b) ?? 0) + 1);
+      }
       if (q.importBatch && (!bestBatch || q.importBatch > bestBatch)) bestBatch = q.importBatch;
       if (hasRawBrMarkup(q)) brCount++;
       if (needsFigureImage(q)) figCount++;
@@ -548,13 +882,18 @@ function BankPage() {
     [questions],
   );
 
+  const boardOptions = useMemo(() => {
+    const customBoards = questions.flatMap((q) => boardList(q.board));
+    return Array.from(new Set([...BOARDS, ...customBoards]));
+  }, [questions]);
+
   /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
   const scoped = useMemo(
     () =>
       questions.filter(
         (q) =>
-          (board === "All" || q.board === board) &&
-          (classLevel === "All" || normaliseClass(q.classLevel) === classLevel) &&
+          matchesBoardFilter(q.board, board) &&
+          matchesClassFilter(q.classLevel, classLevel) &&
           (subject === "All" || q.subject === subject),
       ),
     [questions, board, classLevel, subject],
@@ -565,12 +904,25 @@ function BankPage() {
     [board, classLevel, subject, custom],
   );
 
+  const chapterCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const q of scoped) {
+      if (q.chapter) m.set(q.chapter, (m.get(q.chapter) ?? 0) + 1);
+    }
+    return m;
+  }, [scoped]);
+
+  // Only show chapters that actually have at least 1 question in the current scope.
   const chapters = useMemo(() => {
-    const fromBank = scoped.map((q) => q.chapter).filter(Boolean);
-    const syl = syllabusChapters.map((c) => c.name);
-    const extra = Array.from(new Set(fromBank.filter((c) => !syl.includes(c)))).sort();
+    const syl = syllabusChapters
+      .map((c) => c.name)
+      .filter((name) => (chapterCounts.get(name) ?? 0) > 0);
+    const sylSet = new Set(syl);
+    const extra = Array.from(chapterCounts.keys())
+      .filter((c) => !sylSet.has(c))
+      .sort();
     return [...syl, ...extra];
-  }, [scoped, syllabusChapters]);
+  }, [syllabusChapters, chapterCounts]);
 
   const topics = useMemo(
     () =>
@@ -1072,7 +1424,7 @@ function BankPage() {
           </kbd>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Facet value={board} onChange={(v) => set({ board: v })} options={BOARDS} label="Board" />
+          <Facet value={board} onChange={(v) => set({ board: v })} options={boardOptions} label="Board" />
           <Facet value={classLevel} onChange={(v) => set({ classLevel: v })} options={CLASS_LEVELS} label="Class" />
           <Facet value={subject} onChange={(v) => set({ subject: v })} options={SUBJECTS} label="Subject" />
           <Facet
@@ -1219,6 +1571,13 @@ function BankPage() {
             className="rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             Re-tag chapter
+          </button>
+          <button
+            type="button"
+            onClick={() => setAssigningTargets(questions.filter((q) => selectedSet.has(q.id)))}
+            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <Layers className="size-4" /> Assign class / course / year
           </button>
           <button
             onClick={() => addManyToWorksheet(questions.filter((q) => selectedSet.has(q.id)))}
@@ -1462,6 +1821,7 @@ function BankPage() {
               onToggleSelect={toggleSelect}
               onToggleFavorite={handleToggleFavorite}
               onEdit={setEditing}
+              onAssignScope={(q) => setAssigningTargets([q])}
               onSolution={handleSolution}
               onSimilar={handleSimilar}
               onDiagram={handleDiagram}
@@ -1516,11 +1876,27 @@ function BankPage() {
             classLevel: classLevel === "All" ? "Class 10" : classLevel,
             subject: subject === "All" ? "Mathematics" : subject,
           }}
+          questions={questions}
           canEdit={allowDelete}
           onClose={() => setChaptersOpen(false)}
         />
       )}
-      {editing && <EditDialog question={editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <EditDialog
+          question={editing}
+          extraBoards={boardOptions}
+          existingYears={years.filter((y) => y !== NO_YEAR)}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {assigningTargets && (
+        <AssignScopeDialog
+          targets={assigningTargets}
+          extraBoards={boardOptions}
+          existingYears={years.filter((y) => y !== NO_YEAR)}
+          onClose={() => setAssigningTargets(null)}
+        />
+      )}
       <ConfirmDialog
         open={modalAction !== null}
         title={
@@ -1579,6 +1955,7 @@ const QuestionCard = memo(function QuestionCard({
   onToggleSelect,
   onToggleFavorite,
   onEdit,
+  onAssignScope,
   onSolution,
   onSimilar,
   onDiagram,
@@ -1594,6 +1971,7 @@ const QuestionCard = memo(function QuestionCard({
   onToggleSelect: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onEdit: (q: Question) => void;
+  onAssignScope: (q: Question) => void;
   onSolution: (q: Question) => void;
   onSimilar: (q: Question) => void;
   onDiagram: (q: Question) => void;
@@ -1605,7 +1983,7 @@ const QuestionCard = memo(function QuestionCard({
 
   return (
     <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper">
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+      <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
         <input
           type="checkbox"
           checked={isSelected}
@@ -1649,6 +2027,9 @@ const QuestionCard = memo(function QuestionCard({
         {item.chapter && <span className="rounded-full border border-border px-2 py-0.5">{item.chapter}</span>}
         <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
       </div>
+      <p className="mb-2.5 text-xs text-muted-foreground">
+        {[item.board, item.classLevel, item.subject, item.topic].filter(Boolean).join(" · ")}
+      </p>
 
       <MathText>{item.content}</MathText>
       {item.options.length > 0 && (
@@ -1724,6 +2105,7 @@ const QuestionCard = memo(function QuestionCard({
 
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         <Action onClick={() => onEdit(item)} icon={Pencil} label="Quick edit" />
+        <Action onClick={() => onAssignScope(item)} icon={Layers} label="Class / Course / Year" />
         <Action
           onClick={() => void onSolution(item)}
           icon={busyKind === "solution" ? Loader2 : BrainCircuit}
@@ -1815,37 +2197,611 @@ function Facet({
   );
 }
 
-function EditDialog({ question, onClose }: { question: Question; onClose: () => void }) {
+const DEFAULT_YEARS = ["2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018"] as const;
+
+function AssignScopeDialog({
+  targets,
+  extraBoards,
+  existingYears,
+  onClose,
+}: {
+  targets: Question[];
+  extraBoards: readonly string[];
+  existingYears: readonly string[];
+  onClose: () => void;
+}) {
+  const single = targets.length === 1 ? targets[0]! : null;
+  const [classMode, setClassMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [boardMode, setBoardMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [yearMode, setYearMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [selectedClasses, setSelectedClasses] = useState<string[]>(() =>
+    single ? classList(single.classLevel) : [],
+  );
+  const [selectedBoards, setSelectedBoards] = useState<string[]>(() =>
+    single ? boardList(single.board) : [],
+  );
+  const [selectedYears, setSelectedYears] = useState<string[]>(() =>
+    single ? yearList(single.year) : [],
+  );
+  const [customBoard, setCustomBoard] = useState("");
+  const [customYear, setCustomYear] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const allBoards = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...BOARDS,
+          ...extraBoards,
+          ...targets.flatMap((t) => boardList(t.board)),
+          ...selectedBoards,
+        ]),
+      ),
+    [extraBoards, targets, selectedBoards],
+  );
+
+  const allYears = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_YEARS,
+          ...existingYears,
+          ...targets.flatMap((t) => yearList(t.year)),
+          ...selectedYears,
+        ]),
+      ).sort(),
+    [existingYears, targets, selectedYears],
+  );
+
+  function toggleClass(cls: string) {
+    setSelectedClasses((prev) => (prev.includes(cls) ? prev.filter((x) => x !== cls) : [...prev, cls]));
+    if (!single && classMode === "keep") setClassMode("add");
+  }
+
+  function toggleBoard(b: string) {
+    setSelectedBoards((prev) => (prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]));
+    if (!single && boardMode === "keep") setBoardMode("add");
+  }
+
+  function toggleYear(y: string) {
+    setSelectedYears((prev) => (prev.includes(y) ? prev.filter((x) => x !== y) : [...prev, y]));
+    if (!single && yearMode === "keep") setYearMode("add");
+  }
+
+  function addCustomCourse() {
+    const clean = customBoard.trim();
+    if (!clean) return;
+    if (!selectedBoards.some((b) => b.toLowerCase() === clean.toLowerCase())) {
+      setSelectedBoards((prev) => [...prev, clean]);
+    }
+    if (!single && boardMode === "keep") setBoardMode("add");
+    setCustomBoard("");
+  }
+
+  function addCustomYears() {
+    const parsed = yearList(customYear);
+    if (!parsed.length) return;
+    setSelectedYears((prev) => yearList([...prev, ...parsed].join(", ")));
+    if (!single && yearMode === "keep") setYearMode("add");
+    setCustomYear("");
+  }
+
+  async function apply() {
+    if (classMode !== "keep" && selectedClasses.length === 0) {
+      toast.error("Select at least one class or choose No change.");
+      return;
+    }
+    if (boardMode !== "keep" && selectedBoards.length === 0) {
+      toast.error("Select at least one course/board or choose No change.");
+      return;
+    }
+    if (yearMode === "add" && selectedYears.length === 0) {
+      toast.error("Select at least one year to add or choose No change.");
+      return;
+    }
+    if (classMode === "keep" && boardMode === "keep" && yearMode === "keep") {
+      onClose();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const undoPatches: Array<{ id: string; patch: Partial<Question> }> = [];
+      const patches: Array<{ id: string; patch: Partial<Question> }> = [];
+
+      for (const q of targets) {
+        const patch: Partial<Question> = {};
+        if (classMode !== "keep") {
+          patch.classLevel =
+            classMode === "replace"
+              ? formatClassList(selectedClasses)
+              : formatClassList([...classList(q.classLevel), ...selectedClasses]);
+        }
+        if (boardMode !== "keep") {
+          patch.board =
+            boardMode === "replace"
+              ? formatBoardList(selectedBoards)
+              : formatBoardList([...boardList(q.board), ...selectedBoards]);
+        }
+        if (yearMode !== "keep") {
+          patch.year =
+            yearMode === "replace"
+              ? formatYearList(selectedYears)
+              : mergeYearLists(q.year, formatYearList(selectedYears));
+        }
+        if (Object.keys(patch).length > 0) {
+          undoPatches.push({ id: q.id, patch: { classLevel: q.classLevel, board: q.board, year: q.year } });
+          patches.push({ id: q.id, patch });
+        }
+      }
+
+      const count = await bulkPatchQuestions(patches);
+      onClose();
+      toast.success(
+        `Updated class / course / year on ${count} question${count === 1 ? "" : "s"}.`,
+        undoPatches.length
+          ? {
+              action: {
+                label: "Undo",
+                onClick: () => void bulkPatchQuestions(undoPatches),
+              },
+            }
+          : undefined,
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update assignments.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
+      role="dialog"
+      aria-label="Assign classes, courses and years"
+    >
+      <div className="max-h-[88vh] w-full max-w-xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
+        <h2 className="font-display text-lg font-bold">
+          Assign classes, courses &amp; years ({targets.length} {targets.length === 1 ? "question" : "questions"})
+        </h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          A question can belong to multiple classes, exams, and years (for example 2023 &amp; 2026) and will appear
+          under every assigned filter.
+        </p>
+
+        <div className="mt-4 space-y-4">
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Classes</span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setClassMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        classMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+              {CLASS_LEVELS.map((cls) => {
+                const active = selectedClasses.includes(cls);
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => toggleClass(cls)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {cls}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Courses / Boards
+              </span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setBoardMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        boardMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allBoards.map((b) => {
+                const active = selectedBoards.includes(b);
+                return (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => toggleBoard(b)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {b}
+                  </button>
+                );
+              })}
+            </div>
+            <form
+              className="mt-2.5 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustomCourse();
+              }}
+            >
+              <input
+                value={customBoard}
+                onChange={(e) => setCustomBoard(e.target.value)}
+                placeholder="Add custom course (e.g. NDA, Olympiad)…"
+                className={`${fieldClass} h-8 flex-1 px-2.5 py-1 text-xs`}
+              />
+              <button
+                type="submit"
+                disabled={!customBoard.trim()}
+                className="h-8 rounded-md border border-input px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Add course
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Years</span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setYearMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        yearMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allYears.map((y) => {
+                const active = selectedYears.includes(y);
+                return (
+                  <button
+                    key={y}
+                    type="button"
+                    onClick={() => toggleYear(y)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {y}
+                  </button>
+                );
+              })}
+            </div>
+            <form
+              className="mt-2.5 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustomYears();
+              }}
+            >
+              <input
+                value={customYear}
+                onChange={(e) => setCustomYear(e.target.value)}
+                placeholder="Add year(s), e.g. 2017, 2024…"
+                className={`${fieldClass} h-8 flex-1 px-2.5 py-1 text-xs`}
+              />
+              <button
+                type="submit"
+                disabled={!customYear.trim()}
+                className="h-8 rounded-md border border-input px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Add year
+              </button>
+            </form>
+          </section>
+        </div>
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-input px-4 py-2 text-sm">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void apply()}
+            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+          >
+            {busy ? "Saving…" : "Apply"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditDialog({
+  question,
+  extraBoards,
+  existingYears,
+  onClose,
+}: {
+  question: Question;
+  extraBoards: readonly string[];
+  existingYears: readonly string[];
+  onClose: () => void;
+}) {
   const custom = useCustomChapters();
   const [draft, setDraft] = useState(question);
+  const [selectedClasses, setSelectedClasses] = useState<string[]>(() => classList(question.classLevel));
+  const [selectedBoards, setSelectedBoards] = useState<string[]>(() => boardList(question.board));
+  const [selectedYears, setSelectedYears] = useState<string[]>(() => yearList(question.year));
+  const [customBoard, setCustomBoard] = useState("");
+  const [customYear, setCustomYear] = useState("");
+
+  const allBoards = useMemo(
+    () => Array.from(new Set([...BOARDS, ...extraBoards, ...selectedBoards])),
+    [extraBoards, selectedBoards],
+  );
+
+  const allYears = useMemo(
+    () => Array.from(new Set([...DEFAULT_YEARS, ...existingYears, ...selectedYears])).sort(),
+    [existingYears, selectedYears],
+  );
+
+  const chapterSuggestions = useMemo(
+    () =>
+      chaptersFor(
+        formatBoardList(selectedBoards) || draft.board,
+        formatClassList(selectedClasses) || draft.classLevel,
+        draft.subject,
+        custom,
+      ),
+    [selectedBoards, selectedClasses, draft.board, draft.classLevel, draft.subject, custom],
+  );
+
+  const topicSuggestions = useMemo(() => {
+    const ch = chapterSuggestions.find((c) => c.name === draft.chapter);
+    return ch?.topics ?? [];
+  }, [chapterSuggestions, draft.chapter]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4">
-      <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
+      <div className="max-h-[88vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
         <h2 className="font-display text-lg font-bold">Quick edit</h2>
         <textarea
           value={draft.content}
           onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-          rows={8}
+          rows={6}
           className={`${fieldClass} mt-3 w-full font-mono text-[13px]`}
         />
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <input
-            value={draft.chapter}
-            onChange={(e) => setDraft({ ...draft, chapter: e.target.value })}
-            placeholder="Chapter"
+
+        <div className="mt-3 space-y-2.5 rounded-lg border border-border p-3">
+          <div>
+            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Classes (select one or more)</p>
+            <div className="flex flex-wrap gap-1">
+              {CLASS_LEVELS.map((cls) => {
+                const active = selectedClasses.includes(cls);
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedClasses((prev) =>
+                        prev.includes(cls) ? prev.filter((x) => x !== cls) : [...prev, cls],
+                      )
+                    }
+                    className={`rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {cls}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+              Courses / Boards (select one or more)
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {allBoards.map((b) => {
+                const active = selectedBoards.includes(b);
+                return (
+                  <button
+                    key={b}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedBoards((prev) =>
+                        prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b],
+                      )
+                    }
+                    className={`rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {b}
+                  </button>
+                );
+              })}
+              <input
+                value={customBoard}
+                onChange={(e) => setCustomBoard(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customBoard.trim()) {
+                    e.preventDefault();
+                    const clean = customBoard.trim();
+                    if (!selectedBoards.some((b) => b.toLowerCase() === clean.toLowerCase())) {
+                      setSelectedBoards((prev) => [...prev, clean]);
+                    }
+                    setCustomBoard("");
+                  }
+                }}
+                placeholder="+ Custom course"
+                className="h-7 w-32 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+              />
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Years (select one or more)</p>
+            <div className="flex flex-wrap gap-1">
+              {allYears.map((y) => {
+                const active = selectedYears.includes(y);
+                return (
+                  <button
+                    key={y}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedYears((prev) => (prev.includes(y) ? prev.filter((x) => x !== y) : [...prev, y]))
+                    }
+                    className={`rounded border px-2 py-1 text-xs font-medium tabular-nums transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {y}
+                  </button>
+                );
+              })}
+              <input
+                value={customYear}
+                onChange={(e) => setCustomYear(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customYear.trim()) {
+                    e.preventDefault();
+                    const parsed = yearList(customYear);
+                    if (parsed.length) setSelectedYears((prev) => yearList([...prev, ...parsed].join(", ")));
+                    setCustomYear("");
+                  }
+                }}
+                placeholder="+ Add year"
+                className="h-7 w-28 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <select
+            value={draft.subject}
+            onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
             className={`${fieldClass} w-full`}
-          />
+          >
+            {Array.from(new Set([...SUBJECTS, draft.subject].filter(Boolean))).map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <div>
+            <input
+              list="edit-chapter-suggestions"
+              value={draft.chapter}
+              onChange={(e) => setDraft({ ...draft, chapter: e.target.value })}
+              placeholder="Chapter"
+              className={`${fieldClass} w-full`}
+            />
+            <datalist id="edit-chapter-suggestions">
+              {chapterSuggestions.map((c) => (
+                <option key={c.key} value={c.name} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <input
+              list="edit-topic-suggestions"
+              value={draft.topic ?? ""}
+              onChange={(e) => setDraft({ ...draft, topic: e.target.value || undefined })}
+              placeholder="Topic"
+              className={`${fieldClass} w-full`}
+            />
+            <datalist id="edit-topic-suggestions">
+              {topicSuggestions.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3">
           <input
             type="number"
             min={1}
             value={draft.marks}
             onChange={(e) => setDraft({ ...draft, marks: Math.max(1, Number(e.target.value) || 1) })}
-            className={`${fieldClass} w-full`}
-          />
-          <input
-            value={draft.year}
-            onChange={(e) => setDraft({ ...draft, year: e.target.value })}
-            placeholder="Year"
             className={`${fieldClass} w-full`}
           />
           <select
@@ -1858,6 +2814,7 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
             ))}
           </select>
         </div>
+
         <label className="mt-3 block text-xs font-semibold text-muted-foreground">
           Answer key
           <input
@@ -1877,13 +2834,29 @@ function EditDialog({ question, onClose }: { question: Question; onClose: () => 
           </button>
           <button
             onClick={() => {
+              if (!selectedClasses.length) {
+                toast.error("Select at least one class.");
+                return;
+              }
+              if (!selectedBoards.length) {
+                toast.error("Select at least one course or board.");
+                return;
+              }
+              const nextClass = formatClassList(selectedClasses);
+              const nextBoard = formatBoardList(selectedBoards);
+              const nextYears = customYear.trim()
+                ? yearList([...selectedYears, ...yearList(customYear)].join(", "))
+                : selectedYears;
               const matched = matchChapter(
                 draft.chapter,
                 null,
-                chaptersFor(draft.board, draft.classLevel, draft.subject, custom),
+                chaptersFor(nextBoard, nextClass, draft.subject, custom),
               );
               updateQuestion(question.id, {
                 ...draft,
+                classLevel: nextClass,
+                board: nextBoard,
+                year: formatYearList(nextYears),
                 chapter: matched?.name ?? draft.chapter,
                 chapterKey: matched?.key ?? "",
               });

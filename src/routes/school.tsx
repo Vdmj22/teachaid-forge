@@ -12,6 +12,7 @@ import { createParentAccount } from "@/lib/parent-accounts.functions";
 import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
+import { connectTelegramWebhook, getTelegramBotStatus, type TelegramBotStatus } from "@/lib/telegram-admin.functions";
 import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
 export const Route = createFileRoute("/school")({
@@ -664,8 +665,13 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
 }
 
 function TelegramCard({ schoolId }: { schoolId: string }) {
+  const fetchBotStatus = useServerFn(getTelegramBotStatus);
+  const runConnectWebhook = useServerFn(connectTelegramWebhook);
   const [code, setCode] = useState("");
   const [links, setLinks] = useState<{ chat_id: number; telegram_username: string; created_at: string }[]>([]);
+  const [botStatus, setBotStatus] = useState<TelegramBotStatus | null>(null);
+  const [switching, setSwitching] = useState(false);
+
   const load = useCallback(async () => {
     const rpc = await supabase.rpc("get_school_telegram_code", { _school: schoolId });
     if (!rpc.error && typeof rpc.data === "string") {
@@ -676,21 +682,106 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
     }
     const { data } = await supabase.from("telegram_links").select("chat_id, telegram_username, created_at").eq("school_id", schoolId);
     setLinks(data ?? []);
-  }, [schoolId]);
+    try {
+      const status = await fetchBotStatus({ data: { schoolId } });
+      setBotStatus(status);
+    } catch {
+      // Non-blocking: card still shows school link code
+    }
+  }, [schoolId, fetchBotStatus]);
+
   useEffect(() => { void load(); }, [load]);
+
   async function unlink(id: number) {
     await supabase.from("telegram_links").delete().eq("chat_id", id);
     void load();
   }
+
+  async function switchWebhook() {
+    setSwitching(true);
+    try {
+      const updated = await runConnectWebhook({ data: { schoolId } });
+      setBotStatus(updated);
+      toast.success(
+        updated.botUsername
+          ? `Telegram webhook switched to @${updated.botUsername} on this app.`
+          : "Telegram webhook connected to this app.",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not connect Telegram webhook.");
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  const botUsername = botStatus?.botUsername || "VedSirExamBot";
+
   return (
     <div className="rounded-lg border border-border bg-card p-5">
-      <h2 className="font-display text-lg font-bold">Telegram bot</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Send notes or a photo to <a className="font-semibold underline" href="https://t.me/VedSirExamBot" target="_blank" rel="noreferrer">@VedSirExamBot</a> and questions (with diagrams) are saved to this bank automatically.</p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-lg font-bold">Telegram bot</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Send notes or a photo to{" "}
+            <a className="font-semibold underline" href={`https://t.me/${botUsername}`} target="_blank" rel="noreferrer">
+              @{botUsername}
+            </a>{" "}
+            and questions (with diagrams) are saved to this bank automatically.
+          </p>
+        </div>
+        {botStatus?.configured && (
+          <button
+            type="button"
+            disabled={switching}
+            onClick={() => void switchWebhook()}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+          >
+            {switching
+              ? "Switching…"
+              : botStatus.webhookMatchesApp
+                ? "Re-sync webhook"
+                : "Switch webhook to this app"}
+          </button>
+        )}
+      </div>
+
+      {botStatus && !botStatus.configured && (
+        <div className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
+          <p className="font-semibold">New bot token not added to server secrets yet</p>
+          <p className="mt-1 text-muted-foreground">
+            To use your new Telegram bot instead of the old one, add <code className="font-mono">TELEGRAM_BOT_TOKEN</code> (from
+            @BotFather) in AI Studio Settings → Secrets, then reload this page and click{" "}
+            <strong>Switch webhook to this app</strong>.
+          </p>
+        </div>
+      )}
+
+      {botStatus?.configured && !botStatus.webhookMatchesApp && (
+        <div className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
+          <p className="font-semibold">
+            {botStatus.webhookUrl
+              ? "Telegram is currently pointing to an old URL — click Switch webhook to this app above."
+              : "Telegram webhook is not set to this app yet."}
+          </p>
+          {botStatus.webhookUrl && (
+            <p className="mt-1 break-all text-muted-foreground">Current webhook: {botStatus.webhookUrl}</p>
+          )}
+        </div>
+      )}
+
+      {botStatus?.configured && botStatus.webhookMatchesApp && (
+        <p className="mt-2 text-xs text-success">
+          Webhook connected to this app (@{botUsername}
+          {botStatus.mode === "direct" ? " · Direct Bot API" : ""})
+          {botStatus.lastErrorMessage ? ` · Last Telegram notice: ${botStatus.lastErrorMessage}` : ""}
+        </p>
+      )}
+
       <p className="mt-3 text-sm">First time only, send this to the bot:</p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <span className="rounded bg-muted px-2 py-1 font-mono font-bold">/link {code}</span>
         <button className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" onClick={() => { void navigator.clipboard.writeText(`/link ${code}`); toast.success("Copied"); }}>Copy</button>
-        <a className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" href={`https://t.me/VedSirExamBot?start=${code}`} target="_blank" rel="noreferrer">Open in Telegram</a>
+        <a className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" href={`https://t.me/${botUsername}?start=${code}`} target="_blank" rel="noreferrer">Open in Telegram</a>
       </div>
       <p className="mt-2 text-xs text-muted-foreground">Keep this code private — anyone with it can add questions to your bank.</p>
       {links.length > 0 && (

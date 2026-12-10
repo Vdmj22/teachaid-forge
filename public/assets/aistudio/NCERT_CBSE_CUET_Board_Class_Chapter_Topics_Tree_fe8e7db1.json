@@ -1,0 +1,457 @@
+{
+  "CBSE": {
+    "9": {
+      "1. Number Systems": [
+        "Rational numbers and decimal expansions",
+        "Irrational numbers and locating irrational numbers on the number line",
+        "Operations on real numbers and rationalisation of denominators",
+        "Laws of exponents for real numbers"
+      ],
+      "2. Polynomials": [
+        "Polynomials in one variable, degree, terms and coefficients",
+        "Zeroes of a polynomial",
+        "Remainder Theorem and Factor Theorem",
+        "Factorisation of polynomials",
+        "Algebraic identities and their applications"
+      ],
+      "3. Coordinate Geometry": [
+        "Cartesian system, axes, origin and quadrants",
+        "Coordinates of a point and plotting a point in the plane"
+      ],
+      "4. Linear Equations in Two Variables": [
+        "Linear equations in two variables (standard form ax + by + c = 0)",
+        "Solutions of a linear equation in two variables",
+        "Graph of a linear equation in two variables"
+      ],
+      "5. Introduction to Euclid's Geometry": [
+        "Euclid's definitions, axioms and postulates",
+        "Equivalent versions of Euclid's fifth postulate"
+      ],
+      "6. Lines and Angles": [
+        "Basic terms and definitions (collinear points, types of angles)",
+        "Intersecting lines, non-intersecting lines, linear pair and vertically opposite angles",
+        "Parallel lines and a transversal (corresponding, alternate and co-interior angles)",
+        "Lines parallel to the same line and angle sum property of a triangle"
+      ],
+      "7. Triangles": [
+        "Congruence of triangles and SAS, ASA, AAS congruence rules",
+        "Properties of isosceles triangles",
+        "SSS and RHS congruence criteria",
+        "Inequalities in a triangle"
+      ],
+      "8. Quadrilaterals": [
+        "Angle sum property of a quadrilateral and types of quadrilaterals",
+        "Properties of a parallelogram",
+        "Conditions for a quadrilateral to be a parallelogram",
+        "The Mid-point Theorem and its converse"
+      ],
+      "9. Circles": [
+        "Angle subtended by a chord at a point",
+        "Perpendicular from the centre to a chord",
+        "Equal chords and their distances from the centre",
+        "Angle subtended by an arc of a circle",
+        "Cyclic quadrilaterals and their properties"
+      ],
+      "10. Heron's Formula": [
+        "Area of a triangle by Heron's formula",
+        "Application of Heron's formula in finding areas of quadrilaterals"
+      ],
+      "11. Surface Areas and Volumes": [
+        "Surface area of a right circular cone",
+        "Surface area of a sphere and hemisphere",
+        "Volume of a right circular cone",
+        "Volume of a sphere and hemisphere"
+      ],
+      "12. Statistics": [
+        "Graphical representation of data — Bar graphs",
+        "Graphical representation of data — Histograms (uniform and varying widths)",
+        "Graphical representation of data — Frequency polygons"
+      ]
+    },
+    "10": {
+      "1. Real Numbers": [
+        "The Fundamental Theorem of Arithmetic (prime factorisation, HCF and LCM)",
+        "Revisiting irrational numbers and proofs of irrationality (√2, √3, √5)"
+      ],
+      "2. Polynomials": [
+        "Geometrical meaning of the zeroes of a polynomial",
+        "Relationship between zeroes and coefficients of a quadratic polynomial"
+      ],
+      "3. Pair of Linear Equations in Two Variables": [
+        "Pair of linear equations in two variables and graphical method of solution",
+        "Consistency, inconsistency and algebraic conditions for number of solutions",
+        "Algebraic solution by substitution method",
+        "Algebraic solution by elimination method"
+      ],
+      "4. Quadratic Equations": [
+        "Standard form of a quadratic equation ax² + bx + c = 0",
+        "Solution of a quadratic equation by factorisation",
+        "Solution of a quadratic equation by quadratic formula",
+        "Nature of roots using discriminant (D = b² - 4ac)"
+      ],
+      "5. Arithmetic Progressions": [
+        "Arithmetic Progressions — definition, first term and common difference",
+        "nth term of an Arithmetic Progression",
+        "Sum of first n terms of an Arithmetic Progression"
+      ],
+      "6. Triangles": [
+        "Similar figures and similarity of triangles",
+        "Basic Proportionality Theorem (Thales Theorem) and its converse",
+        "Criteria for similarity of triangles (AAA/AA, SSS, SAS)"
+      ],
+      "7. Coordinate Geometry": [
+        "Distance formula and its applications",
+        "Section formula (internal division) and mid-point formula"
+      ],
+      "8. Introduction to Trigonometry": [
+        "Trigonometric ratios of an acute angle in a right triangle",
+        "Trigonometric ratios of specific angles (0°, 30°, 45°, 60°, 90°)",
+        "Trigonometric identities (sin²A + cos²A = 1, 1 + tan²A = sec²A, 1 + cot²A = cosec²A)"
+      ],
+      "9. Some Applications of Trigonometry": [
+        "Heights and distances — angle of elevation and angle of depression (30°, 45°, 60°)"
+      ],
+      "10. Circles": [
+        "Tangent to a circle and perpendicularity to radius at point of contact",
+        "Number of tangents from a point to a circle and equality of tangent lengths"
+      ],
+      "11. Areas Related to Circles": [
+        "Areas of sector and segment of a circle (central angles 60°, 90°, 120°)"
+      ],
+      "12. Surface Areas and Volumes": [
+        "Surface area of a combination of solids",
+        "Volume of a combination of solids"
+      ],
+      "13. Statistics": [
+        "Mean of grouped data (direct, assumed mean and step-deviation methods)",
+        "Mode of grouped data",
+        "Median of grouped data"
+      ],
+      "14. Probability": [
+        "Probability — a theoretical approach (elementary, complementary, sure and impossible events)"
+      ]
+    },
+    "11": {
+      "1. Sets": [
+        "Sets and their representations (roster and set-builder forms)",
+        "Empty set, finite and infinite sets, equal sets",
+        "Subsets, subsets of real numbers and intervals",
+        "Universal set and Venn diagrams",
+        "Operations on sets (union, intersection, difference) and complement of a set"
+      ],
+      "2. Relations and Functions": [
+        "Cartesian product of sets",
+        "Relations — domain, co-domain and range",
+        "Functions, standard real-valued functions and their graphs",
+        "Algebra of real functions (addition, subtraction, multiplication, quotient)"
+      ],
+      "3. Trigonometric Functions": [
+        "Angles in degree and radian measures and conversions",
+        "Trigonometric functions, unit circle, signs, domain, range and graphs",
+        "Trigonometric functions of sum and difference of two angles",
+        "Multiple, sub-multiple angles and sum-to-product / product-to-sum identities"
+      ],
+      "4. Complex Numbers and Quadratic Equations": [
+        "Complex numbers and algebra of complex numbers",
+        "Modulus and conjugate of a complex number",
+        "Argand plane"
+      ],
+      "5. Linear Inequalities": [
+        "Linear inequalities in one variable — algebraic solutions and number line representation"
+      ],
+      "6. Permutations and Combinations": [
+        "Fundamental principle of counting",
+        "Permutations and factorial notation",
+        "Combinations and their relationship with permutations"
+      ],
+      "7. Binomial Theorem": [
+        "Binomial theorem for positive integral indices and Pascal's triangle"
+      ],
+      "8. Sequences and Series": [
+        "Sequences and series",
+        "Geometric Progression (G.P.) — general term and sum to n terms",
+        "Sum of infinite G.P., Geometric Mean (G.M.) and relationship between A.M. and G.M."
+      ],
+      "9. Straight Lines": [
+        "Slope of a line and angle between two lines",
+        "Various forms of the equation of a line (point-slope, slope-intercept, two-point, intercept)",
+        "Distance of a point from a line"
+      ],
+      "10. Conic Sections": [
+        "Sections of a cone and standard equations of a circle",
+        "Parabola — standard equations and latus rectum",
+        "Ellipse — standard equations, eccentricity and latus rectum",
+        "Hyperbola — standard equations, eccentricity and latus rectum"
+      ],
+      "11. Introduction to Three Dimensional Geometry": [
+        "Coordinate axes and coordinate planes in three-dimensional space",
+        "Coordinates of a point in space and distance between two points"
+      ],
+      "12. Limits and Derivatives": [
+        "Intuitive idea of derivatives and limits",
+        "Limits of polynomial, rational and trigonometric functions",
+        "Derivatives and algebra of derivatives of functions"
+      ],
+      "13. Statistics": [
+        "Measures of dispersion — range and mean deviation",
+        "Variance and standard deviation of ungrouped and grouped data"
+      ],
+      "14. Probability": [
+        "Events — occurrence, 'not', 'and', 'or', exhaustive and mutually exclusive events",
+        "Axiomatic approach to probability and probability of 'not', 'and', 'or' events"
+      ]
+    },
+    "11 (Applied Maths)": {
+      "1. Numbers and Quantification": [
+        "Binary number system and decimal conversions",
+        "Indices, logarithms and antilogarithms",
+        "Bhartiya system of numeration"
+      ],
+      "2. Numerical Applications": [
+        "Clocks and calendar",
+        "Time and work, speed, distance and time",
+        "Seating arrangement (linear and circular)"
+      ],
+      "3. Sets": [
+        "Types of sets, subsets, intervals, Venn diagrams and set operations"
+      ],
+      "4. Relations": [
+        "Ordered pairs, Cartesian product, relations, domain and range"
+      ],
+      "5. Sequences and Series": [
+        "Arithmetic Progression (A.M.), Geometric Progression (G.P., G.M.) and A.M.-G.M. relation"
+      ],
+      "6. Permutations and Combinations": [
+        "Factorial notation, fundamental principle of counting, permutations and combinations"
+      ],
+      "7. Mathematical Logic": [
+        "Odd man out, syllogism, blood relations and coding-decoding"
+      ],
+      "8. Functions": [
+        "Domain, co-domain, range, types of functions and graphical representation"
+      ],
+      "9. Limits, Continuity and Derivatives": [
+        "Limits, continuity, instantaneous rate of change, differentiation and chain rule"
+      ],
+      "10. Probability": [
+        "Random experiment, sample space, events, probability and conditional probability"
+      ],
+      "11. Descriptive Statistics": [
+        "Range, mean deviation, variance, standard deviation, percentile rank, correlation and regression"
+      ],
+      "12. Compound Interest and Annuity": [
+        "Nominal/effective/real interest rates, simple/compound interest and annuities"
+      ],
+      "13. Taxation, Bills and Charges": [
+        "Income tax, GST and utility bills (electricity, water, PNG)"
+      ],
+      "14. Straight Lines": [
+        "Slope of a line and various forms of equation of a line"
+      ],
+      "15. Circles and Parabola": [
+        "Equations of a circle (standard, central, diameter, general) and standard parabola"
+      ]
+    },
+    "12": {
+      "1. Relations and Functions": [
+        "Types of relations (reflexive, symmetric, transitive and equivalence relations)",
+        "Types of functions (one-one and onto functions)"
+      ],
+      "2. Inverse Trigonometric Functions": [
+        "Basic concepts — domain, range and principal value branches",
+        "Graphs of inverse trigonometric functions"
+      ],
+      "3. Matrices": [
+        "Matrix — order, equality and types of matrices",
+        "Operations on matrices (addition, scalar multiplication and matrix multiplication)",
+        "Transpose of a matrix, symmetric and skew-symmetric matrices",
+        "Invertible matrices and uniqueness of inverse"
+      ],
+      "4. Determinants": [
+        "Determinant of a square matrix (up to order 3)",
+        "Area of a triangle using determinants",
+        "Minors and cofactors",
+        "Adjoint and inverse of a matrix",
+        "Applications of determinants and matrices (consistency and solving linear equations)"
+      ],
+      "5. Continuity and Differentiability": [
+        "Continuity and differentiability",
+        "Chain rule and derivatives of inverse trigonometric functions",
+        "Implicit differentiation",
+        "Exponential and logarithmic functions and logarithmic differentiation",
+        "Derivatives of functions in parametric forms",
+        "Second-order derivatives"
+      ],
+      "6. Application of Derivatives": [
+        "Rate of change of quantities",
+        "Increasing and decreasing functions",
+        "Maxima and minima (first derivative test and second derivative test)"
+      ],
+      "7. Integrals": [
+        "Integration as an inverse process of differentiation",
+        "Methods of integration (substitution, trigonometric identities, special integrals)",
+        "Integration by partial fractions",
+        "Integration by parts",
+        "Definite integral and Fundamental Theorem of Calculus",
+        "Evaluation of definite integrals by substitution and properties of definite integrals"
+      ],
+      "8. Application of Integrals": [
+        "Area under simple curves (lines, standard circles, parabolas and ellipses)"
+      ],
+      "9. Differential Equations": [
+        "Basic concepts — order and degree of a differential equation",
+        "General and particular solutions of a differential equation",
+        "Differential equations with variables separable",
+        "Homogeneous differential equations",
+        "Linear differential equations (dy/dx + Py = Q and dx/dy + Px = Q)"
+      ],
+      "10. Vector Algebra": [
+        "Basic concepts, magnitude, direction cosines, direction ratios and types of vectors",
+        "Addition of vectors, multiplication by a scalar and section formula",
+        "Product of two vectors — scalar (dot) product and vector (cross) product"
+      ],
+      "11. Three Dimensional Geometry": [
+        "Direction cosines and direction ratios of a line",
+        "Equation of a line in space (vector and Cartesian forms)",
+        "Angle between two lines",
+        "Shortest distance between two lines (skew and parallel lines)"
+      ],
+      "12. Linear Programming": [
+        "Linear programming problem and its mathematical formulation",
+        "Graphical method of solution (bounded and unbounded feasible regions)"
+      ],
+      "13. Probability": [
+        "Conditional probability",
+        "Multiplication theorem on probability",
+        "Independent events",
+        "Bayes' theorem and theorem of total probability"
+      ]
+    },
+    "12 (Applied Maths)": {
+      "1. Numbers, Quantification and Numerical Applications": [
+        "Modulo arithmetic and congruence modulo",
+        "Alligation and mixture",
+        "Boats and streams, pipes and cisterns, races and games",
+        "Numerical inequalities"
+      ],
+      "2. Algebra": [
+        "Matrices, types, equality, transpose, symmetric and skew-symmetric matrices",
+        "Algebra of matrices and determinants",
+        "Inverse of a matrix and solving simultaneous linear equations (Matrix Method & Cramer's Rule)"
+      ],
+      "3. Calculus": [
+        "Higher-order derivatives (parametric and implicit functions up to 2nd order)",
+        "Rate of change, marginal cost and marginal revenue",
+        "Increasing/decreasing functions and maxima/minima",
+        "Indefinite and definite integrals, area under curves, consumer and producer surplus",
+        "Differential equations — order, degree, formation and variable separable solutions"
+      ],
+      "4. Probability Distributions": [
+        "Random variables, discrete probability distributions, expectation and variance",
+        "Binomial, Poisson and Normal distributions (Z-score)"
+      ],
+      "5. Inferential Statistics": [
+        "Population, sample, parameter, statistic, Central Limit Theorem and one-sample t-test"
+      ],
+      "6. Index Numbers and Time-based Data": [
+        "Time series components and secular trend (moving average and least squares)"
+      ],
+      "7. Financial Mathematics": [
+        "Perpetuity, sinking funds, bond valuation, EMI, CAGR and linear depreciation"
+      ],
+      "8. Linear Programming": [
+        "Mathematical formulation and graphical method (corner point method)"
+      ]
+    }
+  },
+  "CUET": {
+    "CUET UG - Section A1": {
+      "1. Algebra": [
+        "Matrices, types, equality, transpose, symmetric and skew-symmetric matrices",
+        "Algebra of matrices, determinants, inverse and simultaneous equations using matrix method"
+      ],
+      "2. Calculus": [
+        "Higher-order derivatives (up to 2nd order), increasing/decreasing functions and maxima/minima"
+      ],
+      "3. Integration and its Applications": [
+        "Indefinite integrals, definite integrals and area under simple curves"
+      ],
+      "4. Differential Equations": [
+        "Order, degree and solving differential equations with variable separable"
+      ],
+      "5. Probability Distributions": [
+        "Simple probability"
+      ],
+      "6. Linear Programming": [
+        "Graphical method in two variables, feasible/infeasible regions and optimal feasible solution"
+      ]
+    },
+    "CUET UG - Section B1": {
+      "1. Relations and Functions": [
+        "Reflexive, symmetric, transitive, equivalence relations; one-to-one and onto functions"
+      ],
+      "2. Inverse Trigonometric Functions": [
+        "Definition, range, domain, principal value branches and graphs"
+      ],
+      "3. Matrices": [
+        "Order, equality, types, operations, transpose, symmetric/skew-symmetric and invertible matrices"
+      ],
+      "4. Determinants": [
+        "Determinant up to 3x3, minors, cofactors, triangle area, adjoint, inverse and linear equations"
+      ],
+      "5. Continuity and Differentiability": [
+        "Continuity, differentiability, chain rule, inverse trig, implicit, log/exp, parametric and 2nd-order derivatives"
+      ],
+      "6. Applications of Derivatives": [
+        "Rate of change, increasing/decreasing functions and maxima/minima (1st and 2nd derivative tests)"
+      ],
+      "7. Integrals": [
+        "Substitution, partial fractions, by parts, standard integral forms, Fundamental Theorem and definite integrals"
+      ],
+      "8. Applications of the Integrals": [
+        "Area under simple curves (lines, standard circles, parabolas, ellipses)"
+      ],
+      "9. Differential Equations": [
+        "Order, degree, general/particular solutions, variable separable, homogeneous and linear DEs"
+      ],
+      "10. Vectors": [
+        "Scalars/vectors, magnitude, direction cosines/ratios, types, operations, section formula, dot and cross products"
+      ],
+      "11. Three-Dimensional Geometry": [
+        "Direction cosines/ratios, Cartesian and vector line equations, angle between lines and shortest distance"
+      ],
+      "12. Linear Programming": [
+        "Constraints, objective function, graphical method in two variables, feasible/infeasible and optimal solutions"
+      ],
+      "13. Probability": [
+        "Conditional probability, multiplication theorem, independent events, total probability and Bayes' theorem"
+      ]
+    },
+    "CUET UG - Section B2": {
+      "1. Numbers, Quantification and Numerical Applications": [
+        "Modulo arithmetic, congruence modulo, alligation & mixture, boats/streams, pipes/cisterns, races & inequalities"
+      ],
+      "2. Algebra": [
+        "Matrices, transpose, symmetric/skew-symmetric, determinants, inverse and simultaneous equations"
+      ],
+      "3. Calculus": [
+        "Higher-order derivatives, marginal cost/revenue, increasing/decreasing, maxima/minima, integrals, CS/PS and DEs"
+      ],
+      "4. Probability Distributions": [
+        "Random variables, expectation, variance, binomial, Poisson and normal distributions"
+      ],
+      "5. Inferential Statistics": [
+        "Population, sample, parameter, statistic, Central Limit Theorem, hypothesis testing and one-sample t-test"
+      ],
+      "6. Time-based Data": [
+        "Time series components and secular trend (moving average and least squares)"
+      ],
+      "7. Financial Mathematics": [
+        "Perpetuity, sinking funds, bond valuation, EMI, CAGR and linear depreciation"
+      ],
+      "8. Linear Programming": [
+        "Mathematical formulation and graphical method (corner point method)"
+      ]
+    }
+  }
+}

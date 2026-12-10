@@ -32,8 +32,10 @@ import {
   dedupeUniqueQuestions,
   dupKey,
   formatMcqOption,
+  formatYearList,
   matchesYear,
   mcqAnswerIndex,
+  mergeYearLists,
   NO_YEAR,
   splitForSlides,
   yearList,
@@ -41,12 +43,14 @@ import {
 import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
 import {
   addQuestions,
+  bulkPatchQuestions,
   ensureDiagramsLoaded,
   getQuestions,
   useFavorites,
   useQuestions,
 } from "@/lib/store";
-import { chaptersFor, matchChapter, useCustomChapters } from "@/lib/syllabus";
+import { chaptersFor, classList, matchChapter, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
+import { matchesBoardFilter } from "@/lib/qbank";
 import { BOARDS, CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
 
 export const Route = createFileRoute("/slides")({
@@ -358,61 +362,78 @@ function SlidesPage() {
     }
   }
 
-  function saveToBank() {
-    const existingKeys = new Set(bank.map((q) => dupKey(q)));
-    const fresh: Slide[] = [];
+  async function saveToBank() {
+    const existingByKey = new Map<string, (typeof bank)[number]>();
+    for (const q of bank) {
+      if (!existingByKey.has(dupKey(q))) existingByKey.set(dupKey(q), q);
+    }
+
+    const currentYearById = new Map<string, string>();
+    const yearUpdates = new Map<string, { id: string; patch: { year: string } }>();
+    const batchByKey = new Map<string, Omit<(typeof bank)[number], "id" | "createdAt">>();
+    const fresh: Omit<(typeof bank)[number], "id" | "createdAt">[] = [];
+
     for (const s of slides) {
       const sBoard = s.board || board;
       const sClass = s.classLevel || classLevel;
       const sSubject = s.subject || subject;
       const matched = matchChapter(s.chapter, null, chaptersFor(sBoard, sClass, sSubject, custom));
-      const key = dupKey({
+      const candidate: Omit<(typeof bank)[number], "id" | "createdAt"> = {
         content: s.content,
         options: s.options,
-        board: sBoard,
-        classLevel: sClass,
-        subject: sSubject,
-        chapter: matched?.name ?? s.chapter,
-        marks: s.marks,
-        questionType: s.questionType,
         figureDescription: s.figureDescription,
+        chapter: matched?.name ?? s.chapter,
+        chapterKey: matched?.key,
+        marks: Math.max(1, s.marks || 1),
+        difficulty: s.difficulty,
+        questionType: s.questionType,
+        subject: sSubject,
+        classLevel: sClass,
+        board: sBoard,
+        year: formatYearList([s.year ?? year]),
+        answer: s.answer,
+        solution: s.solution,
         diagramDataUrl: s.diagramDataUrl,
-      });
-      if (existingKeys.has(key)) continue;
-      existingKeys.add(key);
-      fresh.push(s);
+        diagramMimeType: s.diagramMimeType,
+      };
+
+      const key = dupKey(candidate);
+      const existing = existingByKey.get(key);
+      if (existing) {
+        const prevYear = currentYearById.get(existing.id) ?? existing.year;
+        const merged = mergeYearLists(prevYear, candidate.year);
+        if (merged !== formatYearList([prevYear])) {
+          currentYearById.set(existing.id, merged);
+          yearUpdates.set(existing.id, { id: existing.id, patch: { year: merged } });
+        }
+        continue;
+      }
+
+      const queued = batchByKey.get(key);
+      if (queued) {
+        const merged = mergeYearLists(queued.year, candidate.year);
+        if (merged !== queued.year) queued.year = merged;
+        continue;
+      }
+
+      batchByKey.set(key, candidate);
+      fresh.push(candidate);
     }
-    if (!fresh.length) {
+
+    if (!fresh.length && !yearUpdates.size) {
       toast.info("All slides are already in your question bank.");
       return;
     }
-    addQuestions(
-      fresh.map((s) => {
-        const sBoard = s.board || board;
-        const sClass = s.classLevel || classLevel;
-        const sSubject = s.subject || subject;
-        const matched = matchChapter(s.chapter, null, chaptersFor(sBoard, sClass, sSubject, custom));
-        return {
-          content: s.content,
-          options: s.options,
-          figureDescription: s.figureDescription,
-          chapter: matched?.name ?? s.chapter,
-          chapterKey: matched?.key,
-          marks: Math.max(1, s.marks || 1),
-          difficulty: s.difficulty,
-          questionType: s.questionType,
-          subject: sSubject,
-          classLevel: sClass,
-          board: sBoard,
-          year: s.year ?? year,
-          answer: s.answer,
-          solution: s.solution,
-          diagramDataUrl: s.diagramDataUrl,
-          diagramMimeType: s.diagramMimeType,
-        };
-      }),
-    );
-    toast.success(`${fresh.length} questions saved to the bank`);
+    if (yearUpdates.size > 0) {
+      await bulkPatchQuestions(Array.from(yearUpdates.values()));
+    }
+    if (fresh.length) {
+      addQuestions(fresh);
+    }
+    const parts: string[] = [];
+    if (fresh.length > 0) parts.push(`${fresh.length} question${fresh.length === 1 ? "" : "s"} saved to the bank`);
+    if (yearUpdates.size > 0) parts.push(`added year to ${yearUpdates.size} existing question${yearUpdates.size === 1 ? "" : "s"}`);
+    toast.success(parts.join(" · "));
   }
 
   const go = useCallback(
@@ -534,7 +555,7 @@ function SlidesPage() {
                 {drawing ? <Loader2 className="size-4 animate-spin" /> : <ImageIcon className="size-4" />} Draw
                 missing diagrams
               </button>
-              <button onClick={saveToBank} className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted">
+              <button onClick={() => void saveToBank()} className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted">
                 Save to question bank
               </button>
               <button
@@ -1061,11 +1082,11 @@ function BankPicker({
 }) {
   const favorites = useFavorites();
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
-  const classes = useMemo(() => uniq(bank.map((b) => b.classLevel)), [bank]);
+  const classes = useMemo(() => uniq(bank.flatMap((b) => classList(b.classLevel))), [bank]);
   const subjects = useMemo(() => uniq(bank.map((b) => b.subject)), [bank]);
   const [board, setBoard] = useState(defaultBoard);
   const [q, setQ] = useState("");
-  const [cls, setCls] = useState(() => (bank.some((b) => b.classLevel === defaultClass) ? defaultClass : ""));
+  const [cls, setCls] = useState(() => (bank.some((b) => matchesClassFilter(b.classLevel, defaultClass)) ? defaultClass : ""));
   const [subject, setSubject] = useState(() => (bank.some((b) => b.subject === defaultSubject) ? defaultSubject : ""));
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
@@ -1080,7 +1101,10 @@ function BankPicker({
   const base = useMemo(
     () =>
       bank.filter(
-        (b) => (!board || b.board === board) && (!cls || b.classLevel === cls) && (!subject || b.subject === subject),
+        (b) =>
+          (!board || matchesBoardFilter(b.board, board)) &&
+          (!cls || matchesClassFilter(b.classLevel, cls)) &&
+          (!subject || b.subject === subject),
       ),
     [bank, board, cls, subject],
   );

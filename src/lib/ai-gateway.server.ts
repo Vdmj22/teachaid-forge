@@ -1,3 +1,6 @@
+import { GoogleGenAI, type Part } from "@google/genai";
+import { getGeminiApiKeys, isInvalidKeyError } from "./gemini-keys.server";
+
 const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/responses";
 
 type JsonSchema = Record<string, unknown>;
@@ -9,10 +12,10 @@ interface CallOptions {
   schema: JsonSchema;
 }
 
-const GEMINI_FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+const GEMINI_FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash-lite"] as const;
 
-function toGeminiParts(input: unknown): Array<Record<string, unknown>> {
-  const parts: Array<Record<string, unknown>> = [];
+function toGeminiParts(input: unknown): Part[] {
+  const parts: Part[] = [];
   const items = Array.isArray(input) ? input : [{ content: [{ type: "input_text", text: String(input ?? "") }] }];
   for (const item of items) {
     const content = (item as { content?: unknown[] })?.content;
@@ -37,47 +40,52 @@ function toGeminiParts(input: unknown): Array<Record<string, unknown>> {
 }
 
 async function callGeminiStructured<T>(
-  key: string,
+  keys: string[],
   { instructions, input, schema }: CallOptions,
 ): Promise<T> {
   const parts = toGeminiParts(input);
-  let lastErr = "Gemini request failed.";
-  for (const model of GEMINI_FALLBACK_MODELS) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: instructions }] },
+  const errors: string[] = [];
+  for (const key of keys) {
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+    let keyInvalid = false;
+    for (const model of GEMINI_FALLBACK_MODELS) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
           contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.2,
+          config: {
+            systemInstruction: instructions,
             responseMimeType: "application/json",
             responseJsonSchema: schema,
           },
-        }),
-      },
-    );
-    if (!res.ok) {
-      lastErr =
-        res.status === 429
-          ? "AI is busy right now. Please try again in a moment."
-          : `Gemini request failed (${res.status}).`;
-      continue;
+        });
+        const raw = (response.text ?? "").trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+        if (raw) return JSON.parse(raw) as T;
+        errors.push(`${model}: returned an empty response.`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (isInvalidKeyError(msg)) {
+          keyInvalid = true;
+          errors.push(`${model}: API key rejected.`);
+          break;
+        }
+        if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+          errors.push(`${model}: AI is busy right now (rate limit).`);
+        } else {
+          errors.push(`${model}: ${msg.slice(0, 180)}`);
+        }
+        continue;
+      }
     }
-    const payload = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-    };
-    const text = payload.candidates?.[0]?.content?.parts
-      ?.filter((p) => !p.thought)
-      .map((p) => p.text ?? "")
-      .join("")
-      .trim();
-    if (text) return JSON.parse(text) as T;
-    lastErr = "The AI returned an empty response. Please try again.";
+    if (!keyInvalid) break;
   }
-  throw new Error(lastErr);
+  if (errors.length && errors.every((e) => /API key rejected/i.test(e))) {
+    throw new Error("Gemini API key is invalid or expired. Please check your key in Settings > Secrets.");
+  }
+  throw new Error(errors.join(" ; ") || "Gemini request failed.");
 }
 
 /**
@@ -93,8 +101,8 @@ export async function callStructured<T>({
 }: CallOptions): Promise<T> {
   const key = process.env["LOVABLE_API_KEY"];
   if (!key) {
-    const geminiKey = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
-    if (geminiKey) return callGeminiStructured<T>(geminiKey, { instructions, input, schemaName, schema });
+    const geminiKeys = getGeminiApiKeys();
+    if (geminiKeys.length) return callGeminiStructured<T>(geminiKeys, { instructions, input, schemaName, schema });
     throw new Error("AI is not configured for this project.");
   }
 

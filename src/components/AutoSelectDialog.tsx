@@ -17,7 +17,17 @@ import {
   yearList,
   type AutoSelectCriteria,
 } from "@/lib/qbank";
-import { normaliseClass } from "@/lib/syllabus";
+import { chaptersFor, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
+import {
+  boardList,
+  BOARDS,
+  CLASS_LEVELS,
+  SECTION_KEYS,
+  SUBJECTS,
+  type Difficulty,
+  type Question,
+  type QuestionType,
+} from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import {
   addToWorksheet,
@@ -28,16 +38,6 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import {
-  BOARDS,
-  CLASS_LEVELS,
-  SECTION_KEYS,
-  SUBJECTS,
-  type Difficulty,
-  type Question,
-  type QuestionType,
-} from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const field =
@@ -84,35 +84,20 @@ export function AutoSelectDialog({
     [bank, favoritesOnly, favorites],
   );
 
-  const normClass = normaliseClass(classLevel);
   const normSub = subject.trim().toLowerCase();
-
-  const chapterOptions = useMemo(() => {
-    const syl = chaptersFor(board, classLevel, subject, custom).map((c) => c.name);
-    const inBank = sourceBank
-      .filter(
-        (q) =>
-          normaliseClass(q.classLevel) === normClass &&
-          q.subject.trim().toLowerCase() === normSub &&
-          matchesBoardFilter(q.board, board),
-      )
-      .map((q) => q.chapter)
-      .filter(Boolean);
-    return [...new Set([...syl, ...inBank])];
-  }, [board, classLevel, subject, custom, sourceBank, normClass, normSub]);
 
   const yearOptions = useMemo(() => {
     const ys = new Set<string>();
     sourceBank
       .filter(
         (q) =>
-          normaliseClass(q.classLevel) === normClass &&
+          matchesClassFilter(q.classLevel, classLevel) &&
           q.subject.trim().toLowerCase() === normSub &&
           matchesBoardFilter(q.board, board),
       )
       .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
     return [...ys].sort();
-  }, [sourceBank, board, normClass, normSub]);
+  }, [sourceBank, board, classLevel, normSub]);
   const fromIdx = yearFrom ? Math.max(0, yearOptions.indexOf(yearFrom)) : 0;
   const toIdx = yearTo && yearOptions.includes(yearTo) ? yearOptions.indexOf(yearTo) : yearOptions.length - 1;
 
@@ -133,7 +118,7 @@ export function AutoSelectDialog({
     const counts = new Map<string, number>();
     for (const q of sourceBank) {
       if (
-        normaliseClass(q.classLevel) !== normClass ||
+        !matchesClassFilter(q.classLevel, classLevel) ||
         q.subject.trim().toLowerCase() !== normSub ||
         !matchesBoardFilter(q.board, board)
       ) {
@@ -144,10 +129,20 @@ export function AutoSelectDialog({
       if (excludedKeys.size && normaliseText(q.content) && excludedKeys.has(key)) continue;
       if (seenUnique.has(key)) continue;
       seenUnique.add(key);
-      counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
+      if (q.chapter) counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
     }
     return counts;
-  }, [bank, sourceBank, board, normClass, normSub, excludedIds]);
+  }, [bank, sourceBank, board, classLevel, normSub, excludedIds]);
+
+  const chapterOptions = useMemo(() => {
+    const syl = chaptersFor(board, classLevel, subject, custom)
+      .map((c) => c.name)
+      .filter((name) => (chapterCounts.get(name) ?? 0) > 0);
+    const extra = Array.from(chapterCounts.keys())
+      .filter((name) => (chapterCounts.get(name) ?? 0) > 0 && !syl.includes(name))
+      .sort();
+    return [...syl, ...extra];
+  }, [board, classLevel, subject, custom, chapterCounts]);
 
   const criteria: AutoSelectCriteria = {
     board,
@@ -245,7 +240,7 @@ export function AutoSelectDialog({
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
     setPaperConfig({
-      board: board === ALL_BOARDS ? [...new Set(picked.map((q) => q.board))].join(", ") : board,
+      board: board === ALL_BOARDS ? [...new Set(picked.flatMap((q) => boardList(q.board)))].join(", ") : board,
       classLevel,
       subject,
       examTitle: titleFromChapters(chapters, marks),

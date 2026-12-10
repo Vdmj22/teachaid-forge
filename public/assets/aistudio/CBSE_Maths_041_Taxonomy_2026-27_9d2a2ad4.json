@@ -1,0 +1,604 @@
+{
+  "CBSE": {
+    "Class 11": {
+      "Mathematics": {
+        "Sets": {
+          "unit": "Unit I: Sets and Functions",
+          "unit_marks": 23,
+          "topics": [
+            {
+              "name": "Sets and Representations",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Types of Sets (Empty, Finite, Infinite, Equal)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Subsets and Real Intervals",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Universal Set and Venn Diagrams",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Operations on Sets (Union, Intersection, Difference)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Complement of a Set and Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Practical Problems on Union and Intersection",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Relations and Functions": {
+          "unit": "Unit I: Sets and Functions",
+          "unit_marks": 23,
+          "topics": [
+            {
+              "name": "Ordered Pairs and Cartesian Product of Sets",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Relations, Domain, Co-domain and Range",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Functions as Special Relations",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Real-Valued Functions and Their Graphs",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Algebra of Real Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Composition of Functions",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Trigonometric Functions": {
+          "unit": "Unit I: Sets and Functions",
+          "unit_marks": 23,
+          "topics": [
+            {
+              "name": "Angles in Degrees and Radians",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Unit Circle, Signs, Domain, Range and Graphs",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Compound Angle Identities (sin(x±y), cos(x±y), tan(x±y), cot(x±y))",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Sum and Difference to Product Formulas",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Multiple and Sub-Multiple Angle Identities (2x, 3x)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "General Solutions of Trigonometric Equations",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Principle of Mathematical Induction": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 0,
+          "topics": [
+            {
+              "name": "Principle of Mathematical Induction and Applications",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Complex Numbers and Quadratic Equations": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Need for Complex Numbers and Algebraic Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Argand Plane",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Polar Representation and Quadratic Equations in Complex System",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Linear Inequalities": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Algebraic Solutions of Linear Inequalities in One Variable",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Representation on Number Line",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Graphical Solution of Linear Inequalities in Two Variables",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Permutations and Combinations": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Fundamental Principle of Counting and Factorial Notation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Permutations (nPr)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Combinations (nCr) and Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Binomial Theorem": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Binomial Theorem for Positive Integral Indices",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Pascal's Triangle and Simple Applications",
+              "assessment": "Summative"
+            },
+            {
+              "name": "General and Middle Term in Binomial Expansion",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Sequence and Series": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 25,
+          "topics": [
+            {
+              "name": "Sequences, Series and Arithmetic Mean (A.M.)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Geometric Progression (G.P.) — General Term and Sum of n Terms",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Infinite G.P. and Its Sum",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Geometric Mean (G.M.) and Relation Between A.M. and G.M.",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Special Series Sums (Σk, Σk², Σk³)",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Straight Lines": {
+          "unit": "Unit III: Coordinate Geometry",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Slope of a Line and Angle Between Two Lines",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Forms of Equations of a Line (Point-Slope, Slope-Intercept, Two-Point, Intercept)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Distance of a Point from a Line",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Normal Form and General Equation of a Line",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Conic Sections": {
+          "unit": "Unit III: Coordinate Geometry",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Sections of a Cone and Degenerate Cases",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Circle — Standard Equation and Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Parabola — Standard Equations and Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Ellipse — Standard Equations and Properties",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Hyperbola — Standard Equations and Properties",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Introduction to Three Dimensional Geometry": {
+          "unit": "Unit III: Coordinate Geometry",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Coordinate Axes, Coordinate Planes and Coordinates in 3D",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Distance Between Two Points in 3D",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Section Formula in 3D",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Limits and Derivatives": {
+          "unit": "Unit IV: Calculus",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Intuitive Idea and Evaluation of Limits",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Definition of Derivative and Tangent Slope",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Derivatives of Polynomial and Trigonometric Functions (Algebra of Derivatives)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Derivatives of Composite Functions (Chain Rule)",
+              "assessment": "Formative Only"
+            }
+          ]
+        },
+        "Statistics": {
+          "unit": "Unit V: Statistics and Probability",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Range and Mean Deviation (Ungrouped and Grouped Data)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Variance and Standard Deviation (Ungrouped and Grouped Data)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability": {
+          "unit": "Unit V: Statistics and Probability",
+          "unit_marks": 12,
+          "topics": [
+            {
+              "name": "Events, Mutually Exclusive and Exhaustive Events",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Axiomatic Probability and Addition Rule ('not', 'and', 'or' Events)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Random Experiments, Outcomes and Sample Space",
+              "assessment": "Formative Only"
+            }
+          ]
+        }
+      }
+    },
+    "Class 12": {
+      "Mathematics": {
+        "Relations and Functions": {
+          "unit": "Unit I: Relations and Functions",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Types of Relations (Reflexive, Symmetric, Transitive, Equivalence)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Types of Functions (One-One, Onto, Bijective)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Inverse Trigonometric Functions": {
+          "unit": "Unit I: Relations and Functions",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Definition, Domain, Range and Principal Value Branch",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Graphs of Inverse Trigonometric Functions",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Matrices": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Concept, Order, Equality and Types of Matrices",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Matrix Operations (Addition, Scalar Multiplication, Matrix Multiplication)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Transpose, Symmetric and Skew-Symmetric Matrices",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Invertible Matrices and Uniqueness of Inverse",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Determinants": {
+          "unit": "Unit II: Algebra",
+          "unit_marks": 10,
+          "topics": [
+            {
+              "name": "Determinant of Square Matrix (up to 3x3), Minors and Cofactors",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Area of a Triangle Using Determinants",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Adjoint and Inverse of a Square Matrix",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Consistency and Solution of System of Linear Equations Using Matrix Inverse",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Continuity and Differentiability": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 35,
+          "topics": [
+            {
+              "name": "Continuity and Differentiability of Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Chain Rule and Derivatives of Composite Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Derivatives of Inverse Trigonometric Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Implicit Differentiation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Exponential and Logarithmic Differentiation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Parametric Differentiation",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Second-Order Derivatives",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Applications of Derivatives": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 35,
+          "topics": [
+            {
+              "name": "Rate of Change of Quantities",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Increasing and Decreasing Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Maxima and Minima (First and Second Derivative Tests)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Integrals": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 35,
+          "topics": [
+            {
+              "name": "Integration by Substitution",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Integration Using Trigonometric Identities",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Integrals of Particular/Special Functions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Integration by Partial Fractions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Integration by Parts",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Definite Integrals and Fundamental Theorem of Calculus",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Properties of Definite Integrals",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Application of Integrals": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 35,
+          "topics": [
+            {
+              "name": "Area Under Simple Curves (Lines)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Area Bounded by Standard Circles, Parabolas and Ellipses",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Differential Equations": {
+          "unit": "Unit III: Calculus",
+          "unit_marks": 35,
+          "topics": [
+            {
+              "name": "Order, Degree, General and Particular Solutions",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Variable Separable Method",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Homogeneous Differential Equations (First Order, First Degree)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Linear Differential Equations (dy/dx + Py = Q and dx/dy + Px = Q)",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Vector Algebra": {
+          "unit": "Unit IV: Vectors and Three-Dimensional Geometry",
+          "unit_marks": 14,
+          "topics": [
+            {
+              "name": "Basic Concepts, Magnitude, Direction Cosines and Ratios",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Types of Vectors, Position Vector, Addition and Section Formula",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Scalar (Dot) Product and Projection of a Vector",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Vector (Cross) Product and Area Applications",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Three Dimensional Geometry": {
+          "unit": "Unit IV: Vectors and Three-Dimensional Geometry",
+          "unit_marks": 14,
+          "topics": [
+            {
+              "name": "Direction Cosines and Ratios of a Line Joining Two Points",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Cartesian and Vector Equations of a Line",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Angle Between Two Lines",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Skew Lines and Shortest Distance Between Two Lines",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Linear Programming": {
+          "unit": "Unit V: Linear Programming Problem",
+          "unit_marks": 5,
+          "topics": [
+            {
+              "name": "Mathematical Formulation (Constraints, Objective Function, Optimization)",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Graphical Method — Bounded and Unbounded Feasible Regions",
+              "assessment": "Summative"
+            }
+          ]
+        },
+        "Probability": {
+          "unit": "Unit VI: Probability",
+          "unit_marks": 8,
+          "topics": [
+            {
+              "name": "Conditional Probability and Multiplication Theorem",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Independent Events",
+              "assessment": "Summative"
+            },
+            {
+              "name": "Theorem of Total Probability and Bayes' Theorem",
+              "assessment": "Summative"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

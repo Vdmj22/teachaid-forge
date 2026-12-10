@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { syllabusPromptBlock } from "./syllabus";
 import type { ExtractedQuestion } from "./types";
 
 const EXTRACTION_RULES = `You are a strict school and entrance-exam question extraction engine.
@@ -26,6 +27,7 @@ const questionItem = {
     "options",
     "figureDescription",
     "chapter",
+    "topic",
     "marks",
     "difficulty",
     "questionType",
@@ -38,6 +40,7 @@ const questionItem = {
     options: { type: "array", items: { type: "string" } },
     figureDescription: { type: "string" },
     chapter: { type: "string" },
+    topic: { type: "string" },
     marks: { type: "number" },
     difficulty: { type: "string", enum: ["Easy", "Medium", "Hard"] },
     questionType: {
@@ -72,6 +75,7 @@ const ExtractInput = z.object({
   classLevel: z.string().max(60),
   board: z.string().max(60),
   year: z.string().max(40),
+  syllabusPrompt: z.string().max(12_000).optional(),
 });
 
 export const extractQuestions = createServerFn({ method: "POST" })
@@ -84,9 +88,11 @@ export const extractQuestions = createServerFn({ method: "POST" })
     ]);
     try {
       enforceRateLimit("ai:extract", 25, 10 * 60_000, context.userId);
+      const taxonomyBlock =
+        data.syllabusPrompt?.trim() || syllabusPromptBlock(data.board, data.classLevel, data.subject);
       const result = await generateStructured<{ questions: ExtractedQuestion[] }>({
         instruction: EXTRACTION_RULES,
-        prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}\n\nExtract every question from the supplied material.\n\n${data.text}`,
+        prompt: `Subject: ${data.subject}\nClass: ${data.classLevel}\nBoard/Exam: ${data.board}\nDefault year: ${data.year}${taxonomyBlock ? `\n\n${taxonomyBlock}` : ""}\n\nExtract every question from the supplied material.\n\n${data.text}`,
         files: data.files,
         schema: extractionSchema,
       });

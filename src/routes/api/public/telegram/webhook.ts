@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createHash, timingSafeEqual } from "crypto";
+import { timingSafeEqual } from "crypto";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
-import { normaliseMcqAnswer, dupKey } from "@/lib/qbank";
+import { normaliseMcqAnswer, dupKey, formatYearList, mergeYearLists } from "@/lib/qbank";
 import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
-import { chaptersFor, matchChapter, normaliseClass, type Chapter } from "@/lib/syllabus";
+import { normaliseClass, resolveExtractedChapterTopic, syllabusPromptBlock, type Chapter } from "@/lib/syllabus";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
+import { resolveTelegramTransport, webhookSecretFor, type TelegramTransport } from "@/lib/telegram-transport.server";
 import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
 import {
   advanceSessionStep,
@@ -18,11 +19,10 @@ import {
   type TelegramSessionStatus,
 } from "@/lib/telegram-session";
 
-const GATEWAY = "https://connector-gateway.lovable.dev/telegram";
 const TYPES = ["MCQ", "Assertion-Reasoning", "Short Answer", "Long Answer", "Case Study", "Fill in the Blanks", "True/False"];
 const MAX_DOWNLOAD_BYTES = MAX_TELEGRAM_UPLOAD_BYTES;
 const GEMINI_TOTAL_BUDGET_MS = 55_000;
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"];
+const GEMINI_MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
 
 interface TelegramSessionRow {
   id: string;
@@ -56,24 +56,14 @@ function checkLinkRateLimit(chatId: number): boolean {
   return true;
 }
 
-function secretFor(key: string) {
-  return process.env["TELEGRAM_WEBHOOK_SECRET"]?.trim() || createHash("sha256").update(`telegram-webhook:${key}`).digest("base64url");
-}
 function safeEqual(a: string, b: string) {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
-function headers() {
-  return {
-    Authorization: `Bearer ${process.env["LOVABLE_API_KEY"]}`,
-    "X-Connection-Api-Key": process.env["TELEGRAM_API_KEY"]!,
-    "Content-Type": "application/json",
-  };
-}
-async function reply(chatId: number, text: string, replyMarkup?: TelegramReplyMarkup) {
-  await fetch(`${GATEWAY}/sendMessage`, {
+async function reply(transport: TelegramTransport, chatId: number, text: string, replyMarkup?: TelegramReplyMarkup) {
+  await fetch(transport.apiUrl("sendMessage"), {
     method: "POST",
-    headers: headers(),
+    headers: transport.headers(),
     body: JSON.stringify({
       chat_id: chatId,
       text: text.slice(0, 4000),
@@ -81,17 +71,21 @@ async function reply(chatId: number, text: string, replyMarkup?: TelegramReplyMa
     }),
   }).catch(() => undefined);
 }
-async function answerCallback(callbackQueryId: string, text?: string) {
-  await fetch(`${GATEWAY}/answerCallbackQuery`, {
+async function answerCallback(transport: TelegramTransport, callbackQueryId: string, text?: string) {
+  await fetch(transport.apiUrl("answerCallbackQuery"), {
     method: "POST",
-    headers: headers(),
+    headers: transport.headers(),
     body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) }),
   }).catch(() => undefined);
 }
-async function downloadPhoto(fileId: string, expectedMime?: string | null): Promise<{ mime: string; b64: string; bytes: number }> {
-  const r = await fetch(`${GATEWAY}/getFile`, {
+async function downloadPhoto(
+  transport: TelegramTransport,
+  fileId: string,
+  expectedMime?: string | null,
+): Promise<{ mime: string; b64: string; bytes: number }> {
+  const r = await fetch(transport.apiUrl("getFile"), {
     method: "POST",
-    headers: headers(),
+    headers: transport.headers(),
     body: JSON.stringify({ file_id: fileId }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -104,8 +98,8 @@ async function downloadPhoto(fileId: string, expectedMime?: string | null): Prom
   if (j.result?.file_size && j.result.file_size > MAX_DOWNLOAD_BYTES) {
     throw new Error("That file is too large (max 15 MB). Please send a smaller file or split the PDF.");
   }
-  const f = await fetch(`${GATEWAY}/file/${path}`, {
-    headers: headers(),
+  const f = await fetch(transport.fileUrl(path), {
+    headers: transport.mode === "lovable" ? transport.headers() : {},
     signal: AbortSignal.timeout(20_000),
   });
   if (!f.ok) throw new Error("Could not download the file from Telegram.");
@@ -135,6 +129,7 @@ async function gemini(
   text: string,
   meta: { course: string; classLevel: string; subject: string; semester: string },
   images: Array<{ mime: string; b64: string }> = [],
+  taxonomyBlock = "",
 ) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
@@ -142,7 +137,7 @@ async function gemini(
 - Course/Board: ${meta.course} (${BOARDS.join(", ")} or custom)
 - Class: ${meta.classLevel}
 - Subject: ${meta.subject}
-- Semester/Term: ${meta.semester || "Not specified"}`;
+- Semester/Term: ${meta.semester || "Not specified"}${taxonomyBlock ? `\n\n${taxonomyBlock}` : ""}`;
   const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nAttached files: ${images.length}. Treat every attached image as a page of the same upload, in attachment order. Count and extract questions across ALL pages.\n\nTeacher content:\n${text || "(see attached files)"}` }];
   for (const img of images) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   let lastErr = "Gemini request failed.";
@@ -150,8 +145,8 @@ async function gemini(
   for (const model of GEMINI_MODELS) {
     const remaining = deadline - Date.now();
     if (remaining < 5_000) break;
-    const generationConfig = model.startsWith("gemini-2.5-")
-      ? { ...TELEGRAM_GENERATION_CONFIG, thinkingConfig: { thinkingBudget: 0 } }
+    const generationConfig = model.startsWith("gemini-4-")
+      ? { responseMimeType: TELEGRAM_GENERATION_CONFIG.responseMimeType, maxOutputTokens: TELEGRAM_GENERATION_CONFIG.maxOutputTokens }
       : TELEGRAM_GENERATION_CONFIG;
     const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig });
     let r: Response;
@@ -159,7 +154,7 @@ async function gemini(
       // Bound total wait inside the webhook so Telegram does not time out and retry.
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key, "User-Agent": "aistudio-build" },
         body,
         signal: AbortSignal.timeout(Math.min(45_000, remaining)),
       });
@@ -193,13 +188,14 @@ ${TELEGRAM_PDF_GUIDANCE}
 Send /cancel anytime to cancel a pending step.`;
 
 async function executeSession(
+  transport: TelegramTransport,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabaseAdmin: any,
   session: TelegramSessionRow,
   schoolCreatedBy: string,
 ) {
   const label = [session.course, session.class_level, session.subject, session.semester].filter(Boolean).join(" · ");
-  await reply(session.chat_id, `⏳ Solving & saving for ${label}…`, { remove_keyboard: true });
+  await reply(transport, session.chat_id, `⏳ Solving & saving for ${label}…`, { remove_keyboard: true });
 
   try {
     const { data: attachments, error: attachmentError } = await supabaseAdmin
@@ -211,23 +207,12 @@ async function executeSession(
     const images: Array<{ mime: string; b64: string; bytes: number }> = [];
     if (files.length) validateUploadBatch(files.map((file) => ({ mime: file.mime_type, bytes: file.file_size })));
     for (const file of files) {
-      images.push(await downloadPhoto(file.file_id, file.mime_type));
+      images.push(await downloadPhoto(transport, file.file_id, file.mime_type));
       validateUploadBatch(images);
     }
     if (!images.length && !session.input_text.trim()) {
       throw new Error("No text or photo found in this session.");
     }
-    const out = await gemini(
-      session.input_text,
-      {
-        course: session.course,
-        classLevel: session.class_level,
-        subject: session.subject,
-        semester: session.semester,
-      },
-      images,
-    );
-
     const now = new Date();
     const batch = `telegram-${session.id}`;
     const lockedBoard = normaliseBoard(session.course, session.course);
@@ -238,7 +223,7 @@ async function executeSession(
     const [{ data: existing }, { data: customRows }] = await Promise.all([
       supabaseAdmin
         .from("questions")
-        .select("content,options,class_level,subject,board,chapter,marks,question_type,figure_description,diagram_data_url")
+        .select("id,year,content,options,class_level,subject,board,chapter,marks,question_type,figure_description,diagram_data_url")
         .eq("school_id", session.school_id)
         .eq("subject", lockedSubject)
         .limit(5000),
@@ -248,7 +233,7 @@ async function executeSession(
     const customChapters: Chapter[] = (customRows ?? []).map((r: Record<string, unknown>) => ({
       key: `custom-${String(r["id"])}`,
       board: String(r["board"] ?? ""),
-      classLevel: String(r["class_level"] ?? ""),
+      classLevel: normaliseClass(String(r["class_level"] ?? "")),
       subject: String(r["subject"] ?? ""),
       session: String(r["session"] ?? ""),
       number: Number(r["number"] ?? 0),
@@ -257,17 +242,39 @@ async function executeSession(
       custom: true,
     }));
 
-    const chapterList = chaptersFor(lockedBoard, lockedClass, lockedSubject, customChapters);
+    const taxonomyBlock = syllabusPromptBlock(lockedBoard, lockedClass, lockedSubject, customChapters);
+    const out = await gemini(
+      session.input_text,
+      {
+        course: lockedBoard,
+        classLevel: lockedClass,
+        subject: lockedSubject,
+        semester: lockedSemester,
+      },
+      images,
+      taxonomyBlock,
+    );
+
     const candidates = out.questions.filter((q) => q.content?.trim()).map((q) => {
       const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
       const okSvg = svg.startsWith("<svg") && svg.length < 60000;
-      const matched = matchChapter(q.chapter ?? "", null, chapterList);
+      const options = Array.isArray(q.options) ? q.options : [];
+      const normalizedTax = resolveExtractedChapterTopic(
+        {
+          board: lockedBoard,
+          classLevel: lockedClass,
+          subject: lockedSubject,
+          chapter: q.chapter ?? "",
+          topic: q.topic ?? undefined,
+        },
+        customChapters,
+      );
       const tags = lockedSemester ? ["telegram", lockedSemester] : ["telegram"];
       return {
         school_id: session.school_id,
         created_by: schoolCreatedBy,
         content: q.content,
-        options: Array.isArray(q.options) ? q.options : [],
+        options,
         question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
         marks: Math.max(1, Math.round(Number(q.marks) || 1)),
         difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
@@ -275,10 +282,10 @@ async function executeSession(
         class_level: lockedClass,
         board: lockedBoard,
         syllabus: lockedSemester,
-        chapter: matched?.name ?? (q.chapter ?? ""),
-        chapter_key: matched?.key ?? "",
-        topic: q.topic ?? "",
-        year: q.year ?? "",
+        chapter: normalizedTax.chapter,
+        chapter_key: normalizedTax.chapterKey ?? "",
+        topic: normalizedTax.topic ?? "",
+        year: formatYearList([q.year ?? ""]),
         answer: normaliseMcqAnswer(q.answer, q.options) || null,
         solution: q.solution || null,
         figure_description: q.figureDescription ?? "",
@@ -296,35 +303,76 @@ async function executeSession(
       marks: q.marks, questionType: q.question_type as QuestionType,
       figureDescription: q.figure_description ?? "", diagramDataUrl: q.diagram_data_url ?? undefined,
     });
-    const seen = new Set((existing ?? []).map(keyForRow));
+    const existingByKey = new Map<string, { id: string; year: string }>();
+    for (const row of (existing ?? []) as Array<{ id: string; year?: string | null; content: string; options: unknown; class_level: string; subject: string; board: string; chapter: string; marks: number; question_type: string; figure_description: string | null; diagram_data_url: string | null }>) {
+      const k = keyForRow(row);
+      if (!existingByKey.has(k)) {
+        existingByKey.set(k, { id: row.id, year: formatYearList([row.year ?? ""]) });
+      }
+    }
+
+    const yearUpdates = new Map<string, string>();
+    const batchByKey = new Map<string, (typeof candidates)[number]>();
     let skipped = 0;
     const skippedTitles: string[] = [];
-    const rows = candidates.filter((q) => {
-      const key = keyForRow(q);
-      if (seen.has(key)) {
-        skipped++;
-        skippedTitles.push(q.content.slice(0, 60));
-        return false;
-      }
-      seen.add(key);
-      return true;
-    });
+    const rows: typeof candidates = [];
 
-    if (!rows.length && skipped) {
+    for (const q of candidates) {
+      const key = keyForRow(q);
+      const hit = existingByKey.get(key);
+      if (hit) {
+        const merged = mergeYearLists(hit.year, q.year);
+        if (q.year && merged !== hit.year) {
+          hit.year = merged;
+          yearUpdates.set(hit.id, merged);
+        } else {
+          skipped++;
+          skippedTitles.push(q.content.slice(0, 60));
+        }
+        continue;
+      }
+      const inBatch = batchByKey.get(key);
+      if (inBatch) {
+        const merged = mergeYearLists(inBatch.year, q.year);
+        if (merged !== inBatch.year) {
+          inBatch.year = merged;
+        } else {
+          skipped++;
+          skippedTitles.push(q.content.slice(0, 60));
+        }
+        continue;
+      }
+      batchByKey.set(key, q);
+      rows.push(q);
+    }
+
+    for (const [id, mergedYear] of yearUpdates.entries()) {
+      const { error: yrErr } = await supabaseAdmin
+        .from("questions")
+        .update({ year: mergedYear })
+        .eq("id", id)
+        .eq("school_id", session.school_id);
+      if (yrErr) throw new Error(yrErr.message);
+    }
+
+    if (!rows.length && !yearUpdates.size && skipped) {
       await supabaseAdmin
         .from("telegram_sessions")
         .update({ status: "completed", import_batch: batch, saved_count: 0, skipped_count: skipped, error_message: null })
         .eq("id", session.id);
       await reply(
+        transport,
         session.chat_id,
         `ℹ️ All ${skipped} questions are already in your Question Bank. Nothing new saved.\n\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}`,
       );
       return;
     }
 
-    if (!rows.length) throw new Error("No questions could be created from this message.");
-    const { error } = await supabaseAdmin.from("questions").insert(rows as never);
-    if (error) throw new Error(error.message);
+    if (!rows.length && !yearUpdates.size) throw new Error("No questions could be created from this message.");
+    if (rows.length) {
+      const { error } = await supabaseAdmin.from("questions").insert(rows as never);
+      if (error) throw new Error(error.message);
+    }
 
     await supabaseAdmin
       .from("telegram_sessions")
@@ -342,9 +390,12 @@ async function executeSession(
     const lines = rows
       .slice(0, 15)
       .map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
+    const mergedPart = yearUpdates.size ? `, ${yearUpdates.size} updated with additional year(s)` : "";
+    const skippedPart = skipped ? `, ${skipped} skipped (already in bank)` : "";
     await reply(
+      transport,
       session.chat_id,
-      `✅ Saved ${rows.length} questions${skipped ? `, ${skipped} skipped (already in bank)` : ""}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${label}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}\n\nRecorded in Admin Portal → School → Telegram sessions.${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`,
+      `✅ Saved ${rows.length} questions${mergedPart}${skippedPart}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${label}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}${rows.length ? `\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}` : ""}\n\nRecorded in Admin Portal → School → Telegram sessions.${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`,
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "unknown";
@@ -352,7 +403,7 @@ async function executeSession(
       .from("telegram_sessions")
       .update({ status: "failed", error_message: msg })
       .eq("id", session.id);
-    await reply(session.chat_id, `❌ Error: ${msg}`);
+    await reply(transport, session.chat_id, `❌ Error: ${msg}`);
   }
 }
 
@@ -360,9 +411,9 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const tg = process.env["TELEGRAM_API_KEY"];
-        if (!tg) return new Response("Not configured", { status: 500 });
-        if (!safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "", secretFor(tg))) {
+        const transport = resolveTelegramTransport();
+        if (!transport) return new Response("Not configured", { status: 500 });
+        if (!safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "", webhookSecretFor(transport.token))) {
           return new Response("Unauthorized", { status: 401 });
         }
         let update: {
@@ -396,7 +447,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           const chatId = cb.message?.chat?.id;
           const parsed = parseCallbackData(cb.data ?? "");
           if (!chatId || !parsed) {
-            await answerCallback(cb.id);
+            await answerCallback(transport, cb.id);
             return Response.json({ ok: true });
           }
 
@@ -411,14 +462,14 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
 
           const session = pending as TelegramSessionRow | null;
           if (!session) {
-            await answerCallback(cb.id, "No active session. Send content to start.");
+            await answerCallback(transport, cb.id, "No active session. Send content to start.");
             return Response.json({ ok: true });
           }
 
           if (parsed.kind === "cancel") {
             await supabaseAdmin.from("telegram_sessions" as never).update({ status: "cancelled" } as never).eq("id", session.id);
-            await answerCallback(cb.id, "Cancelled");
-            await reply(chatId, "❌ Cancelled. Send new notes or a photo whenever you're ready.");
+            await answerCallback(transport, cb.id, "Cancelled");
+            await reply(transport, chatId, "❌ Cancelled. Send new notes or a photo whenever you're ready.");
             return Response.json({ ok: true });
           }
 
@@ -429,11 +480,11 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             collectFiles: true,
           });
           if (!transition) {
-            await answerCallback(cb.id, "Please answer the latest prompt.");
+            await answerCallback(transport, cb.id, "Please answer the latest prompt.");
             return Response.json({ ok: true });
           }
 
-          await answerCallback(cb.id, parsed.value);
+          await answerCallback(transport, cb.id, parsed.value);
           const { data: updated } = await supabaseAdmin
             .from("telegram_sessions" as never)
             .update(transition.patch as never)
@@ -452,13 +503,13 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
               hasFile: Boolean(nextSession.file_id),
               hasSubstantialText: nextSession.input_text.trim().length >= 60,
             });
-            await reply(chatId, p.text, p.replyMarkup);
+            await reply(transport, chatId, p.text, p.replyMarkup);
             return Response.json({ ok: true });
           }
 
           const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", nextSession.school_id).single();
           if (!school) return Response.json({ ok: true });
-          await executeSession(supabaseAdmin, nextSession, school.created_by);
+          await executeSession(transport, supabaseAdmin, nextSession, school.created_by);
           return Response.json({ ok: true });
         }
 
@@ -470,25 +521,25 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         const text = (msg.text ?? msg.caption ?? "").trim();
 
         if (/^\/(start|help)\b/.test(text) && !/^\/start\s+\S/.test(text)) {
-          await reply(chatId, HELP);
+          await reply(transport, chatId, HELP);
           return Response.json({ ok: true });
         }
         const link = text.match(/^\/(?:link|start)\s+([A-Za-z0-9]{4,12})/);
         const linkCode = link?.[1];
         if (linkCode) {
           if (!checkLinkRateLimit(chatId)) {
-            await reply(chatId, "⏳ Too many link attempts. Please wait 10 minutes and try again.");
+            await reply(transport, chatId, "⏳ Too many link attempts. Please wait 10 minutes and try again.");
             return Response.json({ ok: true });
           }
           const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
-          if (!school) { await reply(chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
+          if (!school) { await reply(transport, chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
-          await reply(chatId, `✅ Linked to ${school.name}. Send /new (or a photo/PDF) — I'll ask Course, Class, Subject, Semester, and then Upload or Generate by Topic.`);
+          await reply(transport, chatId, `✅ Linked to ${school.name}. Send /new (or a photo/PDF) — I'll ask Course, Class, Subject, Semester, and then Upload or Generate by Topic.`);
           return Response.json({ ok: true });
         }
 
         const { data: linkRow } = await supabaseAdmin.from("telegram_links").select("school_id").eq("chat_id", chatId).maybeSingle();
-        if (!linkRow) { await reply(chatId, HELP); return Response.json({ ok: true }); }
+        if (!linkRow) { await reply(transport, chatId, HELP); return Response.json({ ok: true }); }
         const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", linkRow.school_id).single();
         if (!school) return Response.json({ ok: true });
 
@@ -498,7 +549,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             .update({ status: "cancelled" } as never)
             .eq("chat_id", chatId)
             .in("status", PENDING_STATUSES);
-          await reply(chatId, "❌ Cancelled. Send /new, notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
+          await reply(transport, chatId, "❌ Cancelled. Send /new, notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
           return Response.json({ ok: true });
         }
 
@@ -521,16 +572,16 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             _mime: fileMime ?? "image/jpeg", _size: size, _caption: text, _username: msg.from?.username ?? "",
           });
           if (error) {
-            await reply(chatId, `❌ ${error.message}`);
+            await reply(transport, chatId, `❌ ${error.message}`);
             return Response.json({ ok: true });
           }
           const result = queued as unknown as { session: TelegramSessionRow; count: number; created: boolean; duplicate: boolean };
           if (result.duplicate) return Response.json({ ok: true });
           if (result.created) {
             const p = promptForStep("awaiting_course", { hasFile: true });
-            await reply(chatId, `📥 Upload started. Send all images, complete the choices below, then /done.\n\n${p.text}`, p.replyMarkup);
+            await reply(transport, chatId, `📥 Upload started. Send all images, complete the choices below, then /done.\n\n${p.text}`, p.replyMarkup);
           } else {
-            await reply(chatId, `📥 ${result.count} file${result.count === 1 ? "" : "s"} received. ${result.session.status === "awaiting_upload" ? "Send /done when all files have arrived." : "Finish the current Course/Class/Subject choices, then send /done."}`);
+            await reply(transport, chatId, `📥 ${result.count} file${result.count === 1 ? "" : "s"} received. ${result.session.status === "awaiting_upload" ? "Send /done when all files have arrived." : "Finish the current Course/Class/Subject choices, then send /done."}`);
           }
           return Response.json({ ok: true });
         }
@@ -538,10 +589,10 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         if (isUploadDone(text)) {
           const { data: claimed, error } = await supabaseAdmin.rpc("claim_telegram_upload", { _chat: chatId });
           if (error || !claimed) {
-            await reply(chatId, "No upload is ready. Finish Course/Class/Subject choices and attach your files first. If already processing, please wait.");
+            await reply(transport, chatId, "No upload is ready. Finish Course/Class/Subject choices and attach your files first. If already processing, please wait.");
             return Response.json({ ok: true });
           }
-          await executeSession(supabaseAdmin, claimed as unknown as TelegramSessionRow, school.created_by);
+          await executeSession(transport, supabaseAdmin, claimed as unknown as TelegramSessionRow, school.created_by);
           return Response.json({ ok: true });
         }
 
@@ -561,7 +612,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             if (session.status === "awaiting_upload" && session.file_id) {
               const { error } = await supabaseAdmin.from("telegram_sessions" as never)
                 .update({ input_text: [session.input_text, text].filter(Boolean).join("\n") } as never).eq("id", session.id);
-              await reply(chatId, error ? "Could not save the extra instructions. Please resend them." : "Instructions added. Send /done when all files have arrived.");
+              await reply(transport, chatId, error ? "Could not save the extra instructions. Please resend them." : "Instructions added. Send /done when all files have arrived.");
               return Response.json({ ok: true });
             }
             const transition = advanceSessionStep(session.status, text, {
@@ -586,17 +637,17 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
                   hasFile: Boolean(nextSession.file_id),
                   hasSubstantialText: nextSession.input_text.trim().length >= 60,
                 });
-                await reply(chatId, p.text, p.replyMarkup);
+                await reply(transport, chatId, p.text, p.replyMarkup);
                 return Response.json({ ok: true });
               }
-              await executeSession(supabaseAdmin, nextSession, school.created_by);
+              await executeSession(transport, supabaseAdmin, nextSession, school.created_by);
               return Response.json({ ok: true });
             }
           }
         }
 
         if (!text) {
-          await reply(chatId, "Send /new, text, a photo, or a PDF.");
+          await reply(transport, chatId, "Send /new, text, a photo, or a PDF.");
           return Response.json({ ok: true });
         }
 
@@ -619,7 +670,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         } as never);
 
         if (insertErr) {
-          await reply(chatId, `❌ Could not start session: ${insertErr.message}`);
+          await reply(transport, chatId, `❌ Could not start session: ${insertErr.message}`);
           return Response.json({ ok: true });
         }
 
@@ -638,7 +689,7 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
 
         const step1 = promptForStep("awaiting_course", { hasFile: Boolean(fileId), presets });
         const intro = fileId ? "📥 File received!" : "📚 Ready!";
-        await reply(chatId, `${intro}\n\n${step1.text}`, step1.replyMarkup);
+        await reply(transport, chatId, `${intro}\n\n${step1.text}`, step1.replyMarkup);
         return Response.json({ ok: true });
       },
     },

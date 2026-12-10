@@ -752,6 +752,44 @@ export function updateMany(ids: string[], patch: Partial<Question>) {
       });
 }
 
+export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Partial<Question> }>): Promise<number> {
+  if (!patches.length) return 0;
+  const byId = new Map(patches.map((p) => [p.id, p.patch]));
+  let updated = 0;
+  questions = questions.map((q) => {
+    const rawPatch = byId.get(q.id);
+    if (!rawPatch) return q;
+    updated++;
+    return { ...q, ...rawPatch };
+  });
+  if (!updated) return 0;
+  persistQuestions();
+
+  const schoolId = cloudSchoolId;
+  if (schoolId) {
+    const CONCURRENCY = 8;
+    let failed = false;
+    for (let i = 0; i < patches.length; i += CONCURRENCY) {
+      const slice = patches.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        slice.map((item) => supabase.from("questions").update(toRow(item.patch) as never).eq("id", item.id)),
+      );
+      for (const { error } of results) {
+        if (error) {
+          failed = true;
+          cloudError(error, "save the changes");
+          break;
+        }
+      }
+      if (failed) break;
+    }
+    if (failed && cloudSchoolId === schoolId) {
+      void setCloudSchool(schoolId, currentUserId, true);
+    }
+  }
+  return updated;
+}
+
 export function deleteQuestions(ids: string[]) {
   const set = new Set(ids);
   const removed = questions.filter((q) => set.has(q.id));

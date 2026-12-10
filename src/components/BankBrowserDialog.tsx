@@ -25,7 +25,8 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
+import { classList, matchesClassFilter } from "@/lib/syllabus";
+import { boardList, BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
@@ -69,18 +70,21 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   }, [all, usedIds]);
 
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
-  const classes = useMemo(() => uniq(bank.map((q) => q.classLevel)), [bank]);
+  const classes = useMemo(() => uniq(bank.flatMap((q) => classList(q.classLevel))), [bank]);
   const scoped = useMemo(
     () =>
       bank.filter(
         (q) =>
           matchesBoardFilter(q.board, board) &&
-          (!cls || q.classLevel === cls) &&
+          (!cls || matchesClassFilter(q.classLevel, cls)) &&
           (!subject || q.subject === subject),
       ),
     [bank, board, cls, subject],
   );
-  const subjects = useMemo(() => uniq(bank.filter((q) => !cls || q.classLevel === cls).map((q) => q.subject)), [bank, cls]);
+  const subjects = useMemo(
+    () => uniq(bank.filter((q) => !cls || matchesClassFilter(q.classLevel, cls)).map((q) => q.subject)),
+    [bank, cls],
+  );
   const chapters = useMemo(() => uniq(scoped.map((q) => q.chapter)), [scoped]);
   const topics = useMemo(() => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic)), [scoped, chapter]);
   const years = useMemo(() => [...uniq(scoped.flatMap((q) => yearList(q.year))).reverse(), NO_YEAR], [scoped]);
@@ -174,7 +178,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             className={sel}
           >
             <option value={ALL_BOARDS}>All boards / exams</option>
-            {[...new Set([...BOARDS, ...bank.map((q) => q.board)])]
+            {[...new Set([...BOARDS, ...bank.flatMap((q) => boardList(q.board))])]
               .filter((b) => Boolean(b) && b !== ALL_BOARDS)
               .map((b) => (
                 <option key={b}>{b}</option>
