@@ -191,28 +191,6 @@ export type Database = {
           },
         ]
       }
-      favorite_questions: {
-        Row: {
-          created_at: string
-          question_id: string
-          school_id: string
-          user_id: string
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          question_id: string
-          school_id: string
-          user_id: string
-        }
-        Update: {
-          created_at?: string
-          question_id?: string
-          school_id?: string
-          user_id?: string
-        }
-        Relationships: []
-      }
       school_members: {
         Row: {
           assigned_board: string
@@ -544,10 +522,6 @@ export type Database = {
     }
     Functions: {
       accept_invite: { Args: Record<PropertyKey, never>; Returns: string }
-      can_parent_read_question: {
-        Args: { _board: string; _class: string; _school: string; _subject: string }
-        Returns: boolean
-      }
       can_read_subject: {
         Args: { _school: string; _subject: string }
         Returns: boolean
@@ -559,7 +533,10 @@ export type Database = {
       claim_telegram_upload: { Args: { _chat: number }; Returns: Json }
       create_school: { Args: { _name: string }; Returns: string }
       get_school_telegram_code: { Args: { _school: string }; Returns: string }
-      get_teacher_used_question_ids: { Args: { _school: string }; Returns: string[] }
+      get_teacher_used_question_ids: {
+        Args: { _school: string }
+        Returns: string[]
+      }
       is_school_admin: { Args: { _school: string }; Returns: boolean }
       is_school_member: { Args: { _school: string }; Returns: boolean }
       join_school: { Args: { _code: string }; Returns: string }
