@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  Gem,
   ImageIcon,
   Library,
   Loader2,
@@ -33,11 +34,13 @@ import {
   dupKey,
   formatMcqOption,
   formatYearList,
+  hasQuestionTag,
   matchesYear,
   mcqAnswerIndex,
   mergeYearLists,
   NO_YEAR,
   splitForSlides,
+  UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
 import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
@@ -51,7 +54,7 @@ import {
 } from "@/lib/store";
 import { chaptersFor, classList, matchChapter, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
 import { matchesBoardFilter } from "@/lib/qbank";
-import { BOARDS, CLASS_LEVELS, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
+import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
 
 export const Route = createFileRoute("/slides")({
   head: () => ({
@@ -1095,6 +1098,7 @@ function BankPicker({
   const [year, setYear] = useState("");
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
   const [limit, setLimit] = useState(50);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -1114,6 +1118,10 @@ function BankPicker({
     [base, chapter],
   );
   const years = useMemo(() => [...uniq(base.flatMap((b) => yearList(b.year))).reverse(), NO_YEAR], [base]);
+  const uniqueTaggedCount = useMemo(
+    () => bank.filter((b) => hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
+    [bank],
+  );
   const shown = useMemo(() => {
     const needle = q.toLowerCase();
     const list = base.filter(
@@ -1124,10 +1132,11 @@ function BankPicker({
         (!difficulty || b.difficulty === difficulty) &&
         (!year || matchesYear(b.year, year)) &&
         (!favoritesOnly || favorites.has(b.id)) &&
+        (!uniqueTaggedOnly || hasQuestionTag(b, UNIQUE_QUESTION_TAG)) &&
         (!needle || b.content.toLowerCase().includes(needle)),
     );
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [base, chapter, topic, marks, difficulty, year, q, favoritesOnly, uniqueOnly, favorites]);
+  }, [base, chapter, topic, marks, difficulty, year, q, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
 
   useEffect(() => setLimit(50), [shown]);
   const visible = useMemo(() => shown.slice(0, limit), [shown, limit]);
@@ -1223,17 +1232,21 @@ function BankPicker({
           )}
           {sel("Topic filter", topic, setTopic, topics, "All topics", "w-44")}
           {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5+"], "Any marks", "w-28")}
-          {sel("Difficulty filter", difficulty, setDifficulty, ["Easy", "Medium", "Hard"], "Any level", "w-28")}
+          {sel("Difficulty filter", difficulty, setDifficulty, DIFFICULTIES, "Any level", "w-28")}
           {sel("Year filter", year, setYear, years, "Any year", "w-28")}
           <div className="col-span-2 flex flex-wrap items-center gap-3 text-xs sm:col-span-3">
             <span className="text-muted-foreground">{shown.length} found</span>
             <label className="flex cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={uniqueOnly} onChange={(e) => setUniqueOnly(e.target.checked)} />
-              Unique only
+              Hide duplicates
             </label>
             <label className="flex cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
               <Star className="size-3.5 text-amber-500" /> Favorites ({favorites.size})
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input type="checkbox" checked={uniqueTaggedOnly} onChange={(e) => setUniqueTaggedOnly(e.target.checked)} />
+              <Gem className="size-3.5 text-primary" /> Unique tagged ({uniqueTaggedCount})
             </label>
             <button
               onClick={() => setPicked(new Set(shown.map((s) => s.id)))}

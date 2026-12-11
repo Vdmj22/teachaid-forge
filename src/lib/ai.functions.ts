@@ -42,7 +42,7 @@ const questionItem = {
     chapter: { type: "string" },
     topic: { type: "string" },
     marks: { type: "number" },
-    difficulty: { type: "string", enum: ["Easy", "Medium", "Hard"] },
+    difficulty: { type: "string", enum: ["Easy", "Medium", "Hard", "HOTS"] },
     questionType: {
       type: "string",
       enum: [

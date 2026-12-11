@@ -1,11 +1,11 @@
 import { useWebMCP } from "use-webmcp-tool";
 import { runWebMCPTool } from "@/lib/webmcp-telemetry";
 import {
-  collectUsedQuestionIds,
   dedupeUniqueQuestions,
-  findDuplicateIds,
+  findDuplicateGroups,
   formatMcqOption,
   formatYearList,
+  hasQuestionTag,
   hasRawBrMarkup,
   matchesBoardFilter,
   matchesYear,
@@ -14,6 +14,8 @@ import {
   missingAnswer,
   needsFigureImage,
   NO_YEAR,
+  toggleQuestionTag,
+  UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,8 @@ import {
   Eye,
   FileDown,
   Filter,
+  Gem,
+  GitMerge,
   ImageIcon,
   Layers,
   Loader2,
@@ -65,6 +69,9 @@ const MarkdownImportDialog = lazy(() =>
 const AutoSelectDialog = lazy(() =>
   import("@/components/AutoSelectDialog").then((m) => ({ default: m.AutoSelectDialog })),
 );
+const DuplicateMergeDialog = lazy(() =>
+  import("@/components/DuplicateMergeDialog").then((m) => ({ default: m.DuplicateMergeDialog })),
+);
 import {
   addCustomChapters,
   chaptersFor,
@@ -88,7 +95,7 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { loadUsedQuestionIds, useUsedQuestionIds } from "@/lib/used-questions";
+import { useUsedQuestionIds } from "@/lib/used-questions";
 import {
   figuresToMarkdown,
   parseFigureMarkdown,
@@ -197,6 +204,7 @@ interface Filters {
   needsFigure: boolean;
   noAnswer: boolean;
   favoritesOnly: boolean;
+  uniqueTaggedOnly: boolean;
   uniqueOnly: boolean;
   unusedOnly: boolean;
   showAll: boolean;
@@ -218,6 +226,7 @@ const DEFAULT_FILTERS: Filters = {
   needsFigure: false,
   noAnswer: false,
   favoritesOnly: false,
+  uniqueTaggedOnly: false,
   uniqueOnly: false,
   unusedOnly: false,
   showAll: false,
@@ -226,7 +235,6 @@ const DEFAULT_FILTERS: Filters = {
 type BusyAction = { id: string; kind: "solution" | "similar" | "diagram" } | null;
 
 type ModalAction =
-  | { kind: "dedup"; ids: string[] }
   | { kind: "bulkDelete"; ids: string[] }
   | { kind: "retagChapter"; ids: string[] }
   | null;
@@ -725,6 +733,7 @@ const diffColor: Record<Difficulty, string> = {
   Easy: "bg-success/15 text-success",
   Medium: "bg-warning/25 text-warning-foreground",
   Hard: "bg-destructive/10 text-destructive",
+  HOTS: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
 };
 
 function BankPage() {
@@ -784,6 +793,7 @@ function BankPage() {
     needsFigure,
     noAnswer,
     favoritesOnly,
+    uniqueTaggedOnly,
     uniqueOnly,
     unusedOnly,
     showAll,
@@ -799,7 +809,9 @@ function BankPage() {
   const [autoOpen, setAutoOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [modalAction, setModalAction] = useState<ModalAction>(null);
-  const [dedupBusy, setDedupBusy] = useState(false);
+  const [mergeDialog, setMergeDialog] = useState<
+    { mode: "scan" } | { mode: "manual"; targets: Question[] } | null
+  >(null);
   const figureInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -833,6 +845,7 @@ function BankPage() {
     let figCount = 0;
     let noAnsCount = 0;
     let favCount = 0;
+    let uniqueTaggedCount = 0;
 
     for (const q of questions) {
       if (q.chapter) chapterSet.add(q.chapter);
@@ -848,6 +861,7 @@ function BankPage() {
       if (needsFigureImage(q)) figCount++;
       if (missingAnswer(q)) noAnsCount++;
       if (favorites.has(q.id)) favCount++;
+      if (hasQuestionTag(q, UNIQUE_QUESTION_TAG)) uniqueTaggedCount++;
     }
     let bestBatchCount = 0;
     if (bestBatch) {
@@ -866,14 +880,15 @@ function BankPage() {
       needsFigureCount: figCount,
       noAnswerCount: noAnsCount,
       favoritesCount: favCount,
+      uniqueTaggedCount,
       boards: sortEntries(boardMap),
       classes: sortEntries(classMap),
       subjects: sortEntries(subjectMap),
     };
   }, [questions, favorites]);
 
-  const duplicateIds = useMemo(
-    () => (allowDelete ? findDuplicateIds(questions) : []),
+  const duplicateScan = useMemo(
+    () => (allowDelete ? findDuplicateGroups(questions) : null),
     [questions, allowDelete],
   );
 
@@ -975,6 +990,7 @@ function BankPage() {
       if (needsFigure && !needsFigureImage(item)) return false;
       if (noAnswer && !missingAnswer(item)) return false;
       if (favoritesOnly && !favorites.has(item.id)) return false;
+      if (uniqueTaggedOnly && !hasQuestionTag(item, UNIQUE_QUESTION_TAG)) return false;
       if (unusedOnly && usedIds.has(item.id)) return false;
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
@@ -997,6 +1013,7 @@ function BankPage() {
     needsFigure,
     noAnswer,
     favoritesOnly,
+    uniqueTaggedOnly,
     uniqueOnly,
     unusedOnly,
     favorites,
@@ -1219,33 +1236,9 @@ function BankPage() {
     }
   }
 
-  async function handlePrepareRemoveDuplicates() {
-    if (dedupBusy) return;
-    setDedupBusy(true);
-    try {
-      const protectedIds = await loadUsedQuestionIds(school?.id ?? null);
-      for (const id of collectUsedQuestionIds([{ sections: worksheet.sections }])) protectedIds.add(id);
-      const ids = findDuplicateIds(questions, protectedIds);
-      if (!ids.length) {
-        toast.info("No removable duplicates. Questions used in saved papers or the current draft are kept.");
-        return;
-      }
-      setModalAction({ kind: "dedup", ids });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not check saved papers. Nothing was deleted.");
-    } finally {
-      setDedupBusy(false);
-    }
-  }
-
   function handleConfirmModal(value?: string) {
     if (!modalAction) return;
-    if (modalAction.kind === "dedup") {
-      const removed = deleteQuestions(modalAction.ids);
-      toast.success(`Removed ${removed.length} duplicate question${removed.length === 1 ? "" : "s"}.`, {
-        action: { label: "Undo", onClick: () => restoreQuestions(removed) },
-      });
-    } else if (modalAction.kind === "bulkDelete") {
+    if (modalAction.kind === "bulkDelete") {
       const removed = deleteQuestions(modalAction.ids);
       setSelected([]);
       toast.success(`${removed.length} questions deleted.`, {
@@ -1271,6 +1264,12 @@ function BankPage() {
   const handleToggleFavorite = useCallback((id: string) => {
     const nowFav = toggleFavorite(id);
     toast.success(nowFav ? "Added to Favorites." : "Removed from Favorites.");
+  }, []);
+
+  const handleToggleUnique = useCallback((item: Question) => {
+    const { tags, added } = toggleQuestionTag(item.tags, UNIQUE_QUESTION_TAG);
+    updateQuestion(item.id, { tags });
+    toast.success(added ? "Tagged as Unique question." : "Removed Unique tag.");
   }, []);
 
   const handleAddSingleToWorksheet = useCallback((item: Question) => {
@@ -1368,15 +1367,14 @@ function BankPage() {
               <DropdownMenuItem onSelect={() => setChaptersOpen(true)}>
                 <BookOpen className="size-4" /> Syllabus chapters…
               </DropdownMenuItem>
-              {canDelete() && duplicateIds.length > 0 && (
+              {allowDelete && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={dedupBusy}
-                    onSelect={() => void handlePrepareRemoveDuplicates()}
-                    className="text-destructive focus:bg-destructive/10 focus:text-destructive"
-                  >
-                    <Trash2 className="size-4" /> Remove duplicates ({duplicateIds.length})
+                  <DropdownMenuItem onSelect={() => setMergeDialog({ mode: "scan" })}>
+                    <GitMerge className="size-4" /> Find &amp; merge duplicates
+                    {duplicateScan && duplicateScan.totalRedundant > 0
+                      ? ` (${duplicateScan.totalRedundant})`
+                      : ""}
                   </DropdownMenuItem>
                 </>
               )}
@@ -1483,13 +1481,26 @@ function BankPage() {
           </button>
           <button
             type="button"
+            onClick={() => set({ uniqueTaggedOnly: !uniqueTaggedOnly })}
+            aria-pressed={uniqueTaggedOnly}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              uniqueTaggedOnly
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            <Gem className="size-3.5" />
+            Unique tagged ({stats.uniqueTaggedCount})
+          </button>
+          <button
+            type="button"
             onClick={() => set({ uniqueOnly: !uniqueOnly })}
             aria-pressed={uniqueOnly}
             className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
               uniqueOnly ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-muted"
             }`}
           >
-            Unique only
+            Hide duplicates
           </button>
           <button
             type="button"
@@ -1536,6 +1547,16 @@ function BankPage() {
               Formatting fixes ({stats.brMarkupCount})
             </button>
           )}
+          {allowDelete && duplicateScan && duplicateScan.totalRedundant > 0 && (
+            <button
+              type="button"
+              onClick={() => setMergeDialog({ mode: "scan" })}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary tabular-nums transition-colors hover:bg-primary/10"
+            >
+              <GitMerge className="size-3.5" />
+              Merge duplicates ({duplicateScan.totalRedundant})
+            </button>
+          )}
         </div>
         {classLevel !== "All" && subject !== "All" && syllabusChapters.length === 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
@@ -1566,6 +1587,50 @@ function BankPage() {
               </option>
             ))}
           </select>
+          <select
+            defaultValue=""
+            aria-label="Set difficulty for selected"
+            onChange={(e) => {
+              if (!e.target.value) return;
+              const nextDiff = e.target.value as Difficulty;
+              updateMany(selected, { difficulty: nextDiff });
+              toast.success(`Difficulty set to ${nextDiff}.`);
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Set difficulty…</option>
+            {DIFFICULTIES.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              const targets = questions.filter((q) => selectedSet.has(q.id));
+              const allTagged = targets.every((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG));
+              void bulkPatchQuestions(
+                targets.map((q) => ({
+                  id: q.id,
+                  patch: {
+                    tags: allTagged
+                      ? (q.tags ?? []).filter((t) => t.trim().toLowerCase() !== UNIQUE_QUESTION_TAG.toLowerCase())
+                      : hasQuestionTag(q, UNIQUE_QUESTION_TAG)
+                        ? (q.tags ?? [])
+                        : [...(q.tags ?? []), UNIQUE_QUESTION_TAG],
+                  },
+                })),
+              );
+              toast.success(
+                allTagged ? "Removed Unique tag from selected questions." : "Tagged selected questions as Unique.",
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+          >
+            <Gem className="size-4" /> Tag Unique
+          </button>
           <button
             onClick={() => setModalAction({ kind: "retagChapter", ids: selected })}
             className="rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
@@ -1599,6 +1664,20 @@ function BankPage() {
             {batchBusy ? <Loader2 className="size-4 animate-spin" /> : <BrainCircuit className="size-4" />}
             AI refine text
           </button>
+          {allowDelete && selected.length >= 2 && (
+            <button
+              type="button"
+              onClick={() =>
+                setMergeDialog({
+                  mode: "manual",
+                  targets: questions.filter((q) => selectedSet.has(q.id)),
+                })
+              }
+              className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 font-medium hover:bg-muted"
+            >
+              <GitMerge className="size-4" /> Merge selected
+            </button>
+          )}
           {allowDelete && (
             <button
               onClick={() => setModalAction({ kind: "bulkDelete", ids: selected })}
@@ -1751,10 +1830,25 @@ function BankPage() {
               </button>
               <button
                 type="button"
+                onClick={() => set({ uniqueTaggedOnly: true })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10"
+              >
+                <Gem className="size-3.5" />
+                Unique tagged ({stats.uniqueTaggedCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ difficulty: "HOTS" })}
+                className="rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-500/15 dark:text-violet-300"
+              >
+                HOTS questions
+              </button>
+              <button
+                type="button"
                 onClick={() => set({ uniqueOnly: true })}
                 className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
               >
-                Unique questions only
+                Hide duplicates
               </button>
               <button
                 type="button"
@@ -1820,6 +1914,7 @@ function BankPage() {
               anyBusy={busyAction !== null}
               onToggleSelect={toggleSelect}
               onToggleFavorite={handleToggleFavorite}
+              onToggleUnique={handleToggleUnique}
               onEdit={setEditing}
               onAssignScope={(q) => setAssigningTargets([q])}
               onSolution={handleSolution}
@@ -1897,30 +1992,35 @@ function BankPage() {
           onClose={() => setAssigningTargets(null)}
         />
       )}
+      {mergeDialog && (
+        <Suspense fallback={null}>
+          <DuplicateMergeDialog
+            questions={questions}
+            schoolId={school?.id ?? null}
+            manualQuestions={mergeDialog.mode === "manual" ? mergeDialog.targets : null}
+            onMerged={(removedIds) => {
+              if (!removedIds.length) return;
+              const removedSet = new Set(removedIds);
+              setSelected((prev) => prev.filter((id) => !removedSet.has(id)));
+            }}
+            onClose={() => setMergeDialog(null)}
+          />
+        </Suspense>
+      )}
       <ConfirmDialog
         open={modalAction !== null}
         title={
-          modalAction?.kind === "dedup"
-            ? "Remove duplicate questions?"
-            : modalAction?.kind === "bulkDelete"
-              ? `Delete ${modalAction.ids.length} questions?`
-              : "Re-tag chapter"
+          modalAction?.kind === "bulkDelete"
+            ? `Delete ${modalAction.ids.length} questions?`
+            : "Re-tag chapter"
         }
         description={
-          modalAction?.kind === "dedup"
-            ? `Remove ${modalAction.ids.length} exact duplicate question${modalAction.ids.length === 1 ? "" : "s"}? Questions used in saved papers or the current draft will be kept.`
-            : modalAction?.kind === "bulkDelete"
-              ? "Selected questions will be removed from the bank and current draft. You can undo from the confirmation toast."
-              : `Enter the chapter name to apply to ${modalAction?.ids.length ?? 0} selected questions.`
+          modalAction?.kind === "bulkDelete"
+            ? "Selected questions will be removed from the bank and current draft. You can undo from the confirmation toast."
+            : `Enter the chapter name to apply to ${modalAction?.ids.length ?? 0} selected questions.`
         }
-        confirmLabel={
-          modalAction?.kind === "dedup"
-            ? "Remove duplicates"
-            : modalAction?.kind === "bulkDelete"
-              ? "Delete"
-              : "Apply chapter"
-        }
-        destructive={modalAction?.kind === "dedup" || modalAction?.kind === "bulkDelete"}
+        confirmLabel={modalAction?.kind === "bulkDelete" ? "Delete" : "Apply chapter"}
+        destructive={modalAction?.kind === "bulkDelete"}
         prompt={
           modalAction?.kind === "retagChapter"
             ? { label: "Chapter name", placeholder: "e.g. Quadratic Equations", required: true }
@@ -1954,6 +2054,7 @@ const QuestionCard = memo(function QuestionCard({
   anyBusy,
   onToggleSelect,
   onToggleFavorite,
+  onToggleUnique,
   onEdit,
   onAssignScope,
   onSolution,
@@ -1970,6 +2071,7 @@ const QuestionCard = memo(function QuestionCard({
   anyBusy: boolean;
   onToggleSelect: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onToggleUnique: (q: Question) => void;
   onEdit: (q: Question) => void;
   onAssignScope: (q: Question) => void;
   onSolution: (q: Question) => void;
@@ -1980,6 +2082,7 @@ const QuestionCard = memo(function QuestionCard({
   const answerText = item.answer?.trim();
   const hasSolved = Boolean(item.solution?.trim());
   const hasFigureMedia = Boolean(item.diagramDataUrl || item.hasDiagram);
+  const isUniqueTagged = hasQuestionTag(item, UNIQUE_QUESTION_TAG);
 
   return (
     <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper">
@@ -2002,9 +2105,24 @@ const QuestionCard = memo(function QuestionCard({
         >
           <Star className={`size-4 ${isFavorite ? "fill-amber-500" : ""}`} />
         </button>
+        <button
+          type="button"
+          onClick={() => onToggleUnique(item)}
+          aria-label={isUniqueTagged ? "Remove Unique question tag" : "Tag as Unique question"}
+          aria-pressed={isUniqueTagged}
+          title={isUniqueTagged ? "Unique question (click to remove)" : "Tag as Unique question"}
+          className={`rounded p-0.5 transition-colors hover:bg-muted ${
+            isUniqueTagged ? "text-primary" : "text-muted-foreground"
+          }`}
+        >
+          <Gem className="size-4" />
+        </button>
         <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
           {item.marks} mark{item.marks === 1 ? "" : "s"}
         </span>
+        {isUniqueTagged && (
+          <span className="rounded-full bg-primary/15 px-2 py-0.5 font-semibold text-primary">Unique</span>
+        )}
         {item.year && <span className="rounded-full bg-muted px-2 py-0.5">{item.year}</span>}
         {missingAnswer(item) ? (
           <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">No answer</span>

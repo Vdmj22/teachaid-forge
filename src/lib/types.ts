@@ -1,4 +1,4 @@
-export type Difficulty = "Easy" | "Medium" | "Hard";
+export type Difficulty = "Easy" | "Medium" | "Hard" | "HOTS";
 
 export type QuestionType =
   | "MCQ"
@@ -161,4 +161,4 @@ export function formatBoardList(boards: readonly string[]): string {
   return boardList(boards.join(", ")).join(", ");
 }
 
-export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
+export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard", "HOTS"];

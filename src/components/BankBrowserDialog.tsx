@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { Star, X } from "lucide-react";
+import { Gem, Star, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import {
   ALL_BOARDS,
   NO_YEAR,
+  UNIQUE_QUESTION_TAG,
   dedupeUniqueQuestions,
   defaultQuestionPickerBoard,
   dupKey,
   formatMcqOption,
+  hasQuestionTag,
   matchesBoardFilter,
   matchesYear,
   mcqAnswerIndex,
   normaliseText,
+  toggleQuestionTag,
   yearList,
 } from "@/lib/qbank";
 import { useSchool } from "@/lib/school";
@@ -21,12 +24,13 @@ import {
   getWorksheetSections,
   setWorksheetSections,
   toggleFavorite,
+  updateQuestion,
   useFavorites,
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
 import { classList, matchesClassFilter } from "@/lib/syllabus";
-import { boardList, BOARDS, SECTION_KEYS, type SectionKey } from "@/lib/types";
+import { boardList, BOARDS, DIFFICULTIES, SECTION_KEYS, type SectionKey } from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
@@ -55,6 +59,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const [allowUsed, setAllowUsed] = useState(false);
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
@@ -89,6 +94,11 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const topics = useMemo(() => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic)), [scoped, chapter]);
   const years = useMemo(() => [...uniq(scoped.flatMap((q) => yearList(q.year))).reverse(), NO_YEAR], [scoped]);
 
+  const uniqueTaggedCount = useMemo(
+    () => bank.filter((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG)).length,
+    [bank],
+  );
+
   const shown = useMemo(() => {
     const t = text.trim().toLowerCase();
     const list = scoped.filter((q) => {
@@ -97,6 +107,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
       const isUsedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
       if (!allowUsed && isUsedBefore) return false;
       if (favoritesOnly && !favorites.has(q.id)) return false;
+      if (uniqueTaggedOnly && !hasQuestionTag(q, UNIQUE_QUESTION_TAG)) return false;
       const marksOk = !marks || (marks === "5+" ? q.marks >= 5 : q.marks === Number(marks));
       return (
         (!chapter || q.chapter === chapter) &&
@@ -108,7 +119,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
       );
     });
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [scoped, chapter, topic, marks, diff, year, text, allowUsed, uniqueOnly, favoritesOnly, favorites, usedIds, usedTexts]);
+  }, [scoped, chapter, topic, marks, diff, year, text, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
 
   const visible = useMemo(() => shown.slice(0, 200), [shown]);
 
@@ -243,7 +254,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
           </select>
           <select aria-label="Difficulty" value={diff} onChange={(e) => setDiff(e.target.value)} className={sel}>
             <option value="">Any difficulty</option>
-            {["Easy", "Medium", "Hard"].map((d) => (
+            {DIFFICULTIES.map((d) => (
               <option key={d}>{d}</option>
             ))}
           </select>
@@ -261,11 +272,15 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
               <input type="checkbox" checked={uniqueOnly} onChange={(e) => setUniqueOnly(e.target.checked)} />
-              Unique only
+              Hide duplicates
             </label>
             <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
               <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
               Favorites ({favorites.size})
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
+              <input type="checkbox" checked={uniqueTaggedOnly} onChange={(e) => setUniqueTaggedOnly(e.target.checked)} />
+              Unique tagged ({uniqueTaggedCount})
             </label>
             <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
               <input type="checkbox" checked={allowUsed} onChange={(e) => setAllowUsed(e.target.checked)} />
@@ -289,6 +304,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             const added = inPaper.has(q.id) || (norm.length > 0 && inPaperTexts.has(norm));
             const usedBefore = usedIds.has(q.id) || (norm.length > 0 && usedTexts.has(norm));
             const fav = favorites.has(q.id);
+            const isUnique = hasQuestionTag(q, UNIQUE_QUESTION_TAG);
             return (
               <li key={q.id} className="flex gap-3 py-3">
                 <input
@@ -330,7 +346,18 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                   )}
                   <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-muted-foreground">
                     <span className="rounded bg-muted px-1.5">{q.marks}M</span>
-                    <span className="rounded bg-muted px-1.5">{q.difficulty}</span>
+                    <span
+                      className={`rounded px-1.5 ${
+                        q.difficulty === "HOTS"
+                          ? "bg-violet-500/15 font-semibold text-violet-700 dark:text-violet-300"
+                          : "bg-muted"
+                      }`}
+                    >
+                      {q.difficulty}
+                    </span>
+                    {isUnique && (
+                      <span className="rounded bg-primary/15 px-1.5 font-semibold text-primary">Unique</span>
+                    )}
                     {q.chapter && <span className="rounded bg-muted px-1.5">{q.chapter}</span>}
                     {q.year && <span className="rounded bg-muted px-1.5">{q.year}</span>}
                     {usedBefore && (
@@ -353,6 +380,19 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                     }`}
                   >
                     <Star className={`size-4 ${fav ? "fill-amber-500" : ""}`} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isUnique ? "Remove Unique tag" : "Tag as Unique question"}
+                    onClick={() => {
+                      const { tags } = toggleQuestionTag(q.tags, UNIQUE_QUESTION_TAG);
+                      updateQuestion(q.id, { tags });
+                    }}
+                    className={`rounded-md p-1 hover:bg-muted ${
+                      isUnique ? "text-primary" : "text-muted-foreground"
+                    }`}
+                  >
+                    <Gem className="size-4" />
                   </button>
                   <button
                     disabled={added}

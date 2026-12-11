@@ -1,5 +1,35 @@
-import { boardList, type Difficulty, type Question, type QuestionType } from "./types";
-import { matchesClassFilter } from "./syllabus";
+import { boardList, DIFFICULTIES, formatBoardList, type Difficulty, type Question, type QuestionType } from "./types";
+import { classList, formatClassList, matchesClassFilter } from "./syllabus";
+
+export const UNIQUE_QUESTION_TAG = "Unique";
+
+/** Case-insensitive tag lookup on a question. */
+export function hasQuestionTag(
+  q: Pick<Question, "tags"> | undefined | null,
+  tag: string,
+): boolean {
+  const needle = tag.trim().toLowerCase();
+  if (!needle) return false;
+  return (q?.tags ?? []).some((t) => t.trim().toLowerCase() === needle);
+}
+
+/** Toggles a named tag on a question's tag list without duplicating existing tags. */
+export function toggleQuestionTag(
+  tags: readonly string[] | undefined | null,
+  tag: string,
+): { tags: string[]; added: boolean } {
+  const clean = tag.trim();
+  const needle = clean.toLowerCase();
+  const current = (tags ?? []).map((t) => t.trim()).filter(Boolean);
+  if (!needle) return { tags: current, added: false };
+  if (current.some((t) => t.toLowerCase() === needle)) {
+    return {
+      tags: current.filter((t) => t.toLowerCase() !== needle),
+      added: false,
+    };
+  }
+  return { tags: [...current, clean], added: true };
+}
 
 export function normaliseText(s: string) {
   return s
@@ -7,6 +37,17 @@ export function normaliseText(s: string) {
     .replace(/\$+/g, "")
     .replace(/\\[a-z]+/g, (m) => m)
     .replace(/[^a-z0-9\\]+/g, " ")
+    .trim();
+}
+
+function normaliseDuplicateFragment(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\\dfrac\b/g, "\\frac")
+    .replace(/\\tfrac\b/g, "\\frac")
+    .replace(/\$+/g, "")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -20,13 +61,39 @@ export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject" | 
   ]);
 }
 
+/**
+ * Content-level identity used to find the same question stored across different courses,
+ * classes, years, chapters, or marks. Keeps MCQ options and figure descriptions strict so
+ * distinct questions with similar stems are never grouped.
+ */
+export function sameQuestionContentKey(
+  q: Pick<Question, "content" | "options" | "figureDescription">,
+): string {
+  if (!normaliseText(q.content)) return "";
+  return JSON.stringify([
+    normaliseDuplicateFragment(q.content),
+    q.options.map((option) =>
+      normaliseDuplicateFragment(option.replace(/^\s*(?:\([a-h]\)|[a-h][.)])\s*/i, "")),
+    ),
+    normaliseDuplicateFragment(q.figureDescription),
+  ]);
+}
+
 function questionQualityScore(q: Question): number {
   return (
-    (q.diagramDataUrl ? 8 : 0) +
+    (q.diagramDataUrl || q.hasDiagram ? 8 : 0) +
     (q.solution?.trim() ? 4 : 0) +
     (q.answer?.trim() ? 2 : 0) +
     (q.options.length ? 1 : 0) +
     (q.chapter.trim() ? 1 : 0)
+  );
+}
+
+function duplicateSurvivorRank(q: Question): number {
+  return (
+    questionQualityScore(q) * 4 +
+    (q.year?.trim() ? 2 : 0) +
+    (q.topic?.trim() ? 1 : 0)
   );
 }
 
@@ -56,6 +123,316 @@ export function findDuplicateIds(bank: Question[], protectedIds: ReadonlySet<str
     }
   }
   return redundant;
+}
+
+export type DuplicateMatchKind = "exact" | "cross-scope";
+
+export interface DuplicateGroup {
+  key: string;
+  kind: DuplicateMatchKind;
+  questions: Question[];
+  primaryId: string;
+  removableIds: string[];
+  protectedIds: string[];
+  differences: string[];
+}
+
+export interface DuplicateScanResult {
+  exactGroups: DuplicateGroup[];
+  crossScopeGroups: DuplicateGroup[];
+  totalExactRemovable: number;
+  totalCrossScopeRemovable: number;
+  totalGroups: number;
+  totalRedundant: number;
+}
+
+export interface MergeGroupPlan {
+  primaryId: string;
+  patch: Partial<Question>;
+  undoPatch: Partial<Question>;
+  deleteIds: string[];
+  keptProtectedIds: string[];
+}
+
+function rankGroupCopies(list: Question[], protectedIds: ReadonlySet<string>): Question[] {
+  return [...list].sort((a, b) => {
+    const aProtected = protectedIds.has(a.id) ? 1 : 0;
+    const bProtected = protectedIds.has(b.id) ? 1 : 0;
+    if (bProtected !== aProtected) return bProtected - aProtected;
+    const rankDiff = duplicateSurvivorRank(b) - duplicateSurvivorRank(a);
+    if (rankDiff !== 0) return rankDiff;
+    const solDiff = (b.solution?.trim().length ?? 0) - (a.solution?.trim().length ?? 0);
+    if (solDiff !== 0) return solDiff;
+    return a.createdAt - b.createdAt;
+  });
+}
+
+function describeGroupDifferences(list: Question[]): string[] {
+  const diffs: string[] = [];
+  const rawBoards = new Set(list.map((q) => formatBoardList([q.board])));
+  const allBoards = formatBoardList(list.map((q) => q.board));
+  if (rawBoards.size > 1 && allBoards) diffs.push(`Courses: ${allBoards}`);
+
+  const rawClasses = new Set(list.map((q) => formatClassList([q.classLevel])));
+  const allClasses = formatClassList(list.map((q) => q.classLevel));
+  if (rawClasses.size > 1 && allClasses) diffs.push(`Classes: ${allClasses}`);
+
+  const rawYears = new Set(list.map((q) => formatYearList([q.year])));
+  const allYears = formatYearList(list.map((q) => q.year));
+  if (rawYears.size > 1 && allYears) diffs.push(`Years: ${allYears}`);
+
+  const subjects = [...new Set(list.map((q) => q.subject.trim()).filter(Boolean))];
+  if (subjects.length > 1) diffs.push(`Subjects: ${subjects.join(", ")}`);
+
+  const chapters = [...new Set(list.map((q) => q.chapter.trim()).filter(Boolean))];
+  if (chapters.length > 1) diffs.push(`Chapters: ${chapters.join(" / ")}`);
+
+  const marks = [...new Set(list.map((q) => q.marks))].sort((a, b) => a - b);
+  if (marks.length > 1) diffs.push(`Marks: ${marks.join(", ")}`);
+
+  const types = [...new Set(list.map((q) => q.questionType))];
+  if (types.length > 1) diffs.push(`Types: ${types.join(", ")}`);
+
+  const diagramCount = list.filter((q) => Boolean(q.diagramDataUrl || q.hasDiagram)).length;
+  if (diagramCount > 0 && diagramCount < list.length) diffs.push("Diagram on some copies");
+
+  const solutionCount = list.filter((q) => Boolean(q.solution?.trim())).length;
+  if (solutionCount > 0 && solutionCount < list.length) diffs.push("Solution on some copies");
+
+  const answerCount = list.filter((q) => Boolean(q.answer?.trim())).length;
+  if (answerCount > 0 && answerCount < list.length) diffs.push("Answer on some copies");
+
+  return diffs.length ? diffs : ["Identical copies"];
+}
+
+function buildDuplicateGroup(
+  key: string,
+  kind: DuplicateMatchKind,
+  list: Question[],
+  protectedIds: ReadonlySet<string>,
+): DuplicateGroup {
+  const ordered = rankGroupCopies(list, protectedIds);
+  const primary = ordered[0]!;
+  const removableIds = ordered.slice(1).filter((q) => !protectedIds.has(q.id)).map((q) => q.id);
+  const groupProtected = ordered.filter((q) => protectedIds.has(q.id)).map((q) => q.id);
+  return {
+    key,
+    kind,
+    questions: ordered,
+    primaryId: primary.id,
+    removableIds,
+    protectedIds: groupProtected,
+    differences: describeGroupDifferences(ordered),
+  };
+}
+
+/**
+ * Scans the entire question bank for:
+ * 1. `exactGroups`: strict `dupKey` matches (safe for one-click merge + cleanup).
+ * 2. `crossScopeGroups`: same question text/options/figure across different courses,
+ *    classes, chapters, marks, or diagrams (for interactive review & merge).
+ */
+export function findDuplicateGroups(
+  bank: Question[],
+  protectedIds: ReadonlySet<string> = new Set(),
+): DuplicateScanResult {
+  const exactBuckets = new Map<string, Question[]>();
+  const contentBuckets = new Map<string, Question[]>();
+  const exactKeyById = new Map<string, string>();
+
+  for (const q of bank) {
+    if (!normaliseText(q.content)) continue;
+    const eKey = dupKey(q);
+    exactKeyById.set(q.id, eKey);
+    const eList = exactBuckets.get(eKey);
+    if (eList) eList.push(q);
+    else exactBuckets.set(eKey, [q]);
+
+    const cKey = sameQuestionContentKey(q);
+    if (!cKey) continue;
+    const cList = contentBuckets.get(cKey);
+    if (cList) cList.push(q);
+    else contentBuckets.set(cKey, [q]);
+  }
+
+  const exactGroups: DuplicateGroup[] = [];
+  for (const [key, list] of exactBuckets) {
+    if (list.length <= 1) continue;
+    exactGroups.push(buildDuplicateGroup(`exact:${key}`, "exact", list, protectedIds));
+  }
+  exactGroups.sort((a, b) => b.questions.length - a.questions.length || a.questions[0]!.createdAt - b.questions[0]!.createdAt);
+
+  const crossScopeGroups: DuplicateGroup[] = [];
+  for (const [key, list] of contentBuckets) {
+    if (list.length <= 1) continue;
+    const distinctExactKeys = new Set(list.map((q) => exactKeyById.get(q.id)));
+    if (distinctExactKeys.size <= 1) continue;
+    crossScopeGroups.push(buildDuplicateGroup(`cross:${key}`, "cross-scope", list, protectedIds));
+  }
+  crossScopeGroups.sort((a, b) => b.questions.length - a.questions.length || a.questions[0]!.createdAt - b.questions[0]!.createdAt);
+
+  const uniqueRemovable = new Set<string>();
+  let totalExactRemovable = 0;
+  let totalCrossScopeRemovable = 0;
+  for (const g of exactGroups) {
+    totalExactRemovable += g.removableIds.length;
+    for (const id of g.removableIds) uniqueRemovable.add(id);
+  }
+  for (const g of crossScopeGroups) {
+    totalCrossScopeRemovable += g.removableIds.length;
+    for (const id of g.removableIds) uniqueRemovable.add(id);
+  }
+
+  return {
+    exactGroups,
+    crossScopeGroups,
+    totalExactRemovable,
+    totalCrossScopeRemovable,
+    totalGroups: exactGroups.length + crossScopeGroups.length,
+    totalRedundant: uniqueRemovable.size,
+  };
+}
+
+/**
+ * Builds the minimal field patch needed to fold metadata from duplicate copies into `primary`
+ * without discarding years, answers, solutions, diagrams, topics, or tags.
+ * When `mergeScope` is true, also combines multi-class and multi-course assignments.
+ */
+export function buildMergedQuestionPatch(
+  primary: Question,
+  copies: Question[],
+  options?: { mergeScope?: boolean },
+): Partial<Question> {
+  const others = copies.filter((c) => c.id !== primary.id);
+  if (!others.length) return {};
+  const all = [primary, ...others];
+  const patch: Partial<Question> = {};
+
+  const mergedYears = formatYearList(all.map((q) => q.year));
+  if (mergedYears && mergedYears !== primary.year.trim()) {
+    patch.year = mergedYears;
+  }
+
+  if (options?.mergeScope) {
+    const mergedClasses = formatClassList(all.flatMap((q) => classList(q.classLevel)));
+    if (mergedClasses && mergedClasses !== formatClassList(classList(primary.classLevel))) {
+      patch.classLevel = mergedClasses;
+    }
+    const mergedBoards = formatBoardList(all.flatMap((q) => boardList(q.board)));
+    if (mergedBoards && mergedBoards !== formatBoardList(boardList(primary.board))) {
+      patch.board = mergedBoards;
+    }
+  }
+
+  if (!primary.answer?.trim()) {
+    const bestAnswer = others.map((q) => q.answer?.trim()).find(Boolean);
+    if (bestAnswer) patch.answer = bestAnswer;
+  }
+
+  const primarySol = primary.solution?.trim() ?? "";
+  let bestSol = primarySol;
+  for (const q of others) {
+    const sol = q.solution?.trim() ?? "";
+    if (sol.length > bestSol.length) bestSol = sol;
+  }
+  if (bestSol && bestSol !== primarySol) {
+    patch.solution = bestSol;
+  }
+
+  if (!primary.diagramDataUrl) {
+    const withDiagram = others.find((q) => Boolean(q.diagramDataUrl));
+    if (withDiagram?.diagramDataUrl) {
+      patch.diagramDataUrl = withDiagram.diagramDataUrl;
+      if (withDiagram.diagramMimeType) patch.diagramMimeType = withDiagram.diagramMimeType;
+      patch.hasDiagram = true;
+    }
+  }
+
+  if (!primary.figureDescription.trim()) {
+    const figDesc = others.map((q) => q.figureDescription.trim()).find(Boolean);
+    if (figDesc) patch.figureDescription = figDesc;
+  }
+
+  if (!primary.chapter.trim()) {
+    const withChapter = others.find((q) => Boolean(q.chapter.trim()));
+    if (withChapter) {
+      patch.chapter = withChapter.chapter.trim();
+      if (withChapter.chapterKey) patch.chapterKey = withChapter.chapterKey;
+    }
+  } else if (!primary.chapterKey) {
+    const matchingKey = others.find(
+      (q) => q.chapterKey && q.chapter.trim().toLowerCase() === primary.chapter.trim().toLowerCase(),
+    )?.chapterKey;
+    if (matchingKey) patch.chapterKey = matchingKey;
+  }
+
+  if (!primary.topic?.trim()) {
+    const topic = others.map((q) => q.topic?.trim()).find(Boolean);
+    if (topic) patch.topic = topic;
+  }
+
+  if (!primary.subtopic?.trim()) {
+    const subtopic = others.map((q) => q.subtopic?.trim()).find(Boolean);
+    if (subtopic) patch.subtopic = subtopic;
+  }
+
+  if (!primary.source?.trim()) {
+    const source = others.map((q) => q.source?.trim()).find(Boolean);
+    if (source) patch.source = source;
+  }
+
+  if (!primary.syllabus?.trim()) {
+    const syllabus = others.map((q) => q.syllabus?.trim()).find(Boolean);
+    if (syllabus) patch.syllabus = syllabus;
+  }
+
+  const seenTags = new Set<string>();
+  const mergedTags: string[] = [];
+  for (const q of all) {
+    for (const raw of q.tags ?? []) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seenTags.has(lower)) continue;
+      seenTags.add(lower);
+      mergedTags.push(clean);
+    }
+  }
+  const existingTags = (primary.tags ?? []).map((t) => t.trim()).filter(Boolean);
+  if (mergedTags.length > existingTags.length) {
+    patch.tags = mergedTags;
+  }
+
+  return patch;
+}
+
+/**
+ * Plans a safe merge for one duplicate group: computes the survivor patch, its exact undo
+ * patch, and the unreferenced duplicate IDs that can be removed without breaking saved papers.
+ */
+export function planGroupMerge(
+  groupQuestions: Question[],
+  primaryId: string,
+  protectedIds: ReadonlySet<string> = new Set(),
+  options?: { mergeScope?: boolean },
+): MergeGroupPlan | null {
+  if (groupQuestions.length < 2) return null;
+  const primary = groupQuestions.find((q) => q.id === primaryId) ?? groupQuestions[0]!;
+  const others = groupQuestions.filter((q) => q.id !== primary.id);
+  const patch = buildMergedQuestionPatch(primary, others, options);
+  const undoPatch: Partial<Question> = {};
+  for (const key of Object.keys(patch) as Array<keyof Question>) {
+    (undoPatch as Record<string, unknown>)[key] = primary[key];
+  }
+  const deleteIds = others.filter((q) => !protectedIds.has(q.id)).map((q) => q.id);
+  const keptProtectedIds = others.filter((q) => protectedIds.has(q.id)).map((q) => q.id);
+  return {
+    primaryId: primary.id,
+    patch,
+    undoPatch,
+    deleteIds,
+    keptProtectedIds,
+  };
 }
 
 /**
@@ -128,8 +505,8 @@ export interface AutoSelectCriteria {
   yearTo: string;
   /** marks value → number of questions wanted */
   distribution: Record<number, number>;
-  /** Easy/Medium/Hard percentages (sum 100) or null to ignore */
-  difficulty: Record<Difficulty, number> | null;
+  /** Easy/Medium/Hard/HOTS percentages (sum 100) or null to ignore */
+  difficulty: Partial<Record<Difficulty, number>> | null;
   excludeIds: string[]; // e.g. already in paper or used in previous papers when repeats are not allowed
   seed: number;
 }
@@ -243,11 +620,11 @@ export function matchesYear(year: string | undefined | null, filter: string): bo
 }
 export const NO_YEAR = "No Year";
 
-/** Splits n into Easy/Medium/Hard counts by largest remainder. */
-export function splitByDifficulty(n: number, pct: Record<Difficulty, number>) {
-  const keys: Difficulty[] = ["Easy", "Medium", "Hard"];
-  const total = keys.reduce((s, k) => s + pct[k], 0) || 1;
-  const raw = keys.map((k) => (n * pct[k]) / total);
+/** Splits n into Easy/Medium/Hard/HOTS counts by largest remainder. */
+export function splitByDifficulty(n: number, pct: Partial<Record<Difficulty, number>>) {
+  const keys: Difficulty[] = DIFFICULTIES;
+  const total = keys.reduce((s, k) => s + (pct[k] ?? 0), 0) || 1;
+  const raw = keys.map((k) => (n * (pct[k] ?? 0)) / total);
   const out = raw.map(Math.floor);
   let left = n - out.reduce((s, v) => s + v, 0);
   const order = raw.map((v, i) => [v - Math.floor(v), i] as const).sort((a, b) => b[0] - a[0]);
@@ -299,7 +676,7 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
     if (c.difficulty) {
       const plan = splitByDifficulty(want, c.difficulty);
       let count = 0;
-      for (const d of ["Easy", "Medium", "Hard"] as Difficulty[]) {
+      for (const d of DIFFICULTIES) {
         if (!plan[d]) continue;
         const got = take(cands.filter((q) => q.difficulty === d), plan[d]);
         picked.push(...got);

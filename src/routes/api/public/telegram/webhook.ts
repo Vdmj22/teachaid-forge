@@ -119,7 +119,7 @@ const PROMPT = `You are a school and entrance-exam question-bank editor. From th
 ${TELEGRAM_EXTRACTION_RULES}
 Rules: Use LaTeX in $...$ for all math. Strip original question numbers. MCQ: exactly 4 options without "(a)" prefixes.
 Marks: retain marks printed in the source or specified by the teacher (including CUET/JEE/NEET). Only when absent use school defaults: MCQ/Assertion-Reasoning/Fill/True-False=1, Short Answer=2 or 3, Case Study=4, Long Answer=5.
-questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium or Hard.
+questionType must be one of: ${TYPES.join(", ")}. difficulty: Easy, Medium, Hard or HOTS.
 If a question needs a figure (geometry, graphs, circuits, diagrams), set figureDescription and put a complete, clean, black-on-white printable <svg> (viewBox set, labelled points, no external refs) in "svg"; else empty strings.
 If the teacher only gives notes/topic, generate fresh, varied questions from them. If the teacher's message says a number of questions, follow it.
 STRICT METADATA RULE: The teacher has explicitly selected Course/Board, Class, Subject, and Semester below. You MUST stay strictly within that Course/Board, Class, Subject, and Semester; do NOT switch to another course, class, or subject, and set board/classLevel/subject on every question to match.
@@ -277,7 +277,7 @@ async function executeSession(
         options,
         question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
         marks: Math.max(1, Math.round(Number(q.marks) || 1)),
-        difficulty: ["Easy", "Medium", "Hard"].includes(q.difficulty) ? q.difficulty : "Medium",
+        difficulty: ["Easy", "Medium", "Hard", "HOTS"].includes(q.difficulty) ? q.difficulty : "Medium",
         subject: lockedSubject,
         class_level: lockedClass,
         board: lockedBoard,

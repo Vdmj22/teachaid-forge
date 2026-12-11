@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, Shuffle, Star, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Gem, RefreshCw, Shuffle, Star, Trash2, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import {
   ALL_BOARDS,
+  UNIQUE_QUESTION_TAG,
   autoSelect,
   defaultQuestionPickerBoard,
   dupKey,
   eligiblePool,
+  hasQuestionTag,
   matchesBoardFilter,
   normaliseText,
   scaleDistribution,
@@ -22,6 +24,7 @@ import {
   boardList,
   BOARDS,
   CLASS_LEVELS,
+  DIFFICULTIES,
   SECTION_KEYS,
   SUBJECTS,
   type Difficulty,
@@ -70,18 +73,31 @@ export function AutoSelectDialog({
   const [yearTo, setYearTo] = useState("");
   const [dist, setDist] = useState<Record<number, number>>({ 1: 20, 2: 5, 3: 6, 4: 3, 5: 4 });
   const [useDiff, setUseDiff] = useState(false);
-  const [diff, setDiff] = useState<Record<Difficulty, number>>({ Easy: 30, Medium: 50, Hard: 20 });
+  const [diffFilter, setDiffFilter] = useState<"" | Difficulty>("");
+  const [diff, setDiff] = useState<Record<Difficulty, number>>({ Easy: 30, Medium: 50, Hard: 20, HOTS: 0 });
   const [allowRepeats, setAllowRepeats] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000));
   const [picked, setPicked] = useState<Question[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [acceptedShortfall, setAcceptedShortfall] = useState(false);
   const [grouping, setGrouping] = useState<"question" | "topic">("question");
 
+  const uniqueTaggedCount = useMemo(
+    () => bank.filter((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG)).length,
+    [bank],
+  );
+
   const sourceBank = useMemo(
-    () => (favoritesOnly ? bank.filter((q) => favorites.has(q.id)) : bank),
-    [bank, favoritesOnly, favorites],
+    () =>
+      bank.filter((q) => {
+        if (favoritesOnly && !favorites.has(q.id)) return false;
+        if (uniqueTaggedOnly && !hasQuestionTag(q, UNIQUE_QUESTION_TAG)) return false;
+        if (diffFilter && q.difficulty !== diffFilter) return false;
+        return true;
+      }),
+    [bank, favoritesOnly, uniqueTaggedOnly, diffFilter, favorites],
   );
 
   const normSub = subject.trim().toLowerCase();
@@ -168,8 +184,10 @@ export function AutoSelectDialog({
     return m;
   }, [pool]);
   const availableDiff = useMemo(() => {
-    const m: Record<string, number> = { Easy: 0, Medium: 0, Hard: 0 };
-    pool.forEach((q) => (m[q.difficulty] = (m[q.difficulty] ?? 0) + 1));
+    const m: Record<Difficulty, number> = { Easy: 0, Medium: 0, Hard: 0, HOTS: 0 };
+    pool.forEach((q) => {
+      if (q.difficulty in m) m[q.difficulty] += 1;
+    });
     return m;
   }, [pool]);
 
@@ -400,14 +418,38 @@ export function AutoSelectDialog({
                 ))}
               </div>
             </div>
-            <div className="rounded-md border border-border p-2">
-              <label className="flex items-center gap-2 text-xs font-semibold">
-                <input type="checkbox" checked={useDiff} onChange={(e) => setUseDiff(e.target.checked)} /> Difficulty
-                mix (%)
-              </label>
+            <div className="space-y-2 rounded-md border border-border p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={useDiff}
+                    onChange={(e) => {
+                      setUseDiff(e.target.checked);
+                      if (e.target.checked) setDiffFilter("");
+                    }}
+                  />{" "}
+                  Difficulty mix (%)
+                </label>
+                {!useDiff && (
+                  <select
+                    aria-label="Difficulty filter"
+                    value={diffFilter}
+                    onChange={(e) => setDiffFilter(e.target.value as "" | Difficulty)}
+                    className={`${field} py-1 text-xs`}
+                  >
+                    <option value="">Any difficulty</option>
+                    {DIFFICULTIES.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               {useDiff && (
-                <div className="mt-1 grid grid-cols-3 gap-2">
-                  {(["Easy", "Medium", "Hard"] as Difficulty[]).map((d) => (
+                <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {DIFFICULTIES.map((d) => (
                     <label key={d} className="text-xs">
                       {d} <span className="text-muted-foreground">({availableDiff[d]})</span>
                       <input
@@ -421,7 +463,7 @@ export function AutoSelectDialog({
                     </label>
                   ))}
                   {diffSum !== 100 && (
-                    <p className="col-span-3 text-xs text-destructive">Adds up to {diffSum}%, must be 100%.</p>
+                    <p className="col-span-full text-xs text-destructive">Adds up to {diffSum}%, must be 100%.</p>
                   )}
                 </div>
               )}
@@ -515,6 +557,15 @@ export function AutoSelectDialog({
               <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
                 <input
                   type="checkbox"
+                  checked={uniqueTaggedOnly}
+                  onChange={(e) => setUniqueTaggedOnly(e.target.checked)}
+                />
+                <Gem className="size-3.5 text-primary" />
+                <span>Unique tagged only ({uniqueTaggedCount} tagged)</span>
+              </label>
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
                   checked={allowRepeats}
                   onChange={(e) => setAllowRepeats(e.target.checked)}
                 />
@@ -586,7 +637,7 @@ export function AutoSelectDialog({
                     ))}
                     <p className="mt-1">
                       Available difficulty mix: Easy {availableDiff["Easy"]}, Medium {availableDiff["Medium"]}, Hard{" "}
-                      {availableDiff["Hard"]}.
+                      {availableDiff["Hard"]}, HOTS {availableDiff["HOTS"]}.
                     </p>
                     <label className="mt-2 flex items-center gap-2 font-medium">
                       <input

@@ -74,8 +74,14 @@ describe("auto select", () => {
     const c = { board: "All", classLevel: "Class 12", subject: "Mathematics", chapters: ["Matrices", "Determinants"], topics: [], types: [], yearFrom: "", yearTo: "", distribution: { 1: 2 }, difficulty: null, excludeIds: [], seed: 42 };
     expect(autoSelect(bank, c).picked.map((p) => p.id)).toEqual(autoSelect(bank, c).picked.map((p) => p.id));
   });
-  it("splits 10 questions 30/50/20 into 3/5/2", () => {
-    expect(splitByDifficulty(10, { Easy: 30, Medium: 50, Hard: 20 })).toEqual({ Easy: 3, Medium: 5, Hard: 2 });
+  it("splits 10 questions 30/50/20 into 3/5/2 with HOTS 0", () => {
+    expect(splitByDifficulty(10, { Easy: 30, Medium: 50, Hard: 20 })).toEqual({ Easy: 3, Medium: 5, Hard: 2, HOTS: 0 });
+    expect(splitByDifficulty(10, { Easy: 20, Medium: 40, Hard: 20, HOTS: 20 })).toEqual({
+      Easy: 2,
+      Medium: 4,
+      Hard: 2,
+      HOTS: 2,
+    });
   });
 });
 
@@ -422,3 +428,159 @@ describe("unique questions, lazy diagram metadata, and normalized pool filters",
     expect(eligiblePool([shared], { ...baseCriteria, board: "ICSE", classLevel: "Class 12" })).toEqual([]);
   });
 });
+
+import { buildMergedQuestionPatch, findDuplicateGroups, planGroupMerge } from "./qbank";
+
+describe("bank-wide duplicate scanning and metadata-preserving merge", () => {
+  it("groups exact duplicates across years and folds years, answers, solutions, diagrams and tags into the survivor", () => {
+    const q2026: Question = {
+      ...q("q-2026", "Matrices", 2),
+      content: "Find $|2A|$ where $A$ is a $3\\times 3$ matrix with $|A|=5$.",
+      year: "2026",
+      answer: "",
+      solution: "",
+      tags: ["board"],
+      createdAt: 100,
+    };
+    const q2023: Question = {
+      ...q("q-2023", "Matrices", 2),
+      content: "Find $|2A|$ where $A$ is a $3\\times 3$ matrix with $|A|=5$.",
+      year: "2023",
+      answer: "40",
+      solution: "$|2A| = 2^3 |A| = 8 \\times 5 = 40$.",
+      topic: "Properties of Determinants",
+      tags: ["pyq", "Board"],
+      createdAt: 200,
+    };
+
+    const scan = findDuplicateGroups([q2026, q2023]);
+    expect(scan.exactGroups).toHaveLength(1);
+    expect(scan.crossScopeGroups).toHaveLength(0);
+    expect(scan.exactGroups[0]!.primaryId).toBe("q-2023");
+    expect(scan.exactGroups[0]!.removableIds).toEqual(["q-2026"]);
+    expect(scan.exactGroups[0]!.differences).toContain("Years: 2023, 2026");
+
+    const plan = planGroupMerge([q2026, q2023], "q-2026", new Set(), { mergeScope: false });
+    expect(plan).not.toBeNull();
+    expect(plan!.primaryId).toBe("q-2026");
+    expect(plan!.deleteIds).toEqual(["q-2023"]);
+    expect(plan!.patch).toEqual({
+      year: "2023, 2026",
+      answer: "40",
+      solution: "$|2A| = 2^3 |A| = 8 \\times 5 = 40$.",
+      topic: "Properties of Determinants",
+      tags: ["board", "pyq"],
+    });
+    expect(plan!.undoPatch).toEqual({
+      year: "2026",
+      answer: "",
+      solution: "",
+      topic: undefined,
+      tags: ["board"],
+    });
+  });
+
+  it("detects cross-scope duplicates across CBSE/CUET and Class 11/12 while never grouping distinct MCQ options", () => {
+    const cbse11: Question = {
+      ...q("cbse-11", "Probability", 1),
+      board: "CBSE",
+      classLevel: "Class 11",
+      year: "2023",
+      questionType: "MCQ",
+      content: "Find $P(A \\cup B)$ when $A$ and $B$ are mutually exclusive.",
+      options: ["(a) $P(A)+P(B)$", "(b) $P(A)P(B)$"],
+    };
+    const cuet12: Question = {
+      ...q("cuet-12", "Probability", 1),
+      board: "CUET",
+      classLevel: "Class 12",
+      year: "2026",
+      questionType: "MCQ",
+      content: "Find $P(A \\cup B)$ when $A$ and $B$ are mutually exclusive.",
+      options: ["$P(A)+P(B)$", "$P(A)P(B)$"],
+      diagramDataUrl: "data:image/png;base64,AAAA",
+      diagramMimeType: "image/png",
+      hasDiagram: true,
+    };
+    const differentOptions: Question = {
+      ...cbse11,
+      id: "distinct-opt",
+      options: ["(a) $0$", "(b) $1$"],
+    };
+
+    const scan = findDuplicateGroups([cbse11, cuet12, differentOptions]);
+    expect(scan.exactGroups).toHaveLength(0);
+    expect(scan.crossScopeGroups).toHaveLength(1);
+    expect(scan.crossScopeGroups[0]!.questions.map((x) => x.id).sort()).toEqual(["cbse-11", "cuet-12"]);
+
+    const patch = buildMergedQuestionPatch(cbse11, [cuet12], { mergeScope: true });
+    expect(patch.board).toBe("CBSE, CUET");
+    expect(patch.classLevel).toBe("Class 11, Class 12");
+    expect(patch.year).toBe("2023, 2026");
+    expect(patch.diagramDataUrl).toBe("data:image/png;base64,AAAA");
+    expect(patch.hasDiagram).toBe(true);
+  });
+
+  it("prefers saved-paper copies as the survivor and never deletes protected IDs", () => {
+    const usedCopy: Question = { ...q("used-1", "Matrices", 2), content: "Find $A^{-1}$.", year: "2023" };
+    const richUnused: Question = {
+      ...q("rich-2", "Matrices", 2),
+      content: "Find $A^{-1}$.",
+      year: "2026",
+      solution: "Use adjoint divided by determinant.",
+    };
+    const usedCopy2: Question = { ...q("used-3", "Matrices", 2), content: "Find $A^{-1}$.", year: "2024" };
+
+    const protectedIds = new Set(["used-1", "used-3"]);
+    const scan = findDuplicateGroups([richUnused, usedCopy, usedCopy2], protectedIds);
+    expect(scan.exactGroups).toHaveLength(1);
+    expect(scan.exactGroups[0]!.primaryId).toBe("used-1");
+    expect(scan.exactGroups[0]!.removableIds).toEqual(["rich-2"]);
+
+    const plan = planGroupMerge(scan.exactGroups[0]!.questions, "used-1", protectedIds, { mergeScope: false });
+    expect(plan!.deleteIds).toEqual(["rich-2"]);
+    expect(plan!.keptProtectedIds).toEqual(["used-3"]);
+    expect(plan!.patch.year).toBe("2023, 2024, 2026");
+    expect(plan!.patch.solution).toBe("Use adjoint divided by determinant.");
+  });
+});
+
+import { hasQuestionTag, toggleQuestionTag, UNIQUE_QUESTION_TAG } from "./qbank";
+
+describe("Unique question tagging and HOTS difficulty selection", () => {
+  it("toggles the Unique tag case-insensitively without losing other tags", () => {
+    const first = toggleQuestionTag(["board"], UNIQUE_QUESTION_TAG);
+    expect(first).toEqual({ tags: ["board", "Unique"], added: true });
+    expect(hasQuestionTag({ tags: first.tags }, "unique")).toBe(true);
+
+    const second = toggleQuestionTag(["board", "unique"], UNIQUE_QUESTION_TAG);
+    expect(second).toEqual({ tags: ["board"], added: false });
+    expect(hasQuestionTag({ tags: second.tags }, UNIQUE_QUESTION_TAG)).toBe(false);
+  });
+
+  it("autoSelect picks HOTS questions according to the requested HOTS mix", () => {
+    const bank = [
+      q("e1", "Matrices", 2, "Easy"),
+      q("m1", "Matrices", 2, "Medium"),
+      q("h1", "Matrices", 2, "HOTS"),
+      q("h2", "Matrices", 2, "HOTS"),
+    ];
+    const res = autoSelect(bank, {
+      board: "All",
+      classLevel: "Class 12",
+      subject: "Mathematics",
+      chapters: ["Matrices"],
+      topics: [],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 2: 2 },
+      difficulty: { Easy: 0, Medium: 0, Hard: 0, HOTS: 100 },
+      excludeIds: [],
+      seed: 1,
+    });
+    expect(res.picked.map((x) => x.id).sort()).toEqual(["h1", "h2"]);
+  });
+});
+
+

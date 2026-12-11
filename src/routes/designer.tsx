@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
-import { ChevronDown, Code2, FilePlus, ArrowDown, ArrowUp, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Wand2, X } from "lucide-react";
+import { ChevronDown, Code2, FilePlus, ArrowDown, ArrowUp, Gem, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Star, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
@@ -34,11 +34,14 @@ import {
   buildInstructions,
   dominantClass,
   formatMcqOption,
+  hasQuestionTag,
   matchesPaperFilters,
   mcqAnswerIndex,
   needsFigureImage,
   orderSectionA,
   paperBoards,
+  toggleQuestionTag,
+  UNIQUE_QUESTION_TAG,
   worksheetSummary,
 } from "@/lib/qbank";
 import { solveQuestionFree } from "@/lib/solve.functions";
@@ -52,11 +55,13 @@ import {
   removeFromWorksheet,
   setPaperConfig,
   setWorksheetSections,
+  toggleFavorite,
   updateQuestion,
+  useFavorites,
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { BOARDS, SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type Difficulty, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
 import { supabase } from "@/integrations/supabase/client";
@@ -105,6 +110,7 @@ function DesignerPage() {
   const { perms } = useSchool();
   const questions = useQuestions();
   const worksheet = useWorksheet();
+  const favorites = useFavorites();
   const runDocx = useServerFn(exportDocx);
   const [zoom, setZoom] = useState(1);
   useEffect(() => {
@@ -131,6 +137,7 @@ function DesignerPage() {
     return parsed > 0 ? parsed : 80;
   });
   const schoolId = school.school?.id ?? null;
+  const canTagQuestions = school.role === "admin" || school.role === "teacher" || !school.school;
 
   const loadedCreatorSchoolRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1055,6 +1062,9 @@ function DesignerPage() {
                 <ul className="divide-y divide-border">
                   {sectionQuestions[key].map((q) => {
                     const realIdx = worksheet.sections[key].indexOf(q.id);
+                    const isFav = favorites.has(q.id);
+                    const isUnique = hasQuestionTag(q, UNIQUE_QUESTION_TAG);
+                    const metaLine = [q.chapter, q.year].filter(Boolean).join(" · ");
                     return (
                     <li key={q.id} className="flex gap-3 p-4">
                       <div className="flex flex-col gap-1">
@@ -1084,9 +1094,73 @@ function DesignerPage() {
                             {formatMcqOption(o, i)}
                           </MathText>
                         ))}
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                          {canTagQuestions && (
+                            <>
+                              <button
+                                type="button"
+                                aria-pressed={isFav}
+                                aria-label={isFav ? "Remove from favorites" : "Tag as favorite"}
+                                onClick={() => {
+                                  const nowFav = toggleFavorite(q.id);
+                                  toast.success(nowFav ? "Added to Favorites." : "Removed from Favorites.");
+                                }}
+                                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                                  isFav
+                                    ? "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                                    : "border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                                }`}
+                              >
+                                <Star className={`size-3.5 ${isFav ? "fill-amber-500 text-amber-500" : ""}`} />
+                                Favorite
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={isUnique}
+                                aria-label={isUnique ? "Remove Unique question tag" : "Tag as Unique question"}
+                                onClick={() => {
+                                  const { tags: nextTags, added } = toggleQuestionTag(q.tags, UNIQUE_QUESTION_TAG);
+                                  updateQuestion(q.id, { tags: nextTags });
+                                  toast.success(added ? "Tagged as Unique question." : "Removed Unique tag.");
+                                }}
+                                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                                  isUnique
+                                    ? "border-primary/50 bg-primary/10 text-primary"
+                                    : "border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                                }`}
+                              >
+                                <Gem className="size-3.5" />
+                                Unique
+                              </button>
+                              <select
+                                aria-label="Question difficulty"
+                                value={q.difficulty}
+                                onChange={(e) => {
+                                  const nextDiff = e.target.value as Difficulty;
+                                  updateQuestion(q.id, { difficulty: nextDiff });
+                                  toast.success(`Difficulty set to ${nextDiff}.`);
+                                }}
+                                className={`rounded-md border px-2 py-0.5 text-xs font-medium outline-none focus:ring-2 focus:ring-ring/40 ${
+                                  q.difficulty === "HOTS"
+                                    ? "border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                                    : "border-input bg-background text-foreground"
+                                }`}
+                              >
+                                {DIFFICULTIES.map((d) => (
+                                  <option key={d} value={d}>
+                                    {d}
+                                  </option>
+                                ))}
+                              </select>
+                            </>
+                          )}
+                          {metaLine && (
+                            <span className="truncate text-muted-foreground">{metaLine}</span>
+                          )}
+                        </div>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-2">
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                        <span className="text-xs font-medium text-muted-foreground tabular-nums">
                           {q.marks} m
                         </span>
                         <select

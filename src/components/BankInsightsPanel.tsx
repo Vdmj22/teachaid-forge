@@ -57,23 +57,25 @@ export function BankInsightsPanel() {
     let easy = 0;
     let medium = 0;
     let hard = 0;
+    let hots = 0;
 
     for (const q of scoped) {
       if (q.solution?.trim() || q.answer?.trim()) solved += 1;
       if (needsFigureImage(q)) missingDiagrams += 1;
       if (q.difficulty === "Easy") easy += 1;
       else if (q.difficulty === "Hard") hard += 1;
+      else if (q.difficulty === "HOTS") hots += 1;
       else medium += 1;
     }
 
     const syllabus = chaptersFor(board, classLevel, subject, customChapters);
     const byChapter = new Map<
       string,
-      { name: string; total: number; easy: number; medium: number; hard: number; unsolved: number; missingFigs: number }
+      { name: string; total: number; easy: number; medium: number; hard: number; hots: number; unsolved: number; missingFigs: number }
     >();
 
     for (const ch of syllabus) {
-      byChapter.set(ch.name, { name: ch.name, total: 0, easy: 0, medium: 0, hard: 0, unsolved: 0, missingFigs: 0 });
+      byChapter.set(ch.name, { name: ch.name, total: 0, easy: 0, medium: 0, hard: 0, hots: 0, unsolved: 0, missingFigs: 0 });
     }
     for (const q of scoped) {
       const name = q.chapter || "Uncategorized";
@@ -83,12 +85,14 @@ export function BankInsightsPanel() {
         easy: 0,
         medium: 0,
         hard: 0,
+        hots: 0,
         unsolved: 0,
         missingFigs: 0,
       };
       cur.total += 1;
       if (q.difficulty === "Easy") cur.easy += 1;
       else if (q.difficulty === "Hard") cur.hard += 1;
+      else if (q.difficulty === "HOTS") cur.hots += 1;
       else cur.medium += 1;
       if (!q.solution?.trim() && !q.answer?.trim()) cur.unsolved += 1;
       if (needsFigureImage(q)) cur.missingFigs += 1;
@@ -107,6 +111,7 @@ export function BankInsightsPanel() {
       easy,
       medium,
       hard,
+      hots,
       rows,
       maxCount,
       coveredChapters,
@@ -193,13 +198,14 @@ export function BankInsightsPanel() {
               <span className="font-semibold text-foreground">Difficulty distribution</span>
               <span className="tabular-nums text-muted-foreground">
                 Easy {summary.easy} ({pct(summary.easy)}%) · Medium {summary.medium} ({pct(summary.medium)}%) · Hard{" "}
-                {summary.hard} ({pct(summary.hard)}%)
+                {summary.hard} ({pct(summary.hard)}%) · HOTS {summary.hots} ({pct(summary.hots)}%)
               </span>
             </div>
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary">
               {summary.easy > 0 && <div className="h-full bg-emerald-600" style={{ width: `${pct(summary.easy)}%` }} />}
               {summary.medium > 0 && <div className="h-full bg-amber-500" style={{ width: `${pct(summary.medium)}%` }} />}
               {summary.hard > 0 && <div className="h-full bg-rose-600" style={{ width: `${pct(summary.hard)}%` }} />}
+              {summary.hots > 0 && <div className="h-full bg-violet-600" style={{ width: `${pct(summary.hots)}%` }} />}
             </div>
           </div>
         )}
@@ -246,7 +252,7 @@ export function BankInsightsPanel() {
                 <tr className="border-b border-border text-[11px] uppercase tracking-wide text-muted-foreground">
                   <th className="pb-2 pr-3 font-semibold">Chapter</th>
                   <th className="w-40 pb-2 pr-3 font-semibold">Depth</th>
-                  <th className="pb-2 pr-3 font-semibold">E / M / H</th>
+                  <th className="pb-2 pr-3 font-semibold">E / M / H / HOTS</th>
                   <th className="pb-2 pr-3 font-semibold">Unsolved</th>
                   <th className="pb-2 text-right font-semibold">Status</th>
                 </tr>
@@ -279,7 +285,7 @@ export function BankInsightsPanel() {
                         </div>
                       </td>
                       <td className="py-2.5 pr-3 text-xs tabular-nums text-muted-foreground">
-                        {r.easy} / {r.medium} / {r.hard}
+                        {r.easy} / {r.medium} / {r.hard} / {r.hots}
                       </td>
                       <td className="py-2.5 pr-3 text-xs tabular-nums text-muted-foreground">
                         {r.unsolved > 0 ? r.unsolved : "—"}
