@@ -1,4 +1,12 @@
-import { boardList, DIFFICULTIES, formatBoardList, type Difficulty, type Question, type QuestionType } from "./types";
+import {
+  boardList,
+  DIFFICULTIES,
+  formatBoardList,
+  formatSourceList,
+  type Difficulty,
+  type Question,
+  type QuestionType,
+} from "./types";
 import { chaptersFor, classList, formatClassList, matchChapter, type Chapter } from "./syllabus";
 
 export const QUESTION_TYPES: QuestionType[] = [
@@ -77,6 +85,7 @@ export interface ImportContext {
   board: string;
   classLevel: string;
   subject: string;
+  source?: string | undefined;
   customChapters?: Chapter[];
 }
 
@@ -98,9 +107,9 @@ const QUESTION_START =
 const OPTION_LINE = /^\s*(?:[-*]\s+)?\(?([a-dA-D])[).]\s+(.+)$/;
 const MARKS_RE = /[[(]\s*(\d+)\s*(?:marks?|m)?\s*[\])]\s*$/i;
 const MARKS_WORD_RE = /[[(]\s*(\d+)\s*marks?\s*[\])]/i;
-const DIFF_RE = /[[(]\s*(easy|medium|hard)\s*[\])]/i;
+const DIFF_RE = /[[(]\s*(easy|medium|hard|hots)\s*[\])]/i;
 const YEAR_RE = /[[(]\s*((?:CBSE|ICSE|ISC|JEE|NEET|Board|SQP|Comptt)?[^[\]()]*?\b(?:19|20)\d{2}\b[^[\]()]*)\s*[\])]/i;
-const KV_RE = /^\s*(?:\*\*)?(board|class|grade|subject|syllabus|session|chapter|topic|subtopic|year|source|exam|difficulty|type|marks)(?:\*\*)?\s*[:=]\s*(?:\*\*)?\s*(.+?)\s*$/i;
+const KV_RE = /^\s*(?:\*\*)?(board|class|grade|subject|syllabus|session|chapter|topic|subtopic|year|source|book|exam|difficulty|type|marks)(?:\*\*)?\s*[:=]\s*(?:\*\*)?\s*(.+?)\s*$/i;
 
 function inferType(content: string, options: string[], marks: number): QuestionType {
   if (/assertion/i.test(content) && /reason/i.test(content)) return "Assertion-Reasoning";
@@ -289,7 +298,7 @@ export function parseMarkdown(markdown: string, context: ImportContext): ParsedQ
 
 function setCtx(ctx: Record<string, string>, key: string, value: string) {
   const k = key.toLowerCase();
-  const map: Record<string, string> = { grade: "class", session: "syllabus", exam: "board" };
+  const map: Record<string, string> = { grade: "class", session: "syllabus", exam: "board", book: "source" };
   ctx[map[k] ?? k] = value.trim();
   if (k === "chapter") {
     const m = value.match(/^(?:chapter|ch\.?)?\s*(\d+)\s*[:.\-–]\s*(.+)$/i);
@@ -321,13 +330,14 @@ function finalise(d: Draft, context: ImportContext): ParsedQuestion {
     content = content.replace(dm[0], "").trim();
   }
   let year = m["year"] ?? "";
-  let source = m["source"] ?? "";
+  let source = m["source"] ?? m["book"] ?? "";
   const ym = content.match(YEAR_RE);
   if (ym) {
     year ||= ym[1]!.match(/(?:19|20)\d{2}/)![0];
     source ||= ym[1]!.trim();
     content = content.replace(ym[0], "").trim();
   }
+  const resolvedSource = formatSourceList([source || context.source]) || undefined;
 
   const board = formatBoardList(boardList(m["board"] ?? "")) || context.board;
   const classLevel = formatClassList(classList(m["class"] ?? "")) || context.classLevel;
@@ -372,7 +382,7 @@ function finalise(d: Draft, context: ImportContext): ParsedQuestion {
     chapterKey,
     topic: m["topic"] || undefined,
     subtopic: m["subtopic"] || undefined,
-    source: source || undefined,
+    source: resolvedSource,
     syllabus: m["syllabus"] || undefined,
     tags: m["tags"] ? m["tags"].split(",").map((t) => t.trim()).filter(Boolean) : undefined,
     marks,

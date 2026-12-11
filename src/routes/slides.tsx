@@ -35,9 +35,12 @@ import {
   formatMcqOption,
   formatYearList,
   hasQuestionTag,
+  matchesBoardFilter,
+  matchesSourceFilter,
   matchesYear,
   mcqAnswerIndex,
   mergeYearLists,
+  NO_SOURCE,
   NO_YEAR,
   splitForSlides,
   UNIQUE_QUESTION_TAG,
@@ -53,8 +56,16 @@ import {
   useQuestions,
 } from "@/lib/store";
 import { chaptersFor, classList, matchChapter, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
-import { matchesBoardFilter } from "@/lib/qbank";
-import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type QuestionType } from "@/lib/types";
+import {
+  BOARDS,
+  BOOK_SOURCES,
+  CLASS_LEVELS,
+  DIFFICULTIES,
+  sourceList,
+  SUBJECTS,
+  type Difficulty,
+  type QuestionType,
+} from "@/lib/types";
 
 export const Route = createFileRoute("/slides")({
   head: () => ({
@@ -1096,6 +1107,7 @@ function BankPicker({
   const [marks, setMarks] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [year, setYear] = useState("");
+  const [source, setSource] = useState("");
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
@@ -1118,6 +1130,10 @@ function BankPicker({
     [base, chapter],
   );
   const years = useMemo(() => [...uniq(base.flatMap((b) => yearList(b.year))).reverse(), NO_YEAR], [base]);
+  const sources = useMemo(
+    () => [...Array.from(new Set([...BOOK_SOURCES, ...bank.flatMap((b) => sourceList(b.source))])), NO_SOURCE],
+    [bank],
+  );
   const uniqueTaggedCount = useMemo(
     () => bank.filter((b) => hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
     [bank],
@@ -1131,12 +1147,15 @@ function BankPicker({
         (!marks || (marks === "5+" ? b.marks >= 5 : b.marks === Number(marks))) &&
         (!difficulty || b.difficulty === difficulty) &&
         (!year || matchesYear(b.year, year)) &&
+        (!source || matchesSourceFilter(b.source, source)) &&
         (!favoritesOnly || favorites.has(b.id)) &&
         (!uniqueTaggedOnly || hasQuestionTag(b, UNIQUE_QUESTION_TAG)) &&
-        (!needle || b.content.toLowerCase().includes(needle)),
+        (!needle ||
+          b.content.toLowerCase().includes(needle) ||
+          (b.source ?? "").toLowerCase().includes(needle)),
     );
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [base, chapter, topic, marks, difficulty, year, q, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
+  }, [base, chapter, topic, marks, difficulty, year, source, q, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
 
   useEffect(() => setLimit(50), [shown]);
   const visible = useMemo(() => shown.slice(0, limit), [shown, limit]);
@@ -1234,6 +1253,7 @@ function BankPicker({
           {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5+"], "Any marks", "w-28")}
           {sel("Difficulty filter", difficulty, setDifficulty, DIFFICULTIES, "Any level", "w-28")}
           {sel("Year filter", year, setYear, years, "Any year", "w-28")}
+          {sel("Book / Source filter", source, setSource, sources, "All books / sources", "w-44")}
           <div className="col-span-2 flex flex-wrap items-center gap-3 text-xs sm:col-span-3">
             <span className="text-muted-foreground">{shown.length} found</span>
             <label className="flex cursor-pointer items-center gap-1.5">
@@ -1314,6 +1334,7 @@ const PickerRow = memo(function PickerRow({
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
           {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} {b.marks === 1 ? "mark" : "marks"}
+          {b.source ? ` · ${b.source}` : ""}
           {b.year ? ` · ${b.year}` : ""}
           {b.diagramDataUrl || b.hasDiagram ? " · has diagram" : ""}
         </div>

@@ -5,6 +5,7 @@ import { MathText } from "@/components/MathText";
 import { QUESTION_TYPES } from "@/lib/markdown";
 import {
   ALL_BOARDS,
+  NO_SOURCE,
   UNIQUE_QUESTION_TAG,
   autoSelect,
   defaultQuestionPickerBoard,
@@ -12,6 +13,7 @@ import {
   eligiblePool,
   hasQuestionTag,
   matchesBoardFilter,
+  matchesSourceFilter,
   normaliseText,
   scaleDistribution,
   timeForMarks,
@@ -23,9 +25,11 @@ import { chaptersFor, matchesClassFilter, useCustomChapters } from "@/lib/syllab
 import {
   boardList,
   BOARDS,
+  BOOK_SOURCES,
   CLASS_LEVELS,
   DIFFICULTIES,
   SECTION_KEYS,
+  sourceList,
   SUBJECTS,
   type Difficulty,
   type Question,
@@ -69,6 +73,7 @@ export function AutoSelectDialog({
   });
   const [chapters, setChapters] = useState<string[]>([]);
   const [types, setTypes] = useState<QuestionType[]>([]);
+  const [source, setSource] = useState("");
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
   const [dist, setDist] = useState<Record<number, number>>({ 1: 20, 2: 5, 3: 6, 4: 3, 5: 4 });
@@ -89,15 +94,21 @@ export function AutoSelectDialog({
     [bank],
   );
 
+  const sourceOptions = useMemo(
+    () => [...Array.from(new Set([...BOOK_SOURCES, ...bank.flatMap((q) => sourceList(q.source))])), NO_SOURCE],
+    [bank],
+  );
+
   const sourceBank = useMemo(
     () =>
       bank.filter((q) => {
         if (favoritesOnly && !favorites.has(q.id)) return false;
         if (uniqueTaggedOnly && !hasQuestionTag(q, UNIQUE_QUESTION_TAG)) return false;
         if (diffFilter && q.difficulty !== diffFilter) return false;
+        if (source && !matchesSourceFilter(q.source, source)) return false;
         return true;
       }),
-    [bank, favoritesOnly, uniqueTaggedOnly, diffFilter, favorites],
+    [bank, favoritesOnly, uniqueTaggedOnly, diffFilter, source, favorites],
   );
 
   const normSub = subject.trim().toLowerCase();
@@ -196,7 +207,7 @@ export function AutoSelectDialog({
   }, [picked]);
 
   const totalWanted = MARK_VALUES.reduce((s, m) => s + m * (dist[m] ?? 0), 0);
-  const diffSum = diff.Easy + diff.Medium + diff.Hard;
+  const diffSum = diff.Easy + diff.Medium + diff.Hard + diff.HOTS;
 
   function generate(fixedSeed?: number) {
     const nextSeed = fixedSeed ?? Math.floor(Math.random() * 1_000_000_000);
@@ -341,6 +352,19 @@ export function AutoSelectDialog({
                 ))}
               </select>
             </div>
+            <select
+              aria-label="Book / Source"
+              className={`${field} w-full`}
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+            >
+              <option value="">All books / sources</option>
+              {sourceOptions.map((s) => (
+                <option key={s} value={s}>
+                  Book / Source: {s}
+                </option>
+              ))}
+            </select>
             <div className="rounded-md border border-border p-2">
               <div className="mb-1 flex items-center justify-between text-xs font-semibold">
                 <span>Chapters ({chapters.length})</span>

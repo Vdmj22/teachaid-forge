@@ -8,11 +8,13 @@ import {
   hasQuestionTag,
   hasRawBrMarkup,
   matchesBoardFilter,
+  matchesSourceFilter,
   matchesYear,
   mcqAnswerIndex,
   mergeYearLists,
   missingAnswer,
   needsFigureImage,
+  NO_SOURCE,
   NO_YEAR,
   toggleQuestionTag,
   UNIQUE_QUESTION_TAG,
@@ -120,9 +122,12 @@ import {
 import {
   BOARDS,
   boardList,
+  BOOK_SOURCES,
   CLASS_LEVELS,
   DIFFICULTIES,
   formatBoardList,
+  formatSourceList,
+  sourceList,
   SUBJECTS,
   type Difficulty,
   type Question,
@@ -191,6 +196,7 @@ const PAGE_SIZE = 40;
 interface Filters {
   query: string;
   board: string;
+  source: string;
   subject: string;
   classLevel: string;
   marks: string;
@@ -213,6 +219,7 @@ interface Filters {
 const DEFAULT_FILTERS: Filters = {
   query: "",
   board: "All",
+  source: "All",
   subject: "All",
   classLevel: "All",
   marks: "All",
@@ -780,6 +787,7 @@ function BankPage() {
   const {
     query,
     board,
+    source,
     subject,
     classLevel,
     marks,
@@ -840,6 +848,7 @@ function BankPage() {
     const subjectMap = new Map<string, number>();
     const classMap = new Map<string, number>();
     const boardMap = new Map<string, number>();
+    const sourceMap = new Map<string, number>();
     let bestBatch: string | undefined;
     let brCount = 0;
     let figCount = 0;
@@ -855,6 +864,9 @@ function BankPage() {
       }
       for (const b of boardList(q.board)) {
         boardMap.set(b, (boardMap.get(b) ?? 0) + 1);
+      }
+      for (const src of sourceList(q.source)) {
+        sourceMap.set(src, (sourceMap.get(src) ?? 0) + 1);
       }
       if (q.importBatch && (!bestBatch || q.importBatch > bestBatch)) bestBatch = q.importBatch;
       if (hasRawBrMarkup(q)) brCount++;
@@ -882,6 +894,7 @@ function BankPage() {
       favoritesCount: favCount,
       uniqueTaggedCount,
       boards: sortEntries(boardMap),
+      sources: sortEntries(sourceMap),
       classes: sortEntries(classMap),
       subjects: sortEntries(subjectMap),
     };
@@ -900,6 +913,11 @@ function BankPage() {
   const boardOptions = useMemo(() => {
     const customBoards = questions.flatMap((q) => boardList(q.board));
     return Array.from(new Set([...BOARDS, ...customBoards]));
+  }, [questions]);
+
+  const sourceOptions = useMemo(() => {
+    const customSources = questions.flatMap((q) => sourceList(q.source));
+    return Array.from(new Set([...BOOK_SOURCES, ...customSources]));
   }, [questions]);
 
   /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
@@ -974,12 +992,13 @@ function BankPage() {
     const list = scoped.filter((item) => {
       if (
         q &&
-        !`${item.content} ${item.chapter} ${item.topic ?? ""} ${item.subtopic ?? ""} ${(item.tags ?? []).join(" ")}`
+        !`${item.content} ${item.chapter} ${item.topic ?? ""} ${item.subtopic ?? ""} ${item.source ?? ""} ${(item.tags ?? []).join(" ")}`
           .toLowerCase()
           .includes(q)
       ) {
         return false;
       }
+      if (!matchesSourceFilter(item.source, source)) return false;
       if (!matchesYear(item.year, year)) return false;
       if (chapter !== "All" && item.chapter !== chapter) return false;
       if (topic !== "All" && item.topic !== topic) return false;
@@ -1002,6 +1021,7 @@ function BankPage() {
     shouldShowQuestions,
     scoped,
     query,
+    source,
     year,
     chapter,
     topic,
@@ -1034,6 +1054,7 @@ function BankPage() {
     if (!shouldShowQuestions || filtered.length || !questions.length) return [];
     const labels: [keyof Filters, string][] = [
       ["board", "Board"],
+      ["source", "Book / Source"],
       ["classLevel", "Class"],
       ["subject", "Subject"],
       ["chapter", "Chapter"],
@@ -1048,7 +1069,8 @@ function BankPage() {
       ["needsFigure", "Needs figure"],
       ["noAnswer", "Missing answer"],
       ["favoritesOnly", "Favorites"],
-      ["uniqueOnly", "Unique only"],
+      ["uniqueTaggedOnly", "Unique tagged"],
+      ["uniqueOnly", "Hide duplicates"],
       ["unusedOnly", "Unused only"],
     ];
     return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
@@ -1164,6 +1186,7 @@ function BankPage() {
             classLevel: item.classLevel,
             board: item.board,
             year: item.year,
+            source: item.source,
             chapter: g.chapter || item.chapter,
             chapterKey: item.chapterKey,
             marks: g.marks || item.marks,
@@ -1423,6 +1446,12 @@ function BankPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Facet value={board} onChange={(v) => set({ board: v })} options={boardOptions} label="Board" />
+          <Facet
+            value={source}
+            onChange={(v) => set({ source: v })}
+            options={[...sourceOptions, NO_SOURCE]}
+            label="Book / Source"
+          />
           <Facet value={classLevel} onChange={(v) => set({ classLevel: v })} options={CLASS_LEVELS} label="Class" />
           <Facet value={subject} onChange={(v) => set({ subject: v })} options={SUBJECTS} label="Subject" />
           <Facet
@@ -1637,12 +1666,42 @@ function BankPage() {
           >
             Re-tag chapter
           </button>
+          <select
+            defaultValue=""
+            aria-label="Set book or source for selected"
+            onChange={(e) => {
+              const pickedSource = e.target.value;
+              if (!pickedSource) return;
+              if (pickedSource === "__custom__") {
+                setAssigningTargets(questions.filter((q) => selectedSet.has(q.id)));
+              } else {
+                const targets = questions.filter((q) => selectedSet.has(q.id));
+                void bulkPatchQuestions(
+                  targets.map((q) => ({
+                    id: q.id,
+                    patch: { source: formatSourceList([...sourceList(q.source), pickedSource]) },
+                  })),
+                );
+                toast.success(`Added book / source “${pickedSource}” to ${targets.length} question${targets.length === 1 ? "" : "s"}.`);
+              }
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Add book / source…</option>
+            {sourceOptions.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+            <option value="__custom__">+ Custom book / source…</option>
+          </select>
           <button
             type="button"
             onClick={() => setAssigningTargets(questions.filter((q) => selectedSet.has(q.id)))}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
-            <Layers className="size-4" /> Assign class / course / year
+            <Layers className="size-4" /> Assign class / course / year / book
           </button>
           <button
             onClick={() => addManyToWorksheet(questions.filter((q) => selectedSet.has(q.id)))}
@@ -1817,6 +1876,26 @@ function BankPage() {
             </div>
           </div>
 
+          {stats.sources.length > 0 && (
+            <div className="mt-5 border-t border-border pt-4">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                By Book / Source
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.sources.map(([src, count]) => (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => set({ source: src })}
+                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
+                  >
+                    {src} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="mt-5 border-t border-border pt-4">
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Quick Views</h3>
             <div className="flex flex-wrap gap-2">
@@ -1980,6 +2059,7 @@ function BankPage() {
         <EditDialog
           question={editing}
           extraBoards={boardOptions}
+          extraSources={sourceOptions}
           existingYears={years.filter((y) => y !== NO_YEAR)}
           onClose={() => setEditing(null)}
         />
@@ -1988,6 +2068,7 @@ function BankPage() {
         <AssignScopeDialog
           targets={assigningTargets}
           extraBoards={boardOptions}
+          extraSources={sourceOptions}
           existingYears={years.filter((y) => y !== NO_YEAR)}
           onClose={() => setAssigningTargets(null)}
         />
@@ -2146,7 +2227,7 @@ const QuestionCard = memo(function QuestionCard({
         <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
       </div>
       <p className="mb-2.5 text-xs text-muted-foreground">
-        {[item.board, item.classLevel, item.subject, item.topic].filter(Boolean).join(" · ")}
+        {[item.board, item.classLevel, item.subject, item.topic, item.source].filter(Boolean).join(" · ")}
       </p>
 
       <MathText>{item.content}</MathText>
@@ -2223,7 +2304,7 @@ const QuestionCard = memo(function QuestionCard({
 
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         <Action onClick={() => onEdit(item)} icon={Pencil} label="Quick edit" />
-        <Action onClick={() => onAssignScope(item)} icon={Layers} label="Class / Course / Year" />
+        <Action onClick={() => onAssignScope(item)} icon={Layers} label="Class / Course / Year / Book" />
         <Action
           onClick={() => void onSolution(item)}
           icon={busyKind === "solution" ? Loader2 : BrainCircuit}
@@ -2320,11 +2401,13 @@ const DEFAULT_YEARS = ["2026", "2025", "2024", "2023", "2022", "2021", "2020", "
 function AssignScopeDialog({
   targets,
   extraBoards,
+  extraSources,
   existingYears,
   onClose,
 }: {
   targets: Question[];
   extraBoards: readonly string[];
+  extraSources: readonly string[];
   existingYears: readonly string[];
   onClose: () => void;
 }) {
@@ -2332,6 +2415,7 @@ function AssignScopeDialog({
   const [classMode, setClassMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [boardMode, setBoardMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [yearMode, setYearMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [sourceMode, setSourceMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() =>
     single ? classList(single.classLevel) : [],
   );
@@ -2341,8 +2425,12 @@ function AssignScopeDialog({
   const [selectedYears, setSelectedYears] = useState<string[]>(() =>
     single ? yearList(single.year) : [],
   );
+  const [selectedSources, setSelectedSources] = useState<string[]>(() =>
+    single ? sourceList(single.source) : [],
+  );
   const [customBoard, setCustomBoard] = useState("");
   const [customYear, setCustomYear] = useState("");
+  const [customSource, setCustomSource] = useState("");
   const [busy, setBusy] = useState(false);
 
   const allBoards = useMemo(
@@ -2371,6 +2459,19 @@ function AssignScopeDialog({
     [existingYears, targets, selectedYears],
   );
 
+  const allSources = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...BOOK_SOURCES,
+          ...extraSources,
+          ...targets.flatMap((t) => sourceList(t.source)),
+          ...selectedSources,
+        ]),
+      ),
+    [extraSources, targets, selectedSources],
+  );
+
   function toggleClass(cls: string) {
     setSelectedClasses((prev) => (prev.includes(cls) ? prev.filter((x) => x !== cls) : [...prev, cls]));
     if (!single && classMode === "keep") setClassMode("add");
@@ -2384,6 +2485,11 @@ function AssignScopeDialog({
   function toggleYear(y: string) {
     setSelectedYears((prev) => (prev.includes(y) ? prev.filter((x) => x !== y) : [...prev, y]));
     if (!single && yearMode === "keep") setYearMode("add");
+  }
+
+  function toggleSource(s: string) {
+    setSelectedSources((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
+    if (!single && sourceMode === "keep") setSourceMode("add");
   }
 
   function addCustomCourse() {
@@ -2404,6 +2510,14 @@ function AssignScopeDialog({
     setCustomYear("");
   }
 
+  function addCustomSources() {
+    const parsed = sourceList(customSource);
+    if (!parsed.length) return;
+    setSelectedSources((prev) => sourceList([...prev, ...parsed].join(", ")));
+    if (!single && sourceMode === "keep") setSourceMode("add");
+    setCustomSource("");
+  }
+
   async function apply() {
     if (classMode !== "keep" && selectedClasses.length === 0) {
       toast.error("Select at least one class or choose No change.");
@@ -2417,7 +2531,15 @@ function AssignScopeDialog({
       toast.error("Select at least one year to add or choose No change.");
       return;
     }
-    if (classMode === "keep" && boardMode === "keep" && yearMode === "keep") {
+    const nextSelectedSources = customSource.trim()
+      ? sourceList([...selectedSources, ...sourceList(customSource)].join(", "))
+      : selectedSources;
+    const effectiveSourceMode = !single && sourceMode === "keep" && customSource.trim() ? "add" : sourceMode;
+    if (effectiveSourceMode === "add" && nextSelectedSources.length === 0) {
+      toast.error("Select or enter at least one book/source to add, or choose No change.");
+      return;
+    }
+    if (classMode === "keep" && boardMode === "keep" && yearMode === "keep" && effectiveSourceMode === "keep") {
       onClose();
       return;
     }
@@ -2447,8 +2569,18 @@ function AssignScopeDialog({
               ? formatYearList(selectedYears)
               : mergeYearLists(q.year, formatYearList(selectedYears));
         }
+        if (effectiveSourceMode !== "keep") {
+          const nextSource =
+            effectiveSourceMode === "replace"
+              ? formatSourceList(nextSelectedSources)
+              : formatSourceList([...sourceList(q.source), ...nextSelectedSources]);
+          patch.source = nextSource || undefined;
+        }
         if (Object.keys(patch).length > 0) {
-          undoPatches.push({ id: q.id, patch: { classLevel: q.classLevel, board: q.board, year: q.year } });
+          undoPatches.push({
+            id: q.id,
+            patch: { classLevel: q.classLevel, board: q.board, year: q.year, source: q.source },
+          });
           patches.push({ id: q.id, patch });
         }
       }
@@ -2456,7 +2588,7 @@ function AssignScopeDialog({
       const count = await bulkPatchQuestions(patches);
       onClose();
       toast.success(
-        `Updated class / course / year on ${count} question${count === 1 ? "" : "s"}.`,
+        `Updated class / course / year / book on ${count} question${count === 1 ? "" : "s"}.`,
         undoPatches.length
           ? {
               action: {
@@ -2477,15 +2609,16 @@ function AssignScopeDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
       role="dialog"
-      aria-label="Assign classes, courses and years"
+      aria-label="Assign classes, courses, years and books"
     >
       <div className="max-h-[88vh] w-full max-w-xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
         <h2 className="font-display text-lg font-bold">
-          Assign classes, courses &amp; years ({targets.length} {targets.length === 1 ? "question" : "questions"})
+          Assign classes, courses, years &amp; books ({targets.length}{" "}
+          {targets.length === 1 ? "question" : "questions"})
         </h2>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          A question can belong to multiple classes, exams, and years (for example 2023 &amp; 2026) and will appear
-          under every assigned filter.
+          A question can belong to multiple classes, exams, years, and books (such as RD Sharma, ML Aggarwal, CBSE,
+          ICSE) and will appear under every assigned filter.
         </p>
 
         <div className="mt-4 space-y-4">
@@ -2682,6 +2815,79 @@ function AssignScopeDialog({
               </button>
             </form>
           </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Book / Source
+              </span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setSourceMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        sourceMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allSources.map((src) => {
+                const active = selectedSources.includes(src);
+                return (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => toggleSource(src)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {src}
+                  </button>
+                );
+              })}
+            </div>
+            <form
+              className="mt-2.5 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustomSources();
+              }}
+            >
+              <input
+                value={customSource}
+                onChange={(e) => setCustomSource(e.target.value)}
+                placeholder="Add custom book or source (e.g. Selina, S. Chand)…"
+                className={`${fieldClass} h-8 flex-1 px-2.5 py-1 text-xs`}
+              />
+              <button
+                type="submit"
+                disabled={!customSource.trim()}
+                className="h-8 rounded-md border border-input px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Add book
+              </button>
+            </form>
+          </section>
         </div>
 
         <div className="mt-4 flex justify-end gap-2">
@@ -2705,11 +2911,13 @@ function AssignScopeDialog({
 function EditDialog({
   question,
   extraBoards,
+  extraSources,
   existingYears,
   onClose,
 }: {
   question: Question;
   extraBoards: readonly string[];
+  extraSources: readonly string[];
   existingYears: readonly string[];
   onClose: () => void;
 }) {
@@ -2718,8 +2926,10 @@ function EditDialog({
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() => classList(question.classLevel));
   const [selectedBoards, setSelectedBoards] = useState<string[]>(() => boardList(question.board));
   const [selectedYears, setSelectedYears] = useState<string[]>(() => yearList(question.year));
+  const [selectedSources, setSelectedSources] = useState<string[]>(() => sourceList(question.source));
   const [customBoard, setCustomBoard] = useState("");
   const [customYear, setCustomYear] = useState("");
+  const [customSource, setCustomSource] = useState("");
 
   const allBoards = useMemo(
     () => Array.from(new Set([...BOARDS, ...extraBoards, ...selectedBoards])),
@@ -2729,6 +2939,11 @@ function EditDialog({
   const allYears = useMemo(
     () => Array.from(new Set([...DEFAULT_YEARS, ...existingYears, ...selectedYears])).sort(),
     [existingYears, selectedYears],
+  );
+
+  const allSources = useMemo(
+    () => Array.from(new Set([...BOOK_SOURCES, ...extraSources, ...selectedSources])),
+    [extraSources, selectedSources],
   );
 
   const chapterSuggestions = useMemo(
@@ -2872,6 +3087,50 @@ function EditDialog({
               />
             </div>
           </div>
+
+          <div>
+            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+              Book / Source (select one or more, or add custom)
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {allSources.map((src) => {
+                const active = selectedSources.includes(src);
+                return (
+                  <button
+                    key={src}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedSources((prev) =>
+                        prev.includes(src) ? prev.filter((x) => x !== src) : [...prev, src],
+                      )
+                    }
+                    className={`rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {src}
+                  </button>
+                );
+              })}
+              <input
+                value={customSource}
+                onChange={(e) => setCustomSource(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customSource.trim()) {
+                    e.preventDefault();
+                    const parsed = sourceList(customSource);
+                    if (parsed.length) setSelectedSources((prev) => sourceList([...prev, ...parsed].join(", ")));
+                    setCustomSource("");
+                  }
+                }}
+                placeholder="+ Custom book"
+                className="h-7 w-32 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+              />
+            </div>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -2965,6 +3224,9 @@ function EditDialog({
               const nextYears = customYear.trim()
                 ? yearList([...selectedYears, ...yearList(customYear)].join(", "))
                 : selectedYears;
+              const nextSources = customSource.trim()
+                ? sourceList([...selectedSources, ...sourceList(customSource)].join(", "))
+                : selectedSources;
               const matched = matchChapter(
                 draft.chapter,
                 null,
@@ -2975,6 +3237,7 @@ function EditDialog({
                 classLevel: nextClass,
                 board: nextBoard,
                 year: formatYearList(nextYears),
+                source: formatSourceList(nextSources) || undefined,
                 chapter: matched?.name ?? draft.chapter,
                 chapterKey: matched?.key ?? "",
               });

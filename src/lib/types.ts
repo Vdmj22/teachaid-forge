@@ -42,6 +42,7 @@ export interface ExtractedQuestion {
   classLevel?: string;
   subject?: string;
   year?: string;
+  source?: string | undefined;
   answer?: string;
   solution?: string;
   content: string;
@@ -162,3 +163,74 @@ export function formatBoardList(boards: readonly string[]): string {
 }
 
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard", "HOTS"];
+
+export const BOOK_SOURCES = [
+  "RD Sharma",
+  "ML Aggarwal",
+  "NCERT",
+  "NCERT Exemplar",
+  "RS Aggarwal",
+  "CBSE",
+  "ICSE",
+  "ISC",
+  "Oswaal",
+  "Arihant",
+  "Cengage",
+  "Previous Year Paper",
+  "Sample Paper",
+] as const;
+
+const SOURCE_ALIASES: Record<string, string> = {
+  "rd sharma": "RD Sharma",
+  "r.d. sharma": "RD Sharma",
+  "r d sharma": "RD Sharma",
+  "ml aggarwal": "ML Aggarwal",
+  "ml aggrawal": "ML Aggarwal",
+  "m.l. aggarwal": "ML Aggarwal",
+  "m.l. aggrawal": "ML Aggarwal",
+  "m l aggarwal": "ML Aggarwal",
+  "m l aggrawal": "ML Aggarwal",
+  "rs aggarwal": "RS Aggarwal",
+  "rs aggrawal": "RS Aggarwal",
+  "r.s. aggarwal": "RS Aggarwal",
+  "r.s. aggrawal": "RS Aggarwal",
+  "r s aggarwal": "RS Aggarwal",
+  "r s aggrawal": "RS Aggarwal",
+  ncert: "NCERT",
+  "ncert exemplar": "NCERT Exemplar",
+  cbse: "CBSE",
+  icse: "ICSE",
+  isc: "ISC",
+  oswaal: "Oswaal",
+  arihant: "Arihant",
+  cengage: "Cengage",
+};
+
+/** Preserve custom book/source names while canonicalising common spellings. */
+export function normaliseSource(value: string, fallback = ""): string {
+  const clean = value.trim().replace(/\s+/g, " ");
+  if (!clean) return fallback;
+  const lower = clean.toLowerCase();
+  if (SOURCE_ALIASES[lower]) return SOURCE_ALIASES[lower]!;
+  return BOOK_SOURCES.find((src) => src.toLowerCase() === lower) ?? clean;
+}
+
+/** Splits a single or comma-separated book/source value into canonical unique names. */
+export function sourceList(value: string | undefined | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(value ?? "").split(/[,;|]+/)) {
+    const norm = normaliseSource(part);
+    if (!norm) continue;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+  }
+  return out;
+}
+
+export function formatSourceList(sources: readonly (string | undefined | null)[]): string {
+  return sourceList(sources.filter(Boolean).join(", ")).join(", ");
+}
+

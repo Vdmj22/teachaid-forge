@@ -1064,7 +1064,7 @@ function DesignerPage() {
                     const realIdx = worksheet.sections[key].indexOf(q.id);
                     const isFav = favorites.has(q.id);
                     const isUnique = hasQuestionTag(q, UNIQUE_QUESTION_TAG);
-                    const metaLine = [q.chapter, q.year].filter(Boolean).join(" · ");
+                    const metaLine = [q.chapter, q.source, q.year].filter(Boolean).join(" · ");
                     return (
                     <li key={q.id} className="flex gap-3 p-4">
                       <div className="flex flex-col gap-1">

@@ -1,8 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { autoSelect, collectUsedQuestionIds, defaultQuestionPickerBoard, dupKey, eligiblePool, findDuplicateIds, hasRawBrMarkup, matchesBoardFilter, needsFigureImage, splitByDifficulty, splitForSlides, worksheetSummary, mcqAnswerIndex, normaliseMcqAnswer } from "./qbank";
+import {
+  autoSelect,
+  collectUsedQuestionIds,
+  defaultQuestionPickerBoard,
+  dupKey,
+  eligiblePool,
+  findDuplicateIds,
+  hasQuestionTag,
+  hasRawBrMarkup,
+  matchesBoardFilter,
+  matchesSourceFilter,
+  mcqAnswerIndex,
+  needsFigureImage,
+  NO_SOURCE,
+  normaliseMcqAnswer,
+  splitByDifficulty,
+  splitForSlides,
+  toggleQuestionTag,
+  UNIQUE_QUESTION_TAG,
+  worksheetSummary,
+} from "./qbank";
 import { parseMarkdown, questionsToMarkdown } from "./markdown";
 import { chaptersFor } from "./syllabus";
-import type { Question } from "./types";
+import { formatSourceList, normaliseSource, sourceList, type Question } from "./types";
 
 const q = (id: string, chapter: string, marks: number, difficulty: Question["difficulty"] = "Medium"): Question => ({
   id, content: `Question ${id} text`, options: [], figureDescription: "", subject: "Mathematics",
@@ -545,8 +565,6 @@ describe("bank-wide duplicate scanning and metadata-preserving merge", () => {
   });
 });
 
-import { hasQuestionTag, toggleQuestionTag, UNIQUE_QUESTION_TAG } from "./qbank";
-
 describe("Unique question tagging and HOTS difficulty selection", () => {
   it("toggles the Unique tag case-insensitively without losing other tags", () => {
     const first = toggleQuestionTag(["board"], UNIQUE_QUESTION_TAG);
@@ -582,5 +600,50 @@ describe("Unique question tagging and HOTS difficulty selection", () => {
     expect(res.picked.map((x) => x.id).sort()).toEqual(["h1", "h2"]);
   });
 });
+
+describe("Book / Source normalization, filtering and merging", () => {
+  it("canonicalises common book spellings while keeping custom books", () => {
+    expect(normaliseSource("rd sharma")).toBe("RD Sharma");
+    expect(normaliseSource("ML Aggrawal")).toBe("ML Aggarwal");
+    expect(normaliseSource("Selina Concise")).toBe("Selina Concise");
+    expect(sourceList("RD Sharma, ml aggrawal, CBSE, rd sharma")).toEqual(["RD Sharma", "ML Aggarwal", "CBSE"]);
+    expect(formatSourceList(["rd sharma", "ICSE", "Selina"])).toBe("RD Sharma, ICSE, Selina");
+  });
+
+  it("matches single, multi-book, custom, and No Source filters", () => {
+    expect(matchesSourceFilter("RD Sharma, CBSE", "RD Sharma")).toBe(true);
+    expect(matchesSourceFilter("RD Sharma, CBSE", "CBSE")).toBe(true);
+    expect(matchesSourceFilter("RD Sharma, CBSE", "ML Aggarwal")).toBe(false);
+    expect(matchesSourceFilter("", NO_SOURCE)).toBe(true);
+    expect(matchesSourceFilter("NCERT", NO_SOURCE)).toBe(false);
+    expect(matchesSourceFilter("Selina", "All")).toBe(true);
+  });
+
+  it("filters eligiblePool by Book / Source and merges sources across duplicate copies", () => {
+    const rd: Question = { ...q("rd-1", "Matrices", 2), source: "RD Sharma" };
+    const ml: Question = { ...q("ml-1", "Matrices", 2), source: "ML Aggarwal" };
+    const both: Question = { ...q("both-1", "Matrices", 2), source: "RD Sharma, CBSE" };
+    const pool = eligiblePool([rd, ml, both], {
+      board: "All",
+      classLevel: "Class 12",
+      subject: "Mathematics",
+      chapters: ["Matrices"],
+      topics: [],
+      types: [],
+      source: "RD Sharma",
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 2: 2 },
+      difficulty: null,
+      excludeIds: [],
+      seed: 1,
+    });
+    expect(pool.map((x) => x.id)).toEqual(["rd-1", "both-1"]);
+
+    const merged = buildMergedQuestionPatch(rd, [ml]);
+    expect(merged.source).toBe("RD Sharma, ML Aggarwal");
+  });
+});
+
 
 

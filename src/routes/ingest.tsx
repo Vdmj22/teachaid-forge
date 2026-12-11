@@ -21,8 +21,11 @@ import {
 } from "@/lib/syllabus";
 import {
   BOARDS,
+  BOOK_SOURCES,
   CLASS_LEVELS,
   DIFFICULTIES,
+  formatSourceList,
+  sourceList,
   SUBJECTS,
   normaliseBoard,
   type Difficulty,
@@ -86,6 +89,7 @@ function IngestPage() {
   const [classLevel, setClassLevel] = useState("Class 10");
   const [board, setBoard] = useState("CBSE");
   const [year, setYear] = useState("");
+  const [source, setSource] = useState("");
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -239,15 +243,24 @@ function IngestPage() {
           nextMatches[tempId] = { existing: match, score: best };
         }
         const itemYear = formatYearList([q.year ?? year]) || q.year || year;
+        const itemSource = formatSourceList([q.source ?? source]) || undefined;
         const addsNewYear =
           status === "EXACT" &&
           Boolean(match && itemYear && mergeYearLists(match.year, itemYear) !== formatYearList([match.year]));
+        const addsNewSource =
+          status === "EXACT" &&
+          Boolean(
+            match &&
+              itemSource &&
+              formatSourceList([...sourceList(match.source), itemSource]) !== formatSourceList([match.source]),
+          );
         return {
           ...q,
           board: normBoard,
           classLevel: normClass,
           subject: normSubject,
           year: itemYear,
+          source: itemSource,
           chapter: normalizedTax.chapter,
           chapterKey: normalizedTax.chapterKey,
           topic: normalizedTax.topic,
@@ -256,7 +269,7 @@ function IngestPage() {
           options,
           figureDescription: q.figureDescription ?? "",
           tempId,
-          selected: status !== "EXACT" || addsNewYear,
+          selected: status !== "EXACT" || addsNewYear || addsNewSource,
           status,
           matchId: match?.id,
           matchPreview: status === "UNIQUE" ? undefined : match?.content.slice(0, 120),
@@ -301,7 +314,8 @@ function IngestPage() {
       }
 
       const currentYearById = new Map<string, string>();
-      const yearUpdates = new Map<string, { id: string; patch: { year: string } }>();
+      const currentSourceById = new Map<string, string>();
+      const mergeUpdates = new Map<string, { id: string; patch: Partial<Question> }>();
       const batchByKey = new Map<string, Omit<Question, "id" | "createdAt">>();
       const toInsert: Omit<Question, "id" | "createdAt">[] = [];
       let skipped = 0;
@@ -323,6 +337,7 @@ function IngestPage() {
           classLevel: normClass,
           board: normBoard,
           year: formatYearList([q.year ?? year]),
+          source: formatSourceList([q.source ?? source]) || undefined,
           answer: normaliseMcqAnswer(q.answer, q.options) ?? q.answer,
           solution: q.solution,
           chapter: matched?.name ?? q.chapter,
@@ -337,10 +352,23 @@ function IngestPage() {
         const existing = existingByKey.get(key);
         if (existing) {
           const prevYear = currentYearById.get(existing.id) ?? existing.year;
+          const prevSource = currentSourceById.get(existing.id) ?? existing.source ?? "";
           const mergedYear = mergeYearLists(prevYear, candidate.year);
+          const mergedSource = formatSourceList([prevSource, candidate.source]);
+          const nextPatch: Partial<Question> = { ...(mergeUpdates.get(existing.id)?.patch ?? {}) };
+          let changed = false;
           if (mergedYear !== formatYearList([prevYear])) {
             currentYearById.set(existing.id, mergedYear);
-            yearUpdates.set(existing.id, { id: existing.id, patch: { year: mergedYear } });
+            nextPatch.year = mergedYear;
+            changed = true;
+          }
+          if (mergedSource && mergedSource !== formatSourceList([prevSource])) {
+            currentSourceById.set(existing.id, mergedSource);
+            nextPatch.source = mergedSource;
+            changed = true;
+          }
+          if (changed) {
+            mergeUpdates.set(existing.id, { id: existing.id, patch: nextPatch });
           } else {
             skipped++;
           }
@@ -350,8 +378,17 @@ function IngestPage() {
         const queued = batchByKey.get(key);
         if (queued) {
           const mergedYear = mergeYearLists(queued.year, candidate.year);
-          if (mergedYear !== queued.year) queued.year = mergedYear;
-          else skipped++;
+          const mergedSource = formatSourceList([queued.source, candidate.source]);
+          let changed = false;
+          if (mergedYear !== queued.year) {
+            queued.year = mergedYear;
+            changed = true;
+          }
+          if (mergedSource && mergedSource !== formatSourceList([queued.source])) {
+            queued.source = mergedSource;
+            changed = true;
+          }
+          if (!changed) skipped++;
           continue;
         }
 
@@ -359,13 +396,13 @@ function IngestPage() {
         toInsert.push(candidate);
       }
 
-      if (!toInsert.length && !yearUpdates.size) {
+      if (!toInsert.length && !mergeUpdates.size) {
         toast.info("All chosen questions already exist in your question bank.");
         return;
       }
 
-      if (yearUpdates.size > 0) {
-        await bulkPatchQuestions(Array.from(yearUpdates.values()));
+      if (mergeUpdates.size > 0) {
+        await bulkPatchQuestions(Array.from(mergeUpdates.values()));
       }
 
       let createdCount = 0;
@@ -380,8 +417,8 @@ function IngestPage() {
       setFiles([]);
       const parts: string[] = [];
       if (createdCount > 0) parts.push(`${createdCount} new question${createdCount === 1 ? "" : "s"} saved`);
-      if (yearUpdates.size > 0) {
-        parts.push(`added year to ${yearUpdates.size} existing question${yearUpdates.size === 1 ? "" : "s"}`);
+      if (mergeUpdates.size > 0) {
+        parts.push(`updated metadata on ${mergeUpdates.size} existing question${mergeUpdates.size === 1 ? "" : "s"}`);
       }
       if (skipped > 0) parts.push(`${skipped} duplicate${skipped === 1 ? "" : "s"} skipped`);
       toast.success(parts.join(" · "));
@@ -469,6 +506,21 @@ function IngestPage() {
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Default year</label>
             <input value={year} onChange={(e) => setYear(e.target.value)} className={fieldClass} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Book / Source (optional)</label>
+            <input
+              list="ingest-book-sources"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              placeholder="e.g. RD Sharma, ML Aggarwal, CBSE"
+              className={fieldClass}
+            />
+            <datalist id="ingest-book-sources">
+              {BOOK_SOURCES.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
           </div>
           <button
             onClick={() => void handleExtract()}
@@ -670,6 +722,14 @@ function IngestPage() {
                       onChange={(e) => patch(item.tempId, { year: e.target.value })}
                       placeholder="Year (e.g. 2023)"
                       className="w-28 rounded-md border border-input bg-card px-2 py-0.5 text-xs"
+                    />
+                    <input
+                      aria-label="Book / Source"
+                      list="ingest-book-sources"
+                      value={item.source ?? ""}
+                      onChange={(e) => patch(item.tempId, { source: e.target.value || undefined })}
+                      placeholder="Book / Source"
+                      className="w-36 rounded-md border border-input bg-card px-2 py-0.5 text-xs"
                     />
                   </div>
                   <MathText>{item.content}</MathText>

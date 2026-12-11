@@ -7,7 +7,17 @@ import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdo
 import { addQuestions, bulkPatchQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
 import { dupKey, formatMcqOption, formatYearList, mcqAnswerIndex, mergeYearLists } from "@/lib/qbank";
-import { BOARDS, CLASS_LEVELS, DIFFICULTIES, SUBJECTS, type Difficulty, type Question, type QuestionType } from "@/lib/types";
+import {
+  BOARDS,
+  BOOK_SOURCES,
+  CLASS_LEVELS,
+  DIFFICULTIES,
+  formatSourceList,
+  SUBJECTS,
+  type Difficulty,
+  type Question,
+  type QuestionType,
+} from "@/lib/types";
 
 const field =
   "rounded-md border border-input bg-card px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring/40";
@@ -73,7 +83,7 @@ export function MarkdownImportDialog({
   const bank = useQuestions();
   const custom = useCustomChapters();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [ctx, setCtx] = useState(defaults);
+  const [ctx, setCtx] = useState({ ...defaults, source: "" });
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
@@ -160,7 +170,8 @@ export function MarkdownImportDialog({
         const { rowId: _r, include: _i, dupAction, number: _n, chapterNumber: _c, issues: _x, ...q } = r;
         const existing = dupOf(r);
         const normalizedYear = formatYearList([q.year]);
-        const item = { ...q, year: normalizedYear, importBatch: batch, tags: q.tags ?? [] };
+        const normalizedSource = formatSourceList([q.source || ctx.source]) || undefined;
+        const item = { ...q, year: normalizedYear, source: normalizedSource, importBatch: batch, tags: q.tags ?? [] };
         if (existing && dupKey(existing) === dupKey(r)) {
           duplicates++;
           if (dupAction === "skip") {
@@ -273,6 +284,21 @@ export function MarkdownImportDialog({
               {SUBJECTS.map((b) => <option key={b}>{b}</option>)}
             </select>
           </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">Default book / source</span>
+            <input
+              list="md-import-book-sources"
+              className={`${field} w-44`}
+              value={ctx.source}
+              onChange={(e) => setCtx({ ...ctx, source: e.target.value })}
+              placeholder="e.g. RD Sharma, ML Aggarwal"
+            />
+            <datalist id="md-import-book-sources">
+              {BOOK_SOURCES.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </label>
           <input ref={fileRef} type="file" multiple accept=".md,.markdown,text/markdown" className="hidden" onChange={(e) => { void onFiles(e.target.files); e.target.value = ""; }} />
           <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground">
             <FileUp className="size-4" /> Choose .md files
@@ -361,9 +387,22 @@ Solution: ...`}</pre>
                         {detailed && r.solution && (
                           <details className="mt-1"><summary className="cursor-pointer text-primary">Solution</summary><MathText className="text-xs">{r.solution}</MathText></details>
                         )}
-                        <label className="mt-1 flex items-center gap-1 text-muted-foreground">Year
-                          <input className={`${field} w-28 py-0.5`} placeholder="e.g. 2023" value={r.year ?? ""} onChange={(e) => patch(r.rowId, { year: e.target.value })} />
-                        </label>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground">
+                          <label className="flex items-center gap-1">
+                            Year
+                            <input className={`${field} w-24 py-0.5`} placeholder="e.g. 2023" value={r.year ?? ""} onChange={(e) => patch(r.rowId, { year: e.target.value })} />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            Book
+                            <input
+                              list="md-import-book-sources"
+                              className={`${field} w-32 py-0.5`}
+                              placeholder="e.g. RD Sharma"
+                              value={r.source ?? ""}
+                              onChange={(e) => patch(r.rowId, { source: e.target.value || undefined })}
+                            />
+                          </label>
+                        </div>
                       </td>
                       <td className="p-1">
                         <select className={`${field} mb-1 w-28`} value={r.classLevel} onChange={(e) => patch(r.rowId, { classLevel: e.target.value })}>

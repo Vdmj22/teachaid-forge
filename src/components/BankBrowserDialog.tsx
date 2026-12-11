@@ -3,6 +3,7 @@ import { Gem, Star, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import {
   ALL_BOARDS,
+  NO_SOURCE,
   NO_YEAR,
   UNIQUE_QUESTION_TAG,
   dedupeUniqueQuestions,
@@ -11,6 +12,7 @@ import {
   formatMcqOption,
   hasQuestionTag,
   matchesBoardFilter,
+  matchesSourceFilter,
   matchesYear,
   mcqAnswerIndex,
   normaliseText,
@@ -30,7 +32,7 @@ import {
   useWorksheet,
 } from "@/lib/store";
 import { classList, matchesClassFilter } from "@/lib/syllabus";
-import { boardList, BOARDS, DIFFICULTIES, SECTION_KEYS, type SectionKey } from "@/lib/types";
+import { boardList, BOARDS, BOOK_SOURCES, DIFFICULTIES, SECTION_KEYS, sourceList, type SectionKey } from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
@@ -56,6 +58,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const [marks, setMarks] = useState(section ? String(MARKS_FOR[section][0]) : "");
   const [diff, setDiff] = useState("");
   const [year, setYear] = useState("");
+  const [source, setSource] = useState("");
   const [allowUsed, setAllowUsed] = useState(false);
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -93,6 +96,10 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const chapters = useMemo(() => uniq(scoped.map((q) => q.chapter)), [scoped]);
   const topics = useMemo(() => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic)), [scoped, chapter]);
   const years = useMemo(() => [...uniq(scoped.flatMap((q) => yearList(q.year))).reverse(), NO_YEAR], [scoped]);
+  const sources = useMemo(
+    () => [...Array.from(new Set([...BOOK_SOURCES, ...bank.flatMap((q) => sourceList(q.source))])), NO_SOURCE],
+    [bank],
+  );
 
   const uniqueTaggedCount = useMemo(
     () => bank.filter((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG)).length,
@@ -115,11 +122,15 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         marksOk &&
         (!diff || q.difficulty === diff) &&
         (!year || matchesYear(q.year, year)) &&
-        (!t || q.content.toLowerCase().includes(t) || (q.chapter ?? "").toLowerCase().includes(t))
+        (!source || matchesSourceFilter(q.source, source)) &&
+        (!t ||
+          q.content.toLowerCase().includes(t) ||
+          (q.chapter ?? "").toLowerCase().includes(t) ||
+          (q.source ?? "").toLowerCase().includes(t))
       );
     });
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [scoped, chapter, topic, marks, diff, year, text, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
+  }, [scoped, chapter, topic, marks, diff, year, source, text, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
 
   const visible = useMemo(() => shown.slice(0, 200), [shown]);
 
@@ -264,6 +275,12 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
               <option key={y}>{y}</option>
             ))}
           </select>
+          <select aria-label="Book / Source" value={source} onChange={(e) => setSource(e.target.value)} className={sel}>
+            <option value="">All books / sources</option>
+            {sources.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground">
           <span>
@@ -359,6 +376,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                       <span className="rounded bg-primary/15 px-1.5 font-semibold text-primary">Unique</span>
                     )}
                     {q.chapter && <span className="rounded bg-muted px-1.5">{q.chapter}</span>}
+                    {q.source && <span className="rounded bg-muted px-1.5">{q.source}</span>}
                     {q.year && <span className="rounded bg-muted px-1.5">{q.year}</span>}
                     {usedBefore && (
                       <span className="rounded bg-amber-500/15 px-1.5 font-semibold text-amber-700 dark:text-amber-300">

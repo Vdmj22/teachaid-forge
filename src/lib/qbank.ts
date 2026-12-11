@@ -1,4 +1,13 @@
-import { boardList, DIFFICULTIES, formatBoardList, type Difficulty, type Question, type QuestionType } from "./types";
+import {
+  boardList,
+  DIFFICULTIES,
+  formatBoardList,
+  formatSourceList,
+  sourceList,
+  type Difficulty,
+  type Question,
+  type QuestionType,
+} from "./types";
 import { classList, formatClassList, matchesClassFilter } from "./syllabus";
 
 export const UNIQUE_QUESTION_TAG = "Unique";
@@ -180,6 +189,10 @@ function describeGroupDifferences(list: Question[]): string[] {
   const rawYears = new Set(list.map((q) => formatYearList([q.year])));
   const allYears = formatYearList(list.map((q) => q.year));
   if (rawYears.size > 1 && allYears) diffs.push(`Years: ${allYears}`);
+
+  const rawSources = new Set(list.map((q) => formatSourceList([q.source])));
+  const allSources = formatSourceList(list.map((q) => q.source));
+  if (rawSources.size > 1 && allSources) diffs.push(`Books / Sources: ${allSources}`);
 
   const subjects = [...new Set(list.map((q) => q.subject.trim()).filter(Boolean))];
   if (subjects.length > 1) diffs.push(`Subjects: ${subjects.join(", ")}`);
@@ -376,9 +389,9 @@ export function buildMergedQuestionPatch(
     if (subtopic) patch.subtopic = subtopic;
   }
 
-  if (!primary.source?.trim()) {
-    const source = others.map((q) => q.source?.trim()).find(Boolean);
-    if (source) patch.source = source;
+  const mergedSources = formatSourceList(all.map((q) => q.source));
+  if (mergedSources && mergedSources !== formatSourceList([primary.source])) {
+    patch.source = mergedSources;
   }
 
   if (!primary.syllabus?.trim()) {
@@ -501,6 +514,7 @@ export interface AutoSelectCriteria {
   chapters: string[]; // chapter names; must be non-empty
   topics: string[]; // optional
   types: QuestionType[]; // optional
+  source?: string; // "All" or "" allowed
   yearFrom: string;
   yearTo: string;
   /** marks value → number of questions wanted */
@@ -555,6 +569,23 @@ export function matchesBoardFilter(questionBoard: string, filter: string): boole
   return wanted.some((w) => target.includes(w));
 }
 
+export const NO_SOURCE = "No Source";
+
+/** Book/Source filter match: "", "All", "No Source", or any assigned book/source on the question. */
+export function matchesSourceFilter(
+  questionSource: string | undefined | null,
+  filter: string | undefined | null,
+): boolean {
+  const selected = (filter ?? "").trim();
+  if (!selected || selected.toLowerCase() === ALL_BOARDS.toLowerCase()) return true;
+  const target = sourceList(questionSource);
+  if (selected.toLowerCase() === NO_SOURCE.toLowerCase()) return target.length === 0;
+  const wanted = sourceList(selected).map((s) => s.toLowerCase());
+  if (!wanted.length) return true;
+  const targetLower = target.map((s) => s.toLowerCase());
+  return wanted.some((w) => targetLower.includes(w));
+}
+
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const chapters = new Set(c.chapters);
   const topics = new Set(c.topics);
@@ -575,6 +606,7 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
     if (!chapters.has(q.chapter)) return false;
     if (topics.size && !topics.has(q.topic ?? "")) return false;
     if (types.size && !types.has(q.questionType)) return false;
+    if (c.source && !matchesSourceFilter(q.source, c.source)) return false;
     if (c.yearFrom || c.yearTo) {
       const ys = yearList(q.year);
       if (!ys.some((y) => (!c.yearFrom || y >= c.yearFrom) && (!c.yearTo || y <= c.yearTo))) return false;
