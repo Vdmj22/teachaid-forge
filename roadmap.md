@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Verify reported missing parent/logo fields against the live schema; all six fields and logo read/write grants already exist, so the finding is stale.
+- [ ] Fix parent multi-class eligibility in both the practice filter and database access check, with regression verification.
+
 - [x] Add teacher login dashboard, owner-only saved-paper counts and open actions, and honest unconnected subscription/purchase sections; 11 tests pass, signed-in owner dashboard shows 29 papers, saved paper opens with 29 questions, mobile has no horizontal overflow.
 - [x] Apply missing parent assigned-question read permission and favorites schema; confirmed policy and table exist, preview build passes. Parent-account browser flow was not exercised.
 

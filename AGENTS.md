@@ -30,3 +30,4 @@
 - Use qbank.dupKey for destructive deduplication, import skipping and paper selection; include options and classification metadata, and freshly check every saved-paper page plus the current draft before duplicate cleanup so distinct questions and referenced IDs survive.
 - Teacher dashboard reads owner-filtered, paginated saved papers through the authenticated browser client and opens them via the designer's paper search parameter; this preserves full saved formats and existing RLS without duplicating paper loading.
 - Keep dashboard billing unconnected until a payment provider and verified purchase records exist; this avoids inventing subscriptions or granting unverified paid access.
+- Parent class eligibility uses syllabus.matchesClassFilter and matching database token normalization; both layers must recognize multi-class tags while retaining active-school, board and subject restrictions.

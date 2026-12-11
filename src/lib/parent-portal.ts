@@ -1,5 +1,5 @@
 import { matchesBoardFilter, timeForMarks } from "./qbank";
-import { normaliseClass } from "./syllabus";
+import { matchesClassFilter } from "./syllabus";
 import type { PaperConfig, Question, SectionKey } from "./types";
 
 export const PARENT_DEFAULT_INSTITUTION = "Mathematics by Ved Sir";
@@ -22,10 +22,9 @@ export function filterParentEligibleBank(
   const cls = scope.assignedClass.trim();
   const board = scope.assignedBoard.trim();
   if (!cls || !board) return [];
-  const normCls = normaliseClass(cls);
   const allowedSubjects = new Set(scope.subjects.map((s) => s.trim().toLowerCase()).filter(Boolean));
   return bank.filter((q) => {
-    if (normaliseClass(q.classLevel) !== normCls) return false;
+    if (!matchesClassFilter(q.classLevel, cls)) return false;
     if (!matchesBoardFilter(q.board, board)) return false;
     if (allowedSubjects.size > 0 && !allowedSubjects.has(q.subject.trim().toLowerCase())) return false;
     return true;

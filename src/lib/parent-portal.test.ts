@@ -30,6 +30,22 @@ function makeQ(id: string, overrides: Partial<Question> = {}): Question {
 }
 
 describe("parent portal policy", () => {
+  it("includes multi-class questions for either assigned class without allowing unrelated classes", () => {
+    const bank = [
+      makeQ("shared", { classLevel: "Class 11, Class 12" }),
+      makeQ("roman", { classLevel: "Class XI; Class XII" }),
+      makeQ("only-12", { classLevel: "Class 12" }),
+      makeQ("unrelated", { classLevel: "Class 10" }),
+      makeQ("wrong-board", { classLevel: "Class 11, Class 12", board: "ICSE" }),
+      makeQ("wrong-subject", { classLevel: "Class 11, Class 12", subject: "Physics" }),
+    ];
+    const scope = { assignedBoard: "CBSE", subjects: ["Mathematics"] };
+    expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "Class 11" }).map((q) => q.id))
+      .toEqual(["shared", "roman"]);
+    expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "Class 12" }).map((q) => q.id))
+      .toEqual(["shared", "roman", "only-12"]);
+  });
+
   it("restricts eligible questions strictly to the parent's assigned class, board, and subjects", () => {
     const bank = [
       makeQ("ok", { classLevel: "Class 12", board: "CBSE", subject: "Mathematics" }),
