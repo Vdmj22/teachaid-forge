@@ -13,6 +13,7 @@ import {
   generateFreshParentSeed,
   PARENT_DEFAULT_INSTITUTION,
   PARENT_DEFAULT_WATERMARK,
+  parentAssignedClassList,
 } from "@/lib/parent-portal";
 import { autoSelect, formatMcqOption, mcqAnswerIndex, orderSectionA, scaleDistribution } from "@/lib/qbank";
 import { useSchool } from "@/lib/school";
@@ -70,6 +71,8 @@ export function ParentWorksheetBuilder() {
     return fromBank.length ? fromBank : ["Mathematics"];
   }, [perms.subjects, classBoardBank]);
 
+  const assignedClasses = useMemo(() => parentAssignedClassList(assignedClass), [assignedClass]);
+  const [selectedClass, setSelectedClass] = useState(assignedClass);
   const [subject, setSubject] = useState(subjectOptions[0] ?? "Mathematics");
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [includePracticed, setIncludePracticed] = useState(false);
@@ -84,6 +87,15 @@ export function ParentWorksheetBuilder() {
   useEffect(() => {
     clearWorksheet();
   }, []);
+
+  useEffect(() => {
+    setSelectedClass(assignedClass);
+  }, [assignedClass]);
+
+  const activeClass =
+    assignedClasses.length > 1 && selectedClass && assignedClasses.includes(selectedClass)
+      ? selectedClass
+      : assignedClass;
 
   useEffect(() => {
     if (!subjectOptions.includes(subject)) setSubject(subjectOptions[0] ?? "Mathematics");
@@ -107,8 +119,8 @@ export function ParentWorksheetBuilder() {
   }, [school?.id, excludeTeacherUsed]);
 
   const scopedBank = useMemo(
-    () => filterParentEligibleBank(allQuestions, { assignedClass, assignedBoard, subjects: [subject] }),
-    [allQuestions, assignedClass, assignedBoard, subject],
+    () => filterParentEligibleBank(allQuestions, { assignedClass: activeClass, assignedBoard, subjects: [subject] }),
+    [allQuestions, activeClass, assignedBoard, subject],
   );
 
   const excludedIds = useMemo(() => {
@@ -125,11 +137,11 @@ export function ParentWorksheetBuilder() {
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds]);
 
   const chapterOptions = useMemo(() => {
-    if (!assignedClass || !assignedBoard) return [];
-    const syl = chaptersFor(assignedBoard, assignedClass, subject, customChapters).map((c) => c.name);
+    if (!activeClass || !assignedBoard) return [];
+    const syl = chaptersFor(assignedBoard, activeClass, subject, customChapters).map((c) => c.name);
     const fromBank = scopedBank.map((q) => q.chapter).filter(Boolean);
     return [...new Set([...syl, ...fromBank])];
-  }, [assignedBoard, assignedClass, subject, customChapters, scopedBank]);
+  }, [assignedBoard, activeClass, subject, customChapters, scopedBank]);
 
   const chapterStats = useMemo(() => {
     const fresh = new Map<string, number>();
@@ -188,7 +200,7 @@ export function ParentWorksheetBuilder() {
       const seed = generateFreshParentSeed();
       const res = autoSelect(scopedBank, {
         board: assignedBoard,
-        classLevel: assignedClass,
+        classLevel: activeClass,
         subject,
         chapters: selectedChapters,
         topics: [],
@@ -228,7 +240,7 @@ export function ParentWorksheetBuilder() {
       const totalMarks = hydratedPicked.reduce((s, q) => s + q.marks, 0);
       const config = buildParentWorksheetConfig({
         childName,
-        classLevel: assignedClass,
+        classLevel: activeClass,
         board: assignedBoard,
         subject,
         chapters: selectedChapters,
@@ -414,23 +426,43 @@ export function ParentWorksheetBuilder() {
                 </>
               )}
             </div>
-            {subjectOptions.length > 1 && (
-              <select
-                aria-label="Subject"
-                value={subject}
-                onChange={(e) => {
-                  setSubject(e.target.value);
-                  setSelectedChapters([]);
-                }}
-                className="rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground"
-              >
-                {subjectOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {assignedClasses.length > 1 && (
+                <select
+                  aria-label="Class"
+                  value={activeClass}
+                  onChange={(e) => {
+                    setSelectedClass(e.target.value);
+                    setSelectedChapters([]);
+                  }}
+                  className="rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground"
+                >
+                  <option value={assignedClass}>All assigned ({assignedClasses.join(", ")})</option>
+                  {assignedClasses.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {subjectOptions.length > 1 && (
+                <select
+                  aria-label="Subject"
+                  value={subject}
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    setSelectedChapters([]);
+                  }}
+                  className="rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground"
+                >
+                  {subjectOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
           {!questionsLoading && scopedBank.length > 0 && (
@@ -477,7 +509,7 @@ export function ParentWorksheetBuilder() {
         {questionsLoading ? (
           <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground shadow-paper">
             <Loader2 className="size-4 animate-spin text-primary" />
-            Loading assigned questions for {assignedClass} ({assignedBoard})…
+            Loading assigned questions for {activeClass} ({assignedBoard})…
           </div>
         ) : scopedBank.length === 0 ? (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm shadow-paper">
@@ -485,12 +517,12 @@ export function ParentWorksheetBuilder() {
               <Info className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
               <div className="space-y-1">
                 <p className="font-semibold text-foreground">
-                  No assigned questions found for {assignedClass} ({assignedBoard} · {subject})
+                  No assigned questions found for {activeClass} ({assignedBoard} · {subject})
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {allQuestions.length === 0
                     ? "Your school admin may need to add questions for this grade or apply the latest database permission update so parent accounts can read assigned questions."
-                    : `Found ${allQuestions.length} school question(s), but none match Class "${assignedClass}", Board "${assignedBoard}", and Subject "${subject}". Ask your school admin to check your assigned class, board, or subjects.`}
+                    : `Found ${allQuestions.length} school question(s), but none match Class "${activeClass}", Board "${assignedBoard}", and Subject "${subject}". Ask your school admin to check your assigned class, board, or subjects.`}
                 </p>
               </div>
             </div>
@@ -538,7 +570,7 @@ export function ParentWorksheetBuilder() {
           <div className="max-h-60 space-y-1.5 overflow-auto pr-2">
             {chapterOptions.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No chapters available yet for {assignedClass} ({assignedBoard}).
+                No chapters available yet for {activeClass} ({assignedBoard}).
               </p>
             ) : (
               chapterOptions.map((c) => {

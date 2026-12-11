@@ -1,6 +1,6 @@
 import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
-import { dupKey } from "./qbank";
+import { cleanQuestionContent, dupKey } from "./qbank";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -61,6 +61,25 @@ function favoritesStorageKey(userId: string | null) {
   return `${FAVORITES_KEY_PREFIX}${userId || "guest"}`;
 }
 
+function worksheetStorageKey(userId: string | null) {
+  return userId ? `${WORKSHEET_KEY}:${userId}` : WORKSHEET_KEY;
+}
+
+function readLocalWorksheet(userId: string | null): WorksheetState {
+  if (typeof window === "undefined") return emptyWorksheet;
+  try {
+    const w = window.localStorage.getItem(worksheetStorageKey(userId));
+    if (!w) return emptyWorksheet;
+    const parsed = JSON.parse(w) as WorksheetState;
+    return {
+      config: { ...emptyWorksheet.config, ...parsed.config },
+      sections: { ...emptyWorksheet.sections, ...parsed.sections },
+    };
+  } catch {
+    return emptyWorksheet;
+  }
+}
+
 function readLocalFavorites(userId: string | null): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
@@ -100,14 +119,7 @@ function hydrate() {
   try {
     if (!cloudSchoolId) questions = readLocal();
     favoriteIds = readLocalFavorites(currentUserId);
-    const w = window.localStorage.getItem(WORKSHEET_KEY);
-    if (w) {
-      const parsed = JSON.parse(w) as WorksheetState;
-      worksheet = {
-        config: { ...emptyWorksheet.config, ...parsed.config },
-        sections: { ...emptyWorksheet.sections, ...parsed.sections },
-      };
-    }
+    worksheet = readLocalWorksheet(currentUserId);
   } catch {
     /* corrupt storage is ignored */
   }
@@ -128,7 +140,7 @@ function persistQuestions() {
 function persistWorksheet() {
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
+      window.localStorage.setItem(worksheetStorageKey(currentUserId), JSON.stringify(worksheet));
     } catch {
       toast.error("Browser storage is full. Could not save the current worksheet draft.");
     }
@@ -271,14 +283,18 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
   if (!force && schoolId === cloudSchoolId && (schoolId === null ? true : questions.length > 0 || questionsLoading)) {
     if (nextUserId !== currentUserId) {
       currentUserId = nextUserId;
+      worksheet = readLocalWorksheet(currentUserId);
       void syncFavoritesFromCloud(schoolId, currentUserId, loadSeq);
+      emit();
     }
     return;
   }
 
   const seq = ++loadSeq;
+  const userChanged = nextUserId !== currentUserId;
   cloudSchoolId = schoolId;
   currentUserId = nextUserId;
+  if (userChanged) worksheet = readLocalWorksheet(currentUserId);
   diagramFetchInFlight.clear();
   diagramCheckedEmpty.clear();
 
@@ -615,11 +631,18 @@ function shrinkLater(id: string, url: string | undefined, mime?: string, mustPer
     });
 }
 
+function sanitiseOptions(options: unknown): string[] {
+  if (!Array.isArray(options)) return [];
+  return options.map((opt) => (typeof opt === "string" ? opt.replace(/<br\s*\/?>/gi, "\n").trim() : String(opt ?? "")));
+}
+
 export async function addQuestionsAsync(
   items: Omit<Question, "id" | "createdAt">[],
 ): Promise<{ ok: boolean; created: Question[] }> {
   const created: Question[] = items.map((item, i) => ({
     ...item,
+    content: cleanQuestionContent(item.content),
+    options: sanitiseOptions(item.options),
     hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
     id: newId(i),
     createdAt: Date.now() + i,
@@ -647,6 +670,8 @@ export async function addQuestionsAsync(
 export function addQuestions(items: Omit<Question, "id" | "createdAt">[]) {
   const created: Question[] = items.map((item, i) => ({
     ...item,
+    content: cleanQuestionContent(item.content),
+    options: sanitiseOptions(item.options),
     hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
     id: newId(i),
     createdAt: Date.now() + i,
@@ -701,6 +726,12 @@ export async function importLocalToSchool() {
 
 export function updateQuestion(id: string, patch: Partial<Question>) {
   const normalizedPatch: Partial<Question> = { ...patch };
+  if (typeof normalizedPatch.content === "string") {
+    normalizedPatch.content = cleanQuestionContent(normalizedPatch.content);
+  }
+  if ("options" in normalizedPatch && normalizedPatch.options !== undefined) {
+    normalizedPatch.options = sanitiseOptions(normalizedPatch.options);
+  }
   if ("diagramDataUrl" in normalizedPatch) {
     normalizedPatch.hasDiagram = Boolean(normalizedPatch.diagramDataUrl);
     if (normalizedPatch.diagramDataUrl) diagramCheckedEmpty.delete(id);
@@ -809,7 +840,7 @@ export function deleteQuestions(ids: string[]) {
     worksheet = { ...worksheet, sections: nextSections };
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.setItem(WORKSHEET_KEY, JSON.stringify(worksheet));
+        window.localStorage.setItem(worksheetStorageKey(currentUserId), JSON.stringify(worksheet));
       } catch {
         /* ignore */
       }

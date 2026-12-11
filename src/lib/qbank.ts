@@ -926,17 +926,27 @@ export function dominantClass(qs: Pick<Question, "classLevel">[]): string {
   return best;
 }
 
-/** Cleans up malformed math tokens/pipes and stray inline Options: labels from OCR / imported text. */
+/** Cleans up malformed math tokens/pipes, HTML line breaks, and stray inline Options: labels from OCR / imported text. */
 export function cleanQuestionContent(content: string | undefined | null): string {
   if (!content || typeof content !== "string") return "";
-  let s = content;
-  s = s.replace(/(?:^|\n)\s*\*{0,2}options?\*{0,2}\s*[:-]?\s*\*{0,2}\s*(?=\n|$)/gi, "\n");
+  let s = content.replace(/<br\s*\/?>/gi, "\n");
+  s = s.replace(/(?:^|\n)\s*\*{0,2}options?\*{0,2}\s*[:-]?\s*\*{0,2}\s*(?=\n|$|\([a-d]\))/gi, "\n");
   s = s.replace(/lo\s*g\s*\|\s*e\s*\|/gi, "log e");
-  s = s.replace(/\|\s*([0-9a-z])\s*\|/gi, "$1");
-  s = s.replace(/\|\s*([a-z0-9\s+\-*/=<>]+?)\s*\|/gi, (match, inner) => {
-    if (inner.trim().length <= 6 && !inner.toLowerCase().includes("det")) return inner.trim();
-    return match;
-  });
+  const hasMarkdownTable = /(?:^|\n)\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*(?:\n|$)/.test(s);
+  s = s
+    .split("\n")
+    .map((line) => {
+      if (hasMarkdownTable && (line.match(/\|/g)?.length ?? 0) >= 2) return line;
+      return line
+        .replace(/\|\s+([0-9a-z])\s+\|/gi, "$1")
+        .replace(/\|\s+([a-z0-9\s+\-*/=<>]{1,14}?)\s+\|/gi, (match, inner) => {
+          const trimmed = String(inner).trim();
+          if (trimmed && !trimmed.toLowerCase().includes("det")) return trimmed;
+          return match;
+        });
+    })
+    .join("\n");
+  s = s.replace(/\n{3,}/g, "\n\n");
   return s.trim();
 }
 

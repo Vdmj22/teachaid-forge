@@ -47,6 +47,7 @@ async function generateRasterDiagram(description: string, question: string) {
   const res = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({ model: "openai/gpt-image-2.5-sunburst", prompt }),
   });
   const payload = (await res.json().catch(() => ({}))) as {

@@ -21,7 +21,7 @@ ${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
   for (let keyIdx = 0; keyIdx < keys.length; keyIdx++) {
     const ai = new GoogleGenAI({
       apiKey: keys[keyIdx]!,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: { timeout: 45_000, headers: { "User-Agent": "aistudio-build" } },
     });
     let keyInvalid = false;
     for (const model of MODELS) {

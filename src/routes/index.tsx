@@ -2,7 +2,6 @@ import { useWebMCP } from "use-webmcp-tool";
 import { runWebMCPTool } from "@/lib/webmcp-telemetry";
 import {
   dedupeUniqueQuestions,
-  findDuplicateGroups,
   formatMcqOption,
   formatYearList,
   hasQuestionTag,
@@ -20,12 +19,14 @@ import {
   UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
-import { similarity } from "@/lib/similarity";
+import { planTaxonomyBackfill, type TaxonomyBackfillSummary } from "@/lib/taxonomy";
+import { useDuplicateScan } from "@/lib/use-duplicate-scan";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ArrowRight,
@@ -245,6 +246,11 @@ type BusyAction = { id: string; kind: "solution" | "similar" | "diagram" } | nul
 type ModalAction =
   | { kind: "bulkDelete"; ids: string[] }
   | { kind: "retagChapter"; ids: string[] }
+  | {
+      kind: "normalizeTaxonomy";
+      patches: Array<{ id: string; patch: Partial<Question> }>;
+      summary: TaxonomyBackfillSummary;
+    }
   | null;
 
 function StatCard({
@@ -901,50 +907,7 @@ function BankPage() {
     };
   }, [questions, favorites]);
 
-  const duplicateScan = useMemo(
-    () => (allowDelete ? findDuplicateGroups(questions) : null),
-    [questions, allowDelete],
-  );
-
-  const bankDuplicates = useMemo(() => {
-    const map = new Map<string, { similarityPct: number; isExact: boolean }>();
-    try {
-      if (!Array.isArray(questions)) return map;
-      const groups = new Map<string, Question[]>();
-      for (const q of questions) {
-        if (!q?.id || !q?.content) continue;
-        const key = `${q.questionType ?? "Other"}_${q.classLevel ?? "General"}_${q.chapter ?? "Uncategorised"}`.toLowerCase();
-        const list = groups.get(key);
-        if (list) list.push(q);
-        else groups.set(key, [q]);
-      }
-
-      for (const [, list] of groups) {
-        if (list.length <= 1) continue;
-        const limit = Math.min(list.length, 300);
-        for (let i = 0; i < limit; i++) {
-          const qi = list[i];
-          if (!qi?.id || !qi?.content || map.has(qi.id)) continue;
-          for (let j = 0; j < i; j++) {
-            const qj = list[j];
-            if (!qj?.id || !qj?.content) continue;
-            const score = similarity(qi.content, qj.content, qi.questionType, qj.questionType);
-            if (score >= 0.6) {
-              const pct = Math.round(score * 100);
-              map.set(qi.id, {
-                similarityPct: pct,
-                isExact: pct >= 95 || (qi.content.trim().toLowerCase() === qj.content.trim().toLowerCase()),
-              });
-              break;
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.error("bankDuplicates computation error:", e);
-    }
-    return map;
-  }, [questions]);
+  const { bankDuplicates, totalRedundant } = useDuplicateScan(questions, allowDelete);
 
   const years = useMemo(
     () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
@@ -1027,9 +990,11 @@ function BankPage() {
   /** True once the teacher has chosen at least one filter/quick-view or explicitly requested "Show all". */
   const shouldShowQuestions = activeFilters > 0 || showAll;
 
+  const deferredQuery = useDeferredValue(query);
+
   const filtered = useMemo(() => {
     if (!shouldShowQuestions) return [];
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const list = scoped.filter((item) => {
       if (
         q &&
@@ -1061,7 +1026,7 @@ function BankPage() {
   }, [
     shouldShowQuestions,
     scoped,
-    query,
+    deferredQuery,
     source,
     year,
     chapter,
@@ -1321,6 +1286,21 @@ function BankPage() {
         chapterKey: matched?.key ?? "",
       });
       toast.success("Chapter re-tagged.");
+    } else if (modalAction.kind === "normalizeTaxonomy") {
+      const { patches } = modalAction;
+      setModalAction(null);
+      setBatchBusy(true);
+      void bulkPatchQuestions(patches)
+        .then((updated) => {
+          toast.success(`Normalized ${updated} question${updated === 1 ? "" : "s"}.`);
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Taxonomy normalization failed.");
+        })
+        .finally(() => {
+          setBatchBusy(false);
+        });
+      return;
     }
     setModalAction(null);
   }
@@ -1436,9 +1416,23 @@ function BankPage() {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => setMergeDialog({ mode: "scan" })}>
                     <GitMerge className="size-4" /> Find &amp; merge duplicates
-                    {duplicateScan && duplicateScan.totalRedundant > 0
-                      ? ` (${duplicateScan.totalRedundant})`
-                      : ""}
+                    {totalRedundant > 0 ? ` (${totalRedundant})` : ""}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      const plan = planTaxonomyBackfill(questions, custom);
+                      if (!plan.patches.length) {
+                        toast.info("All questions already follow canonical taxonomy and formatting.");
+                        return;
+                      }
+                      setModalAction({
+                        kind: "normalizeTaxonomy",
+                        patches: plan.patches,
+                        summary: plan.summary,
+                      });
+                    }}
+                  >
+                    <Sparkles className="size-4" /> Normalize taxonomy &amp; formatting…
                   </DropdownMenuItem>
                 </>
               )}
@@ -1617,14 +1611,14 @@ function BankPage() {
               Formatting fixes ({stats.brMarkupCount})
             </button>
           )}
-          {allowDelete && duplicateScan && duplicateScan.totalRedundant > 0 && (
+          {allowDelete && totalRedundant > 0 && (
             <button
               type="button"
               onClick={() => setMergeDialog({ mode: "scan" })}
               className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary tabular-nums transition-colors hover:bg-primary/10"
             >
               <GitMerge className="size-3.5" />
-              Merge duplicates ({duplicateScan.totalRedundant})
+              Merge duplicates ({totalRedundant})
             </button>
           )}
         </div>
@@ -2021,30 +2015,32 @@ function BankPage() {
           </button>
         </div>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {shown.map((item) => (
-            <QuestionCard
-              key={item.id}
-              item={item}
-              bankDuplicates={bankDuplicates}
-              isSelected={selectedSet.has(item.id)}
-              isFavorite={favorites.has(item.id)}
-              isInWorksheet={inWorksheet.has(item.id)}
-              isUsed={usedIds.has(item.id)}
-              busyKind={busyAction?.id === item.id ? busyAction.kind : null}
-              anyBusy={busyAction !== null}
-              onToggleSelect={toggleSelect}
-              onToggleFavorite={handleToggleFavorite}
-              onToggleUnique={handleToggleUnique}
-              onEdit={setEditing}
-              onAssignScope={(q) => setAssigningTargets([q])}
-              onSolution={handleSolution}
-              onSimilar={handleSimilar}
-              onDiagram={handleDiagram}
-              onAddToWorksheet={handleAddSingleToWorksheet}
-            />
-          ))}
-        </div>
+        <SectionErrorBoundary name="question_bank_grid" title="Question list could not render" resetKey={shown.length}>
+          <div className="grid gap-4 xl:grid-cols-2">
+            {shown.map((item) => (
+              <QuestionCard
+                key={item.id}
+                item={item}
+                bankDuplicates={bankDuplicates}
+                isSelected={selectedSet.has(item.id)}
+                isFavorite={favorites.has(item.id)}
+                isInWorksheet={inWorksheet.has(item.id)}
+                isUsed={usedIds.has(item.id)}
+                busyKind={busyAction?.id === item.id ? busyAction.kind : null}
+                anyBusy={busyAction !== null}
+                onToggleSelect={toggleSelect}
+                onToggleFavorite={handleToggleFavorite}
+                onToggleUnique={handleToggleUnique}
+                onEdit={setEditing}
+                onAssignScope={(q) => setAssigningTargets([q])}
+                onSolution={handleSolution}
+                onSimilar={handleSimilar}
+                onDiagram={handleDiagram}
+                onAddToWorksheet={handleAddSingleToWorksheet}
+              />
+            ))}
+          </div>
+        </SectionErrorBoundary>
       )}
 
       {!loading && shouldShowQuestions && shown.length < filtered.length && (
@@ -2135,14 +2131,24 @@ function BankPage() {
         title={
           modalAction?.kind === "bulkDelete"
             ? `Delete ${modalAction.ids.length} questions?`
-            : "Re-tag chapter"
+            : modalAction?.kind === "normalizeTaxonomy"
+              ? `Normalize ${modalAction.summary.questionsToUpdate} question${modalAction.summary.questionsToUpdate === 1 ? "" : "s"}?`
+              : "Re-tag chapter"
         }
         description={
           modalAction?.kind === "bulkDelete"
             ? "Selected questions will be removed from the bank and current draft. You can undo from the confirmation toast."
-            : `Enter the chapter name to apply to ${modalAction?.ids.length ?? 0} selected questions.`
+            : modalAction?.kind === "normalizeTaxonomy"
+              ? `Updates ${modalAction.summary.questionsToUpdate} of ${modalAction.summary.totalScanned} questions: ${modalAction.summary.chaptersFixed} chapters fixed, ${modalAction.summary.chapterKeysBackfilled} chapter keys linked, ${modalAction.summary.sourcesCleaned} book/source tags cleaned, ${modalAction.summary.yearsExtracted} years extracted, ${modalAction.summary.classesNormalized} class labels normalized, ${modalAction.summary.contentCleaned} formatting fixes.`
+              : `Enter the chapter name to apply to ${modalAction?.ids.length ?? 0} selected questions.`
         }
-        confirmLabel={modalAction?.kind === "bulkDelete" ? "Delete" : "Apply chapter"}
+        confirmLabel={
+          modalAction?.kind === "bulkDelete"
+            ? "Delete"
+            : modalAction?.kind === "normalizeTaxonomy"
+              ? "Normalize now"
+              : "Apply chapter"
+        }
         destructive={modalAction?.kind === "bulkDelete"}
         prompt={
           modalAction?.kind === "retagChapter"
@@ -2210,7 +2216,7 @@ const QuestionCard = memo(function QuestionCard({
   const isUniqueTagged = hasQuestionTag(item, UNIQUE_QUESTION_TAG);
 
   return (
-    <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper">
+    <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper [content-visibility:auto] [contain-intrinsic-size:auto_320px]">
       <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
         <input
           type="checkbox"

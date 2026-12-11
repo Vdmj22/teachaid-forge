@@ -17,6 +17,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
     let payload: unknown;
     const filters: Record<string, unknown> = {};
     let statuses: string[] | undefined;
+    let rangeSlice: [number, number] | undefined;
     const execute = () => {
       let data: unknown = [];
       if (table === "telegram_links") data = { school_id: "test-school" };
@@ -27,7 +28,9 @@ vi.mock("@/integrations/supabase/client.server", () => {
       }
       if (table === "telegram_session_files") data = [...state.files].sort((a, b) => a.message_id - b.message_id);
       if (table === "questions" && operation === "insert") state.questions.push(...payload as Array<Record<string, unknown>>);
-      if (table === "questions" && operation === "read") data = state.bank;
+      if (table === "questions" && operation === "read") {
+        data = rangeSlice ? state.bank.slice(rangeSlice[0], rangeSlice[1] + 1) : state.bank;
+      }
       return { data, error: null };
     };
     const query = {
@@ -36,6 +39,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
       in: (_key: string, values: string[]) => { statuses = values; return query; },
       order: () => query,
       limit: () => query,
+      range: (fromIdx: number, toIdx: number) => { rangeSlice = [fromIdx, toIdx]; return query; },
       update: (value: unknown) => { operation = "update"; payload = value; return query; },
       insert: (value: unknown) => { operation = "insert"; payload = value; return query; },
       single: async () => execute(),

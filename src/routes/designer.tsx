@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
 import { ChevronDown, Code2, FilePlus, ArrowDown, ArrowUp, Gem, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Star, Wand2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -67,7 +68,7 @@ import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type 
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
 import { supabase } from "@/integrations/supabase/client";
-import { similarity } from "@/lib/similarity";
+import { scanPaperDuplicates } from "@/lib/similarity-scan";
 
 interface SavedPaper {
   id: string;
@@ -166,29 +167,25 @@ function DesignerPage() {
         .select("id, title, config, sections, created_by, created_at")
         .eq("school_id", school.school.id)
         .order("created_at", { ascending: false })
-        .then(({ data, error }) => {
+        .limit(250)
+        .then(async ({ data, error }) => {
           if (error) {
             toast.error(`Could not load saved papers: ${error.message}`);
             return;
           }
-          const rows = (data ?? []) as unknown as {
-            id: string;
-            title: string;
-            config: PaperConfig;
-            sections: Record<SectionKey, string[]>;
-            created_by: string;
-            created_at: string;
-          }[];
-          setSavedPapers(
-            rows.map((r) => ({
-              id: r.id,
-              title: r.title,
-              createdAt: r.created_at,
-              config: r.config,
-              sections: r.sections,
-              createdBy: r.created_by,
-            })),
-          );
+          let rows = mapRows(data);
+          if (requestedPaper && !rows.some((r) => r.id === requestedPaper)) {
+            const { data: singleRow } = await supabase
+              .from("saved_papers")
+              .select("id, title, config, sections, created_by, created_at")
+              .eq("school_id", school.school!.id)
+              .eq("id", requestedPaper)
+              .maybeSingle();
+            if (singleRow) {
+              rows = [...mapRows([singleRow]), ...rows];
+            }
+          }
+          setSavedPapers(rows);
         });
       return;
     }
@@ -301,6 +298,7 @@ function DesignerPage() {
           .from("saved_papers")
           .select("id")
           .eq("school_id", school.school.id)
+          .eq("created_by", school.user.id)
           .ilike("title", title)
           .limit(1);
         if (found && found.length > 0 && found[0]) {
@@ -314,25 +312,29 @@ function DesignerPage() {
         config: nextConfig,
         sections: worksheet.sections,
       };
+      let savedEntry: SavedPaper | undefined;
       if (currentId) {
-        const { error } = await supabase.from("saved_papers").update(payload as never).eq("id", currentId);
+        const { data, error } = await supabase
+          .from("saved_papers")
+          .update(payload as never)
+          .eq("id", currentId)
+          .select("id, title, config, sections, created_by, created_at")
+          .single();
         if (error) throw error;
-        setActivePaper(currentId);
+        savedEntry = mapRows([data])[0];
       } else {
         const { data, error } = await supabase
           .from("saved_papers")
           .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
-          .select("id")
+          .select("id, title, config, sections, created_by, created_at")
           .single();
         if (error) throw error;
-        setActivePaper((data as { id: string }).id);
+        savedEntry = mapRows([data])[0];
       }
-      const { data } = await supabase
-        .from("saved_papers")
-        .select("id, title, config, sections, created_by, created_at")
-        .eq("school_id", school.school.id)
-        .order("created_at", { ascending: false });
-      setSavedPapers(mapRows(data));
+      if (savedEntry) {
+        setActivePaper(savedEntry.id);
+        setSavedPapers((prev) => [savedEntry, ...prev.filter((p) => p.id !== savedEntry.id)]);
+      }
       notifySavedPapersChanged();
       if (!silent) toast.success(`"${title}" saved to your account.`);
     };
@@ -453,31 +455,13 @@ function DesignerPage() {
   }, [sectionQuestions]);
 
   const paperDuplicates = useMemo(() => {
-    const map = new Map<string, { prevNum: number; similarityPct: number; isExact: boolean }>();
     try {
       const allQs = SECTION_KEYS.flatMap((k) => sectionQuestions?.[k] ?? []);
-      for (let i = 0; i < allQs.length; i++) {
-        const qi = allQs[i];
-        if (!qi?.id || !qi?.content) continue;
-        for (let j = 0; j < i; j++) {
-          const qj = allQs[j];
-          if (!qj?.id || !qj?.content) continue;
-          const score = similarity(qi.content, qj.content, qi.questionType, qj.questionType);
-          if (score >= 0.6) {
-            const pct = Math.round(score * 100);
-            map.set(qi.id, {
-              prevNum: j + 1,
-              similarityPct: pct,
-              isExact: pct >= 95 || (qi.content.trim().toLowerCase() === qj.content.trim().toLowerCase()),
-            });
-            break;
-          }
-        }
-      }
+      return scanPaperDuplicates(allQs);
     } catch (e) {
       console.error("paperDuplicates computation error:", e);
+      return new Map<string, { prevNum: number; similarityPct: number; isExact: boolean }>();
     }
-    return map;
   }, [sectionQuestions]);
 
   const paperSummary = useMemo(
@@ -675,9 +659,11 @@ function DesignerPage() {
   if (school.role === "parent") {
     return (
       <AppShell>
-        <Suspense fallback={<p className="text-sm text-muted-foreground">Loading worksheet builder…</p>}>
-          <ParentWorksheetBuilder />
-        </Suspense>
+        <SectionErrorBoundary name="parent_worksheet_builder" title="Practice worksheet builder failed to load">
+          <Suspense fallback={<p className="text-sm text-muted-foreground">Loading worksheet builder…</p>}>
+            <ParentWorksheetBuilder />
+          </Suspense>
+        </SectionErrorBoundary>
       </AppShell>
     );
   }
@@ -1265,16 +1251,22 @@ function DesignerPage() {
         <SheetToolbar config={paperConfig} set={setPaperConfig} zoom={zoom} setZoom={setZoom} />
       )}
       {tab !== "build" && (
-        <PaperSheet
-          a4={tab === "sheet"}
-          zoom={zoom}
-          answerKey={tab === "key"}
-          onSolve={(q) => void solveOne(q)}
-          solving={solving}
-          config={paperConfig}
-          sectionQuestions={sectionQuestions}
-          paperDuplicates={paperDuplicates}
-        />
+        <SectionErrorBoundary
+          name="designer_paper_sheet"
+          title="Preview could not render"
+          resetKey={`${tab}:${questionSetKey}`}
+        >
+          <PaperSheet
+            a4={tab === "sheet"}
+            zoom={zoom}
+            answerKey={tab === "key"}
+            onSolve={(q) => void solveOne(q)}
+            solving={solving}
+            config={paperConfig}
+            sectionQuestions={sectionQuestions}
+            paperDuplicates={paperDuplicates}
+          />
+        </SectionErrorBoundary>
       )}
       {autoOpen && (
         <Suspense fallback={null}>
@@ -1588,12 +1580,13 @@ function SavedPapersDialog({
   onClose: () => void;
 }) {
   const [filters, setFilters] = useState({ search: "", board: "", classLevel: "", subject: "", creator: "" });
+  const deferredSearch = useDeferredValue(filters.search);
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
   const library = useMemo(() => papers.map((p) => ({ paper: p, boards: paperBoards(p.config, SECTION_KEYS.flatMap((key) => p.sections[key] ?? []).flatMap((id) => { const q = byId.get(id); return q ? [q] : []; })) })), [papers, byId]);
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
   const shown = useMemo(
-    () => library.filter(({ paper, boards }) => matchesPaperFilters(paper, boards, filters)),
-    [library, filters],
+    () => library.filter(({ paper, boards }) => matchesPaperFilters(paper, boards, { ...filters, search: deferredSearch })),
+    [library, filters, deferredSearch],
   );
   const creators = useMemo(() => unique(papers.flatMap((p) => (p.createdBy ? [p.createdBy] : []))), [papers]);
   const select = (key: "board" | "classLevel" | "subject" | "creator", label: string, options: string[]) => (
@@ -1636,7 +1629,7 @@ function SavedPapersDialog({
           ) : (
             <ul className="divide-y divide-border">
               {shown.map(({ paper: p, boards }) => (
-                <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_72px]">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{p.title}</p>
                     <p className="text-xs text-muted-foreground">

@@ -13,6 +13,7 @@ import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
 import { connectTelegramWebhook, getTelegramBotStatus, type TelegramBotStatus } from "@/lib/telegram-admin.functions";
+import { classList, formatClassList } from "@/lib/syllabus";
 import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
 export const Route = createFileRoute("/school")({
@@ -497,10 +498,13 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                           <span className="font-semibold">Assigned class</span>
                           <select
                             className={input}
-                            value={m.assigned_class ?? ""}
+                            value={classList(m.assigned_class).length === 1 ? classList(m.assigned_class)[0] : m.assigned_class ?? ""}
                             onChange={(e) => void setPerm(m, { assigned_class: e.target.value })}
                           >
                             <option value="">Select class</option>
+                            {classList(m.assigned_class).length > 1 && (
+                              <option value={m.assigned_class ?? ""}>{m.assigned_class}</option>
+                            )}
                             {CLASS_LEVELS.map((c) => <option key={c} value={c}>{c}</option>)}
                           </select>
                         </label>
@@ -526,6 +530,29 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                             }}
                           />
                         </label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+                        <span className="font-semibold">Eligible classes:</span>
+                        {CLASS_LEVELS.map((c) => {
+                          const assigned = classList(m.assigned_class);
+                          const checked = assigned.includes(c);
+                          return (
+                            <label key={c} className="inline-flex cursor-pointer items-center gap-1">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...assigned, c]
+                                    : assigned.filter((item) => item !== c);
+                                  if (!next.length) return;
+                                  void setPerm(m, { assigned_class: formatClassList(next) });
+                                }}
+                              />
+                              <span>{c.replace(/^Class\s+/i, "")}</span>
+                            </label>
+                          );
+                        })}
                       </div>
                       <label className="flex items-center gap-2 pt-1">
                         <input

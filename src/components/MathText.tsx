@@ -25,11 +25,15 @@ function escapeHtml(text: string) {
 }
 
 function renderInlineMath(source: string): string {
-  const parts = source.split(/(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g);
+  const parts = source.split(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]*?\$)/g);
   return parts
     .map((part) => {
       if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4)
         return renderSegment(part.slice(2, -2), true);
+      if (part.startsWith("\\[") && part.endsWith("\\]") && part.length > 4)
+        return renderSegment(part.slice(2, -2), true);
+      if (part.startsWith("\\(") && part.endsWith("\\)") && part.length > 4)
+        return renderSegment(part.slice(2, -2), false);
       if (part.startsWith("$") && part.endsWith("$") && part.length > 2)
         return renderSegment(part.slice(1, -1), false);
       return escapeHtml(part).replace(/\n/g, "<br/>");

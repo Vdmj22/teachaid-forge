@@ -62,14 +62,26 @@ export function useUsedQuestionIds(): { usedIds: Set<string>; loading: boolean }
       setLoading(false);
       return;
     }
-    const { data, error } = await supabase
-      .from("saved_papers")
-      .select("sections")
-      .eq("school_id", schoolId)
-      .limit(500);
-    if (!error) {
-      setUsedIds(collectUsedQuestionIds((data ?? []) as Array<{ sections?: Record<string, string[]> }>));
+    const used = new Set<string>();
+    const pageSize = 500;
+    let failed = false;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from("saved_papers")
+        .select("sections")
+        .eq("school_id", schoolId)
+        .order("id")
+        .range(offset, offset + pageSize - 1);
+      if (error || !data) {
+        failed = true;
+        break;
+      }
+      for (const id of collectUsedQuestionIds(data as Array<{ sections?: Record<string, string[]> }>)) {
+        used.add(id);
+      }
+      if (data.length < pageSize) break;
     }
+    if (!failed) setUsedIds(used);
     setLoading(false);
   }, [ready, schoolId]);
 

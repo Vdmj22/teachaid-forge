@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, Check, Columns2, Loader2, Send, Sparkles, Trash2, Upload } from "lucide-react";
 import { AppShell, Guard } from "@/components/AppShell";
+import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
-import { dupKey, formatMcqOption, formatYearList, mergeYearLists, normaliseMcqAnswer } from "@/lib/qbank";
+import { cleanQuestionContent, dupKey, formatMcqOption, formatYearList, mergeYearLists, normaliseMcqAnswer } from "@/lib/qbank";
 import { classify, similarity } from "@/lib/similarity";
 import { useSchool } from "@/lib/school";
 import { addQuestionsAsync, bulkPatchQuestions, getQuestions } from "@/lib/store";
@@ -15,10 +16,10 @@ import {
   chaptersFor,
   matchChapter,
   normaliseClass,
-  resolveExtractedChapterTopic,
   syllabusPromptBlock,
   useCustomChapters,
 } from "@/lib/syllabus";
+import { extractYearAndCleanSource, resolveChapterCanonical } from "@/lib/taxonomy";
 import {
   BOARDS,
   BOOK_SOURCES,
@@ -200,8 +201,9 @@ function IngestPage() {
         const normBoard = normaliseBoard(q.board || board) || board;
         const normClass = normaliseClass(q.classLevel || classLevel) || classLevel;
         const normSubject = q.subject || subject;
-        const options = q.options ?? [];
-        const normalizedTax = resolveExtractedChapterTopic(
+        const cleanContent = cleanQuestionContent(q.content);
+        const options = (q.options ?? []).map((o) => o.replace(/<br\s*\/?>/gi, "\n").trim());
+        const normalizedTax = resolveChapterCanonical(
           {
             board: normBoard,
             classLevel: normClass,
@@ -213,7 +215,7 @@ function IngestPage() {
         );
         const answer = normaliseMcqAnswer(q.answer, options) ?? q.answer;
         const candidateKey = dupKey({
-          content: q.content,
+          content: cleanContent,
           options,
           subject: normSubject,
           classLevel: normClass,
@@ -228,7 +230,7 @@ function IngestPage() {
         let match: (typeof existing)[number] | undefined;
         if (best < 1) {
           for (const e of existing) {
-            const score = similarity(q.content, e.content);
+            const score = similarity(cleanContent, e.content, q.questionType, e.questionType);
             if (score > best) {
               best = score;
               match = e;
@@ -242,8 +244,9 @@ function IngestPage() {
         if (match && status !== "UNIQUE") {
           nextMatches[tempId] = { existing: match, score: best };
         }
-        const itemYear = formatYearList([q.year ?? year]) || q.year || year;
-        const itemSource = formatSourceList([q.source ?? source]) || undefined;
+        const cleanMeta = extractYearAndCleanSource(q.source ?? source, q.year ?? year);
+        const itemYear = cleanMeta.year || q.year || year;
+        const itemSource = cleanMeta.source || undefined;
         const addsNewYear =
           status === "EXACT" &&
           Boolean(match && itemYear && mergeYearLists(match.year, itemYear) !== formatYearList([match.year]));
@@ -256,6 +259,7 @@ function IngestPage() {
           );
         return {
           ...q,
+          content: cleanContent,
           board: normBoard,
           classLevel: normClass,
           subject: normSubject,
@@ -329,15 +333,16 @@ function IngestPage() {
           null,
           chaptersFor(normBoard, normClass, normSubject, custom),
         );
+        const cleanCommitMeta = extractYearAndCleanSource(q.source ?? source, q.year ?? year);
         const candidate: Omit<Question, "id" | "createdAt"> = {
-          content: q.content,
-          options: q.options,
+          content: cleanQuestionContent(q.content),
+          options: (q.options ?? []).map((o) => o.replace(/<br\s*\/?>/gi, "\n").trim()),
           figureDescription: q.figureDescription,
           subject: normSubject,
           classLevel: normClass,
           board: normBoard,
-          year: formatYearList([q.year ?? year]),
-          source: formatSourceList([q.source ?? source]) || undefined,
+          year: cleanCommitMeta.year,
+          source: cleanCommitMeta.source || undefined,
           answer: normaliseMcqAnswer(q.answer, q.options) ?? q.answer,
           solution: q.solution,
           chapter: matched?.name ?? q.chapter,
@@ -577,7 +582,8 @@ function IngestPage() {
       )}
 
       {items.length > 0 && (
-        <section className="mt-8 rounded-xl border border-border bg-card shadow-paper">
+        <SectionErrorBoundary name="ingest_review" title="Review list could not render" resetKey={items.length}>
+          <section className="mt-8 rounded-xl border border-border bg-card shadow-paper">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
             <div>
               <h2 className="font-display text-lg font-bold">Pre-ingest review</h2>
@@ -837,6 +843,7 @@ function IngestPage() {
             ))}
           </ul>
         </section>
+        </SectionErrorBoundary>
       )}
     </AppShell>
   );

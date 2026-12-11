@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ChevronLeft,
@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { AppShell, Guard } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { MathText } from "@/components/MathText";
 import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
@@ -726,9 +727,11 @@ function SlidesPage() {
               className="relative outline-none"
               title="Click here and press Ctrl+V to paste a diagram"
             >
-              <SlideView slide={slide} index={current} total={slides.length} />
-              <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
-              {showAnswer && <SlideAnswerOverlay slide={slide} onClose={() => setShowAnswer(false)} />}
+              <SectionErrorBoundary name="slides_stage" title="Slide could not render" resetKey={slide.id}>
+                <SlideView slide={slide} index={current} total={slides.length} />
+                <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+                {showAnswer && <SlideAnswerOverlay slide={slide} onClose={() => setShowAnswer(false)} />}
+              </SectionErrorBoundary>
             </div>
             {editing && (
               <div
@@ -1141,8 +1144,9 @@ function BankPicker({
     () => bank.filter((b) => hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
     [bank],
   );
+  const deferredQ = useDeferredValue(q);
   const shown = useMemo(() => {
-    const needle = q.toLowerCase();
+    const needle = deferredQ.toLowerCase();
     const list = base.filter(
       (b) =>
         (!chapter || b.chapter === chapter) &&
@@ -1158,7 +1162,7 @@ function BankPicker({
           (b.source ?? "").toLowerCase().includes(needle)),
     );
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [base, chapter, topic, marks, difficulty, year, source, q, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
+  }, [base, chapter, topic, marks, difficulty, year, source, deferredQ, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
 
   useEffect(() => setLimit(50), [shown]);
   const visible = useMemo(() => shown.slice(0, limit), [shown, limit]);
@@ -1326,7 +1330,7 @@ const PickerRow = memo(function PickerRow({
 }) {
   return (
     <label
-      className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${
+      className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_84px] ${
         checked ? "border-primary bg-secondary" : "border-border"
       }`}
     >

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Gem, Star, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import {
@@ -64,6 +64,8 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [displayLimit, setDisplayLimit] = useState(200);
+  const deferredText = useDeferredValue(text);
 
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
   const inPaperTexts = useMemo(() => {
@@ -107,7 +109,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   );
 
   const shown = useMemo(() => {
-    const t = text.trim().toLowerCase();
+    const t = deferredText.trim().toLowerCase();
     const list = scoped.filter((q) => {
       const hasText = Boolean(normaliseText(q.content));
       const norm = hasText ? dupKey(q) : "";
@@ -130,9 +132,13 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
       );
     });
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [scoped, chapter, topic, marks, diff, year, source, text, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
+  }, [scoped, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
 
-  const visible = useMemo(() => shown.slice(0, 200), [shown]);
+  useEffect(() => {
+    setDisplayLimit(200);
+  }, [board, cls, subject, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly]);
+
+  const visible = useMemo(() => shown.slice(0, displayLimit), [shown, displayLimit]);
 
   useEffect(() => {
     void ensureDiagramsLoaded(visible.map((q) => q.id));
@@ -284,7 +290,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground">
           <span>
-            {shown.length} questions match{shown.length > 200 ? " (showing first 200)" : ""}
+            {shown.length} questions match{shown.length > visible.length ? ` (showing ${visible.length})` : ""}
           </span>
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
@@ -323,7 +329,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             const fav = favorites.has(q.id);
             const isUnique = hasQuestionTag(q, UNIQUE_QUESTION_TAG);
             return (
-              <li key={q.id} className="flex gap-3 py-3">
+              <li key={q.id} className="flex gap-3 py-3 [content-visibility:auto] [contain-intrinsic-size:auto_140px]">
                 <input
                   type="checkbox"
                   disabled={added}
@@ -425,6 +431,17 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
           })}
           {visible.length === 0 && (
             <li className="py-8 text-center text-sm text-muted-foreground">No questions match these filters.</li>
+          )}
+          {visible.length < shown.length && (
+            <li className="py-3 text-center">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit((n) => n + 200)}
+                className="rounded-md border border-input px-4 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Show 200 more ({shown.length - visible.length} remaining)
+              </button>
+            </li>
           )}
         </ul>
         <footer className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">

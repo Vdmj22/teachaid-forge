@@ -645,5 +645,12 @@ describe("Book / Source normalization, filtering and merging", () => {
   });
 });
 
-
-
+describe("cleanQuestionContent hygiene", () => {
+  it("cleans OCR pipes, HTML <br>, and stray Options headers without breaking |x| or Markdown tables", async () => {
+    const { cleanQuestionContent } = await import("./qbank");
+    expect(cleanQuestionContent("Find | 2 | + lo g | e |<br/>Options:<br/>(a) 1")).toBe("Find 2 + log e\n(a) 1");
+    expect(cleanQuestionContent("Solve $|x - 1| = 2$")).toBe("Solve $|x - 1| = 2$");
+    const table = "| x | 1 | 2 |\n|---|---|---|\n| y | 3 | 4 |";
+    expect(cleanQuestionContent(table)).toBe(table);
+  });
+});

@@ -6,6 +6,7 @@ import {
   generateFreshParentSeed,
   PARENT_DEFAULT_INSTITUTION,
   PARENT_DEFAULT_WATERMARK,
+  parentAssignedClassList,
   parentWorksheetTitle,
 } from "./parent-portal";
 import type { Question } from "./types";
@@ -34,6 +35,7 @@ describe("parent portal policy", () => {
     const bank = [
       makeQ("shared", { classLevel: "Class 11, Class 12" }),
       makeQ("roman", { classLevel: "Class XI; Class XII" }),
+      makeQ("only-11", { classLevel: "Class 11" }),
       makeQ("only-12", { classLevel: "Class 12" }),
       makeQ("unrelated", { classLevel: "Class 10" }),
       makeQ("wrong-board", { classLevel: "Class 11, Class 12", board: "ICSE" }),
@@ -41,9 +43,14 @@ describe("parent portal policy", () => {
     ];
     const scope = { assignedBoard: "CBSE", subjects: ["Mathematics"] };
     expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "Class 11" }).map((q) => q.id))
-      .toEqual(["shared", "roman"]);
+      .toEqual(["shared", "roman", "only-11"]);
     expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "Class 12" }).map((q) => q.id))
       .toEqual(["shared", "roman", "only-12"]);
+    expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "Class 11, Class 12" }).map((q) => q.id))
+      .toEqual(["shared", "roman", "only-11", "only-12"]);
+    expect(filterParentEligibleBank(bank, { ...scope, assignedClass: "11 / 12" }).map((q) => q.id))
+      .toEqual(["shared", "roman", "only-11", "only-12"]);
+    expect(parentAssignedClassList("Class XI; Class XII")).toEqual(["Class 11", "Class 12"]);
   });
 
   it("restricts eligible questions strictly to the parent's assigned class, board, and subjects", () => {

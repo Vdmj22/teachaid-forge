@@ -39,6 +39,16 @@ function toGeminiParts(input: unknown): Part[] {
   return parts.length ? parts : [{ text: "" }];
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function parseJsonPayload<T>(raw: string, source: string): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(`${source} returned incomplete or malformed JSON. Please try again.`);
+  }
+}
+
 async function callGeminiStructured<T>(
   keys: string[],
   { instructions, input, schema }: CallOptions,
@@ -48,37 +58,45 @@ async function callGeminiStructured<T>(
   for (const key of keys) {
     const ai = new GoogleGenAI({
       apiKey: key,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: { timeout: 60_000, headers: { "User-Agent": "aistudio-build" } },
     });
     let keyInvalid = false;
     for (const model of GEMINI_FALLBACK_MODELS) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: "user", parts }],
-          config: {
-            systemInstruction: instructions,
-            responseMimeType: "application/json",
-            responseJsonSchema: schema,
-          },
-        });
-        const raw = (response.text ?? "").trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-        if (raw) return JSON.parse(raw) as T;
-        errors.push(`${model}: returned an empty response.`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (isInvalidKeyError(msg)) {
-          keyInvalid = true;
-          errors.push(`${model}: API key rejected.`);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: [{ role: "user", parts }],
+            config: {
+              systemInstruction: instructions,
+              responseMimeType: "application/json",
+              responseJsonSchema: schema,
+            },
+          });
+          const raw = (response.text ?? "").trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+          if (raw) return parseJsonPayload<T>(raw, model);
+          errors.push(`${model}: returned an empty response.`);
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isInvalidKeyError(msg)) {
+            keyInvalid = true;
+            errors.push(`${model}: API key rejected.`);
+            break;
+          }
+          if (/429|RESOURCE_EXHAUSTED|503|504|UNAVAILABLE|timeout|aborted/i.test(msg) && attempt === 0) {
+            await sleep(1000);
+            continue;
+          }
+          if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+            errors.push(`${model}: AI is busy right now (rate limit).`);
+          } else {
+            errors.push(`${model}: ${msg.slice(0, 180)}`);
+          }
           break;
         }
-        if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
-          errors.push(`${model}: AI is busy right now (rate limit).`);
-        } else {
-          errors.push(`${model}: ${msg.slice(0, 180)}`);
-        }
-        continue;
       }
+      if (keyInvalid) break;
     }
     if (!keyInvalid) break;
   }
@@ -106,29 +124,38 @@ export async function callStructured<T>({
     throw new Error("AI is not configured for this project.");
   }
 
-  const res = await fetch(GATEWAY_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Lovable-API-Key": key,
-      "X-Lovable-AIG-SDK": "fetch",
-    },
-    body: JSON.stringify({
-      model: "openai/gpt-6-astra",
-      instructions,
-      input,
-      stream: true,
-      reasoning: { effort: "low", summary: "auto" },
-      text: {
-        format: {
-          type: "json_schema",
-          name: schemaName,
-          strict: true,
-          schema,
-        },
+  let res: Response;
+  try {
+    res = await fetch(GATEWAY_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Lovable-API-Key": key,
+        "X-Lovable-AIG-SDK": "fetch",
       },
-    }),
-  });
+      signal: AbortSignal.timeout(90_000),
+      body: JSON.stringify({
+        model: "openai/gpt-6-astra",
+        instructions,
+        input,
+        stream: true,
+        reasoning: { effort: "low", summary: "auto" },
+        text: {
+          format: {
+            type: "json_schema",
+            name: schemaName,
+            strict: true,
+            schema,
+          },
+        },
+      }),
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new Error("AI request timed out. Please split large files or try again.");
+    }
+    throw err;
+  }
 
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => "");
@@ -172,5 +199,5 @@ export async function callStructured<T>({
   }
 
   if (!text.trim()) throw new Error("The AI returned an empty response. Please try again.");
-  return JSON.parse(text) as T;
+  return parseJsonPayload<T>(text, "AI");
 }

@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { timingSafeEqual } from "crypto";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
-import { normaliseMcqAnswer, dupKey, formatYearList, mergeYearLists } from "@/lib/qbank";
+import { cleanQuestionContent, normaliseMcqAnswer, dupKey, formatYearList, mergeYearLists } from "@/lib/qbank";
 import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
-import { normaliseClass, resolveExtractedChapterTopic, syllabusPromptBlock, type Chapter } from "@/lib/syllabus";
+import { normaliseClass, syllabusPromptBlock, type Chapter } from "@/lib/syllabus";
+import { resolveChapterCanonical } from "@/lib/taxonomy";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
 import { resolveTelegramTransport, webhookSecretFor, type TelegramTransport } from "@/lib/telegram-transport.server";
 import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
@@ -46,6 +47,11 @@ interface TelegramSessionRow {
 const linkAttempts = new Map<number, { count: number; resetAt: number }>();
 function checkLinkRateLimit(chatId: number): boolean {
   const now = Date.now();
+  if (linkAttempts.size > 200) {
+    for (const [k, v] of linkAttempts) {
+      if (v.resetAt <= now) linkAttempts.delete(k);
+    }
+  }
   const cur = linkAttempts.get(chatId);
   if (!cur || cur.resetAt <= now) {
     linkAttempts.set(chatId, { count: 1, resetAt: now + 10 * 60_000 });
@@ -185,7 +191,7 @@ const HELP = `ExamForge bot 📚
 2) Send notes, a question list, up to 10 images as an album, or one PDF.
 3) Confirm Course → Class → Subject → Semester, then send /done when all files have arrived. Photos are kept together until you confirm.
 ${TELEGRAM_PDF_GUIDANCE}
-Send /cancel anytime to cancel a pending step.`;
+Send /cancel or /reset anytime to cancel a pending or stuck upload.`;
 
 async function executeSession(
   transport: TelegramTransport,
@@ -220,13 +226,43 @@ async function executeSession(
     const lockedSubject = session.subject;
     const lockedSemester = session.semester;
 
-    const [{ data: existing }, { data: customRows }] = await Promise.all([
-      supabaseAdmin
-        .from("questions")
-        .select("id,year,content,options,class_level,subject,board,chapter,marks,question_type,figure_description,diagram_data_url")
-        .eq("school_id", session.school_id)
-        .eq("subject", lockedSubject)
-        .limit(5000),
+    type ExistingDupRow = {
+      id: string;
+      year?: string | null;
+      content: string;
+      options: unknown;
+      class_level: string;
+      subject: string;
+      board: string;
+      chapter: string;
+      marks: number;
+      question_type: string;
+      figure_description: string | null;
+      diagram_mime_type?: string | null;
+      diagram_data_url?: string | null;
+    };
+
+    const loadExistingLight = async (): Promise<ExistingDupRow[]> => {
+      const all: ExistingDupRow[] = [];
+      const PAGE = 1000;
+      for (let from = 0; ; from += PAGE) {
+        const { data: pageRows, error: pageErr } = await supabaseAdmin
+          .from("questions")
+          .select("id,year,content,options,class_level,subject,board,chapter,marks,question_type,figure_description,diagram_mime_type")
+          .eq("school_id", session.school_id)
+          .eq("subject", lockedSubject)
+          .order("id", { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (pageErr) throw new Error(pageErr.message);
+        const batchRows = (pageRows ?? []) as ExistingDupRow[];
+        all.push(...batchRows);
+        if (batchRows.length < PAGE) break;
+      }
+      return all;
+    };
+
+    const [existing, { data: customRows }] = await Promise.all([
+      loadExistingLight(),
       supabaseAdmin.from("syllabus_chapters").select("*").eq("school_id", session.school_id),
     ]);
 
@@ -258,8 +294,11 @@ async function executeSession(
     const candidates = out.questions.filter((q) => q.content?.trim()).map((q) => {
       const svg = ((q.svg ?? "").match(/<svg\b[\s\S]*?<\/svg>/i)?.[0] ?? "").trim();
       const okSvg = svg.startsWith("<svg") && svg.length < 60000;
-      const options = Array.isArray(q.options) ? q.options : [];
-      const normalizedTax = resolveExtractedChapterTopic(
+      const options = Array.isArray(q.options)
+        ? q.options.map((o) => (typeof o === "string" ? o.replace(/<br\s*\/?>/gi, "\n").trim() : String(o ?? "")))
+        : [];
+      const cleanedContent = cleanQuestionContent(q.content);
+      const normalizedTax = resolveChapterCanonical(
         {
           board: lockedBoard,
           classLevel: lockedClass,
@@ -273,7 +312,7 @@ async function executeSession(
       return {
         school_id: session.school_id,
         created_by: schoolCreatedBy,
-        content: q.content,
+        content: cleanedContent,
         options,
         question_type: TYPES.includes(q.questionType) ? q.questionType : "Short Answer",
         marks: Math.max(1, Math.round(Number(q.marks) || 1)),
@@ -297,14 +336,59 @@ async function executeSession(
       };
     });
 
-    const keyForRow = (q: { content: string; options: unknown; class_level: string; subject: string; board: string; chapter: string; marks: number; question_type: string; figure_description: string | null; diagram_data_url: string | null }) => dupKey({
+    const baseKeyForRow = (q: {
+      content: string;
+      options: unknown;
+      class_level: string;
+      subject: string;
+      board: string;
+      chapter: string;
+      marks: number;
+      question_type: string;
+      figure_description: string | null;
+    }) =>
+      dupKey({
+        content: q.content,
+        options: Array.isArray(q.options) ? q.options.map(String) : [],
+        classLevel: q.class_level,
+        subject: q.subject,
+        board: q.board,
+        chapter: q.chapter,
+        marks: q.marks,
+        questionType: q.question_type as QuestionType,
+        figureDescription: q.figure_description ?? "",
+        diagramDataUrl: undefined,
+      });
+
+    const candidateBaseKeys = new Set(candidates.map(baseKeyForRow));
+    const diagramCheckIds = existing
+      .filter((row) => row.id && candidateBaseKeys.has(baseKeyForRow(row)) && row.diagram_data_url === undefined)
+      .map((row) => row.id);
+    if (diagramCheckIds.length > 0) {
+      const diagramById = new Map<string, string | null>();
+      for (let i = 0; i < diagramCheckIds.length; i += 100) {
+        const { data: dRows } = await supabaseAdmin
+          .from("questions")
+          .select("id,diagram_data_url")
+          .eq("school_id", session.school_id)
+          .in("id", diagramCheckIds.slice(i, i + 100));
+        for (const d of (dRows ?? []) as Array<{ id: string; diagram_data_url: string | null }>) {
+          diagramById.set(d.id, d.diagram_data_url ?? null);
+        }
+      }
+      for (const row of existing) {
+        if (diagramById.has(row.id)) row.diagram_data_url = diagramById.get(row.id) ?? null;
+      }
+    }
+
+    const keyForRow = (q: { content: string; options: unknown; class_level: string; subject: string; board: string; chapter: string; marks: number; question_type: string; figure_description: string | null; diagram_data_url?: string | null }) => dupKey({
       content: q.content, options: Array.isArray(q.options) ? q.options.map(String) : [],
       classLevel: q.class_level, subject: q.subject, board: q.board, chapter: q.chapter,
       marks: q.marks, questionType: q.question_type as QuestionType,
       figureDescription: q.figure_description ?? "", diagramDataUrl: q.diagram_data_url ?? undefined,
     });
     const existingByKey = new Map<string, { id: string; year: string }>();
-    for (const row of (existing ?? []) as Array<{ id: string; year?: string | null; content: string; options: unknown; class_level: string; subject: string; board: string; chapter: string; marks: number; question_type: string; figure_description: string | null; diagram_data_url: string | null }>) {
+    for (const row of existing) {
       const k = keyForRow(row);
       if (!existingByKey.has(k)) {
         existingByKey.set(k, { id: row.id, year: formatYearList([row.year ?? ""]) });
@@ -369,8 +453,8 @@ async function executeSession(
     }
 
     if (!rows.length && !yearUpdates.size) throw new Error("No questions could be created from this message.");
-    if (rows.length) {
-      const { error } = await supabaseAdmin.from("questions").insert(rows as never);
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await supabaseAdmin.from("questions").insert(rows.slice(i, i + 200) as never);
       if (error) throw new Error(error.message);
     }
 
@@ -542,6 +626,16 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
         if (!linkRow) { await reply(transport, chatId, HELP); return Response.json({ ok: true }); }
         const { data: school } = await supabaseAdmin.from("schools").select("id, created_by").eq("id", linkRow.school_id).single();
         if (!school) return Response.json({ ok: true });
+
+        if (/^\/reset\b/i.test(text)) {
+          await supabaseAdmin
+            .from("telegram_sessions" as never)
+            .update({ status: "cancelled", error_message: "Reset by user" } as never)
+            .eq("chat_id", chatId)
+            .in("status", [...PENDING_STATUSES, "processing"]);
+          await reply(transport, chatId, "🔄 Queue cleared. Send /new, notes, a photo, or a PDF whenever you're ready.", { remove_keyboard: true });
+          return Response.json({ ok: true });
+        }
 
         if (isCancelText(text)) {
           await supabaseAdmin
