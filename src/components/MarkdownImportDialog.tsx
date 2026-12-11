@@ -102,39 +102,56 @@ export function MarkdownImportDialog({
   }
 
   function parseAll(list = files, c = ctx) {
-    const parsed = list.flatMap((f) =>
-      parseMarkdown(f.text, { ...c, customChapters: custom }).map((q, i) => ({
-        ...q,
-        rowId: `${f.name}-${i}`,
-        include: true,
-        dupAction: "skip" as DupAction,
-      })),
-    );
-    const seenYears = new Map<string, string>();
-    setRows(
-      parsed.map((r) => {
-        const v = validate(r, custom);
-        const k = dupKey(v);
-        const prevFileYear = seenYears.get(k);
-        const dupInFile = prevFileYear !== undefined;
-        const fileAddsYear = dupInFile && Boolean(formatYearList([v.year]) && mergeYearLists(prevFileYear, v.year) !== formatYearList([prevFileYear]));
-        if (!dupInFile) seenYears.set(k, formatYearList([v.year]));
-        else if (fileAddsYear) seenYears.set(k, mergeYearLists(prevFileYear, v.year));
-        const sameInFile = dupInFile && !fileAddsYear;
-        if (sameInFile) v.issues = [...v.issues, "Repeated within the file"];
-        return { ...v, include: rowStatus(v) === "ok" && !sameInFile };
-      }),
-    );
-    setSummary(null);
+    try {
+      const parsed = list.flatMap((f) => {
+        if (f.text.length > 3_000_000) {
+          toast.error(`File ${f.name} is too large (>3MB). Please split into smaller chapter files.`);
+          return [];
+        }
+        return parseMarkdown(f.text, { ...c, customChapters: custom }).map((q, i) => ({
+          ...q,
+          rowId: `${f.name}-${i}`,
+          include: true,
+          dupAction: "skip" as DupAction,
+        }));
+      });
+      const seenYears = new Map<string, string>();
+      setRows(
+        parsed.map((r) => {
+          const v = validate(r, custom);
+          const k = dupKey(v);
+          const prevFileYear = seenYears.get(k);
+          const dupInFile = prevFileYear !== undefined;
+          const fileAddsYear = dupInFile && Boolean(formatYearList([v.year]) && mergeYearLists(prevFileYear, v.year) !== formatYearList([prevFileYear]));
+          if (!dupInFile) seenYears.set(k, formatYearList([v.year]));
+          else if (fileAddsYear) seenYears.set(k, mergeYearLists(prevFileYear, v.year));
+          const sameInFile = dupInFile && !fileAddsYear;
+          if (sameInFile) v.issues = [...v.issues, "Repeated within the file"];
+          return { ...v, include: rowStatus(v) === "ok" && !sameInFile };
+        }),
+      );
+      setSummary(null);
+    } catch (e) {
+      toast.error(`Failed to parse Markdown file: ${e instanceof Error ? e.message : "Unknown error"}`);
+    }
   }
 
   async function onFiles(fl: FileList | null) {
     if (!fl?.length) return;
-    const list = await Promise.all(
-      Array.from(fl).map(async (f) => ({ name: f.name, text: await f.text() })),
-    );
-    setFiles(list);
-    parseAll(list);
+    try {
+      const list = await Promise.all(
+        Array.from(fl).map(async (f) => {
+          if (f.size > 5 * 1024 * 1024) {
+            throw new Error(`File ${f.name} exceeds 5MB limit.`);
+          }
+          return { name: f.name, text: await f.text() };
+        }),
+      );
+      setFiles(list);
+      setTimeout(() => parseAll(list), 50);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to load files");
+    }
   }
 
   function patch(rowId: string, p: Partial<Row>) {
@@ -241,6 +258,31 @@ export function MarkdownImportDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, bankByKey]);
 
+  function copyAiPrompt() {
+    const prompt = `Extract all exam questions from this document/image into ExamForge Markdown format.
+Board: ${ctx.board || "CBSE"}
+Class: ${ctx.classLevel || "Class 10"}
+Subject: ${ctx.subject || "Mathematics"}
+
+Format each question using this exact template:
+
+### Q1
+Question text here with LaTeX maths if needed.
+
+**Options:** (if MCQ)
+- A) Option 1
+- B) Option 2
+- C) Option 3
+- D) Option 4
+
+**Answer:** Option A (or answer text)
+**Solution:** Step-by-step solution
+**Meta:** board=${ctx.board || "CBSE"} | class=${ctx.classLevel || "Class 10"} | subject=${ctx.subject || "Mathematics"} | chapter=Chapter Name | marks=1 | difficulty=Medium | type=MCQ | year=2024 | source=RD Sharma
+`;
+    void navigator.clipboard.writeText(prompt);
+    toast.success("AI prompt copied to clipboard! Paste it into your AI tool along with your PDF or image.");
+  }
+
   const toImport = rows.filter((r) => {
     if (!r.include || rowStatus(r) === "error") return false;
     const dup = dupOf(r);
@@ -329,7 +371,14 @@ export function MarkdownImportDialog({
         <div className="flex-1 overflow-auto px-5 pb-3">
           {rows.length === 0 ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
-              <p>Upload a question paper, question bank, or chapter-wise collection.</p>
+              <p>Upload a question paper, question bank, or chapter-wise collection (.md).</p>
+              <button
+                type="button"
+                onClick={copyAiPrompt}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
+              >
+                Copy AI Prompt for PDF / Image Conversion
+              </button>
               <pre className="mx-auto mt-4 max-w-md rounded-md bg-muted p-3 text-left text-xs">{`---
 board: CBSE
 class: 12
