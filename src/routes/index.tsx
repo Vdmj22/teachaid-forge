@@ -20,6 +20,7 @@ import {
   UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
+import { similarity } from "@/lib/similarity";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -904,6 +905,46 @@ function BankPage() {
     () => (allowDelete ? findDuplicateGroups(questions) : null),
     [questions, allowDelete],
   );
+
+  const bankDuplicates = useMemo(() => {
+    const map = new Map<string, { similarityPct: number; isExact: boolean }>();
+    try {
+      if (!Array.isArray(questions)) return map;
+      const groups = new Map<string, Question[]>();
+      for (const q of questions) {
+        if (!q?.id || !q?.content) continue;
+        const key = `${q.questionType ?? "Other"}_${q.classLevel ?? "General"}_${q.chapter ?? "Uncategorised"}`.toLowerCase();
+        const list = groups.get(key);
+        if (list) list.push(q);
+        else groups.set(key, [q]);
+      }
+
+      for (const [, list] of groups) {
+        if (list.length <= 1) continue;
+        const limit = Math.min(list.length, 300);
+        for (let i = 0; i < limit; i++) {
+          const qi = list[i];
+          if (!qi?.id || !qi?.content || map.has(qi.id)) continue;
+          for (let j = 0; j < i; j++) {
+            const qj = list[j];
+            if (!qj?.id || !qj?.content) continue;
+            const score = similarity(qi.content, qj.content, qi.questionType, qj.questionType);
+            if (score >= 0.6) {
+              const pct = Math.round(score * 100);
+              map.set(qi.id, {
+                similarityPct: pct,
+                isExact: pct >= 95 || (qi.content.trim().toLowerCase() === qj.content.trim().toLowerCase()),
+              });
+              break;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.error("bankDuplicates computation error:", e);
+    }
+    return map;
+  }, [questions]);
 
   const years = useMemo(
     () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
@@ -1985,6 +2026,7 @@ function BankPage() {
             <QuestionCard
               key={item.id}
               item={item}
+              bankDuplicates={bankDuplicates}
               isSelected={selectedSet.has(item.id)}
               isFavorite={favorites.has(item.id)}
               isInWorksheet={inWorksheet.has(item.id)}
@@ -2127,6 +2169,7 @@ function BankPage() {
 
 const QuestionCard = memo(function QuestionCard({
   item,
+  bankDuplicates,
   isSelected,
   isFavorite,
   isInWorksheet,
@@ -2144,6 +2187,7 @@ const QuestionCard = memo(function QuestionCard({
   onAddToWorksheet,
 }: {
   item: Question;
+  bankDuplicates: Map<string, { similarityPct: number; isExact: boolean }>;
   isSelected: boolean;
   isFavorite: boolean;
   isInWorksheet: boolean;
@@ -2225,6 +2269,14 @@ const QuestionCard = memo(function QuestionCard({
         <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>{item.difficulty}</span>
         {item.chapter && <span className="rounded-full border border-border px-2 py-0.5">{item.chapter}</span>}
         <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
+        {bankDuplicates.has(item.id) && (() => {
+          const dup = bankDuplicates.get(item.id)!;
+          return (
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+              ⚠️ {dup.isExact ? `Duplicate (${dup.similarityPct}%)` : `Similar (${dup.similarityPct}%)`}
+            </span>
+          );
+        })()}
       </div>
       <p className="mb-2.5 text-xs text-muted-foreground">
         {[item.board, item.classLevel, item.subject, item.topic, item.source].filter(Boolean).join(" · ")}

@@ -65,6 +65,7 @@ import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type 
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
 import { supabase } from "@/integrations/supabase/client";
+import { similarity } from "@/lib/similarity";
 
 interface SavedPaper {
   id: string;
@@ -264,7 +265,12 @@ function DesignerPage() {
 
       // Guest localStorage persistence (per AGENTS.md)
       if (!school.school || !school.user) {
-        const currentId = activePaperIdRef.current ?? crypto.randomUUID();
+        let currentId = activePaperIdRef.current;
+        if (!currentId) {
+          const existing = savedPapers.find((p) => p.title.trim().toLowerCase() === title.trim().toLowerCase());
+          if (existing) currentId = existing.id;
+          else currentId = crypto.randomUUID();
+        }
         const entry: SavedPaper = {
           id: currentId,
           title,
@@ -287,16 +293,29 @@ function DesignerPage() {
         return;
       }
 
+      let currentId = activePaperIdRef.current;
+      if (!currentId && school.school) {
+        const { data: found } = await supabase
+          .from("saved_papers")
+          .select("id")
+          .eq("school_id", school.school.id)
+          .ilike("title", title)
+          .limit(1);
+        if (found && found.length > 0 && found[0]) {
+          currentId = found[0].id;
+        }
+      }
+
       const payload = {
         title,
         kind: "paper",
         config: nextConfig,
         sections: worksheet.sections,
       };
-      const currentId = activePaperIdRef.current;
       if (currentId) {
         const { error } = await supabase.from("saved_papers").update(payload as never).eq("id", currentId);
         if (error) throw error;
+        setActivePaper(currentId);
       } else {
         const { data, error } = await supabase
           .from("saved_papers")
@@ -429,6 +448,34 @@ function DesignerPage() {
       missingFigures: all.filter(needsFigureImage).length,
       missingSolutions: all.filter((q) => !q.solution?.trim()),
     };
+  }, [sectionQuestions]);
+
+  const paperDuplicates = useMemo(() => {
+    const map = new Map<string, { prevNum: number; similarityPct: number; isExact: boolean }>();
+    try {
+      const allQs = SECTION_KEYS.flatMap((k) => sectionQuestions?.[k] ?? []);
+      for (let i = 0; i < allQs.length; i++) {
+        const qi = allQs[i];
+        if (!qi?.id || !qi?.content) continue;
+        for (let j = 0; j < i; j++) {
+          const qj = allQs[j];
+          if (!qj?.id || !qj?.content) continue;
+          const score = similarity(qi.content, qj.content, qi.questionType, qj.questionType);
+          if (score >= 0.6) {
+            const pct = Math.round(score * 100);
+            map.set(qi.id, {
+              prevNum: j + 1,
+              similarityPct: pct,
+              isExact: pct >= 95 || (qi.content.trim().toLowerCase() === qj.content.trim().toLowerCase()),
+            });
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      console.error("paperDuplicates computation error:", e);
+    }
+    return map;
   }, [sectionQuestions]);
 
   const paperSummary = useMemo(
@@ -1221,6 +1268,7 @@ function DesignerPage() {
           solving={solving}
           config={paperConfig}
           sectionQuestions={sectionQuestions}
+          paperDuplicates={paperDuplicates}
         />
       )}
       {autoOpen && (
@@ -1286,6 +1334,7 @@ function PaperSheet({
   zoom = 1,
   onSolve,
   solving,
+  paperDuplicates,
 }: {
   onSolve?: (q: Question) => void;
   solving?: Set<string>;
@@ -1294,6 +1343,7 @@ function PaperSheet({
   answerKey: boolean;
   a4?: boolean;
   zoom?: number;
+  paperDuplicates: Map<string, { prevNum: number; similarityPct: number; isExact: boolean }>;
 }) {
   const marginMm = MARGIN_MM[config.pageMargin ?? "standard"];
   let number = 0;
@@ -1373,7 +1423,17 @@ function PaperSheet({
                 <li key={q.id} className="print-question flex gap-2">
                   <span className="font-semibold">{number}.</span>
                   <div className="min-w-0 flex-1">
-                    <MathText>{q.content}</MathText>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <MathText>{q.content}</MathText>
+                      {paperDuplicates.has(q.id) && (() => {
+                        const dup = paperDuplicates.get(q.id)!;
+                        return (
+                          <span className="no-print inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                            ⚠️ {dup.isExact ? `Duplicate of Q${dup.prevNum}` : `Similar to Q${dup.prevNum}`} ({dup.similarityPct}%)
+                          </span>
+                        );
+                      })()}
+                    </div>
                     {config.showYearTag && q.year ? (
                       <span className="ml-1 align-middle text-xs text-muted-foreground">[{q.year}]</span>
                     ) : null}

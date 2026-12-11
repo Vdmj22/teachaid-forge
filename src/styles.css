@@ -155,7 +155,15 @@
 }
 
 @media print {
-  .no-print {
+  .no-print,
+  button,
+  nav,
+  aside,
+  header:not(.print-sheet header),
+  footer:not(.print-sheet footer),
+  .status-banner,
+  .toast,
+  [role="status"] {
     display: none !important;
   }
 
