@@ -163,8 +163,14 @@
   footer:not(.print-sheet footer),
   .status-banner,
   .toast,
+  .toaster,
+  [data-sonner-toaster],
+  [data-sonner-toast],
+  section[aria-label*="Notifications"],
   [role="status"] {
     display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
   }
 
   /* Never print the hosting badge */
@@ -175,33 +181,35 @@
     display: none !important;
   }
 
-  .print-sheet {
-    box-shadow: none !important;
-    border: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    max-width: none !important;
-  }
-
-  html, body {
+  html,
+  body,
+  main,
+  .bg-background {
     background: #ffffff !important;
+    background-color: #ffffff !important;
     background-image: none !important;
   }
   .print-desk {
-    background: transparent !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
     background-image: none !important;
     padding: 0 !important;
     margin: 0 !important;
+    border: none !important;
     border-radius: 0 !important;
+    box-shadow: none !important;
     overflow: visible !important;
   }
   .print-sheet {
     background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
     width: auto !important;
     min-height: 0 !important;
+    max-width: none !important;
     zoom: 1 !important;
     margin: 0 !important;
     padding: 0 !important;

@@ -573,7 +573,10 @@ function SlidesPage() {
                 Save to question bank
               </button>
               <button
-                onClick={() => window.print()}
+                onClick={() => {
+                  toast.dismiss();
+                  window.print();
+                }}
                 className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
               >
                 <Printer className="size-4" /> PDF

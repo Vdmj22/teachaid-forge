@@ -930,7 +930,7 @@ export function dominantClass(qs: Pick<Question, "classLevel">[]): string {
 export function cleanQuestionContent(content: string | undefined | null): string {
   if (!content || typeof content !== "string") return "";
   let s = content;
-  s = s.replace(/\boptions\s*:\s*$/i, "").replace(/\boptions\s*:\s*\n/gi, "\n");
+  s = s.replace(/(?:^|\n)\s*\*{0,2}options?\*{0,2}\s*[:-]?\s*\*{0,2}\s*(?=\n|$)/gi, "\n");
   s = s.replace(/lo\s*g\s*\|\s*e\s*\|/gi, "log e");
   s = s.replace(/\|\s*([0-9a-z])\s*\|/gi, "$1");
   s = s.replace(/\|\s*([a-z0-9\s+\-*/=<>]+?)\s*\|/gi, (match, inner) => {

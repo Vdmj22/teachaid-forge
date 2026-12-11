@@ -525,8 +525,12 @@ function DesignerPage() {
   function printAs(key: boolean) {
     if (totalQuestions === 0) { toast.error("Add some questions to the paper first."); return; }
     const target = key ? "key" : tab === "sheet" ? "sheet" : "preview";
+    toast.dismiss();
     setTab(target);
-    setTimeout(() => window.print(), 300);
+    setTimeout(() => {
+      toast.dismiss();
+      window.print();
+    }, 300);
   }
 
   const paperConfig = { ...worksheet.config, subject: paperSummary.subject, maxMarks: String(paperSummary.maxMarks) };
@@ -1137,7 +1141,7 @@ function DesignerPage() {
                         </button>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <MathText className="text-sm">{q.content}</MathText>
+                        <MathText className="text-sm">{cleanQuestionContent(q.content)}</MathText>
                         {q.options.map((o, i) => (
                           <MathText key={i} className="text-sm">
                             {formatMcqOption(o, i)}

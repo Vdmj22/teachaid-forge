@@ -50,7 +50,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       (n.to !== "/school" || role === "admin" || (!!user && !school)),
   );
   return (
-    <div className="min-h-screen bg-background pb-20 md:pb-0">
+    <div className="min-h-screen bg-background pb-20 md:pb-0 print:min-h-0 print:bg-white print:pb-0">
       <header className="no-print sticky top-0 z-40 border-b border-border/70 bg-card/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1400px] items-center gap-2 px-3 py-2.5 md:gap-3 md:px-6 md:py-3">
           <Link to={role === "teacher" ? "/dashboard" : perms.canDirectBank || !user ? "/" : "/designer"} className="flex min-w-0 shrink-0 items-center gap-2">
@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </div>
       </nav>
-      <main className="mx-auto max-w-[1400px] px-4 py-5 md:px-6 md:py-8">{gated ? <JoinSchoolGate /> : children}</main>
+      <main className="mx-auto max-w-[1400px] px-4 py-5 md:px-6 md:py-8 print:m-0 print:max-w-none print:p-0">{gated ? <JoinSchoolGate /> : children}</main>
       {shortcutsOpen && <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
