@@ -526,8 +526,7 @@ function DesignerPage() {
     if (totalQuestions === 0) { toast.error("Add some questions to the paper first."); return; }
     const target = key ? "key" : tab === "sheet" ? "sheet" : "preview";
     setTab(target);
-    toast.info("Preparing print preview. In print dialog, select Destination: Save as PDF, and ensure Background graphics is checked.");
-    setTimeout(() => window.print(), 500);
+    setTimeout(() => window.print(), 300);
   }
 
   const paperConfig = { ...worksheet.config, subject: paperSummary.subject, maxMarks: String(paperSummary.maxMarks) };

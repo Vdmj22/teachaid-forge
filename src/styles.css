@@ -183,20 +183,28 @@
     max-width: none !important;
   }
 
-  html, body, .print-desk, .print-sheet {
+  html, body {
     background: #ffffff !important;
     background-image: none !important;
   }
   .print-desk {
+    background: transparent !important;
+    background-image: none !important;
     padding: 0 !important;
+    margin: 0 !important;
     border-radius: 0 !important;
     overflow: visible !important;
   }
   .print-sheet {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
     border-radius: 0 !important;
     width: auto !important;
     min-height: 0 !important;
     zoom: 1 !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   .print-question {
