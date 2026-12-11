@@ -925,3 +925,28 @@ export function dominantClass(qs: Pick<Question, "classLevel">[]): string {
   counts.forEach((c, k) => { if (c > n) { best = k; n = c; } });
   return best;
 }
+
+/** Cleans up malformed math tokens/pipes and stray inline Options: labels from OCR / imported text. */
+export function cleanQuestionContent(content: string | undefined | null): string {
+  if (!content || typeof content !== "string") return "";
+  let s = content;
+  s = s.replace(/\boptions\s*:\s*$/i, "").replace(/\boptions\s*:\s*\n/gi, "\n");
+  s = s.replace(/lo\s*g\s*\|\s*e\s*\|/gi, "log e");
+  s = s.replace(/\|\s*([0-9a-z])\s*\|/gi, "$1");
+  s = s.replace(/\|\s*([a-z0-9\s+\-*/=<>]+?)\s*\|/gi, (match, inner) => {
+    if (inner.trim().length <= 6 && !inner.toLowerCase().includes("det")) return inner.trim();
+    return match;
+  });
+  return s.trim();
+}
+
+/** Detects if question content is a placeholder or omitted subpart note. */
+export function isPlaceholderQuestion(content: string | undefined | null): string {
+  if (!content || typeof content !== "string") return "";
+  const lower = content.toLowerCase();
+  if (lower.includes("omitted") || lower.includes("placeholder") || lower.includes("source paper") || lower.includes("subpart text")) {
+    return content.trim();
+  }
+  return "";
+}
+

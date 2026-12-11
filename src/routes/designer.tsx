@@ -32,9 +32,11 @@ import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import {
   buildInstructions,
+  cleanQuestionContent,
   dominantClass,
   formatMcqOption,
   hasQuestionTag,
+  isPlaceholderQuestion,
   matchesPaperFilters,
   mcqAnswerIndex,
   needsFigureImage,
@@ -1424,7 +1426,13 @@ function PaperSheet({
                   <span className="font-semibold">{number}.</span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <MathText>{q.content}</MathText>
+                      {isPlaceholderQuestion(q.content) ? (
+                        <div className="my-1 rounded border border-warning/50 bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning-foreground">
+                          ⚠️ Incomplete subpart / placeholder: <MathText>{cleanQuestionContent(q.content)}</MathText>
+                        </div>
+                      ) : (
+                        <MathText>{cleanQuestionContent(q.content)}</MathText>
+                      )}
                       {paperDuplicates.has(q.id) && (() => {
                         const dup = paperDuplicates.get(q.id)!;
                         return (
