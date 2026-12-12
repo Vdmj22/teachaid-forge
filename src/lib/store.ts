@@ -1,3 +1,5 @@
+import { readCachedBank, writeCachedBank } from "./bank-cache";
+import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
 import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
 import { cleanQuestionContent, dupKey } from "./qbank";
@@ -126,12 +128,36 @@ function hydrate() {
   emit();
 }
 
+let bankSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSyncedAt: string | null = null;
+let lastServerCount: number | null = null;
+
+function scheduleBankCacheWrite() {
+  if (typeof window === "undefined" || !cloudSchoolId) return;
+  if (questions.length > IDB_CACHE_ROW_LIMIT) return;
+  const schoolId = cloudSchoolId;
+  const userId = currentUserId;
+  const snapshot = questions;
+  const syncedAt = lastSyncedAt ?? new Date().toISOString();
+  const serverCount = lastServerCount ?? snapshot.length;
+  if (bankSyncTimer) clearTimeout(bankSyncTimer);
+  bankSyncTimer = setTimeout(() => {
+    bankSyncTimer = null;
+    if (cloudSchoolId !== schoolId) return;
+    void writeCachedBank(schoolId, userId, snapshot, syncedAt, serverCount);
+  }, 400);
+}
+
 function persistQuestions() {
-  if (typeof window !== "undefined" && !cloudSchoolId) {
-    try {
-      window.localStorage.setItem(QUESTIONS_KEY, JSON.stringify(questions));
-    } catch {
-      toast.error("Browser storage is full. Sign in to a school bank or remove large diagrams to save more locally.");
+  if (typeof window !== "undefined") {
+    if (!cloudSchoolId) {
+      try {
+        window.localStorage.setItem(QUESTIONS_KEY, JSON.stringify(questions));
+      } catch {
+        toast.error("Browser storage is full. Sign in to a school bank or remove large diagrams to save more locally.");
+      }
+    } else {
+      scheduleBankCacheWrite();
     }
   }
   emit();
@@ -165,6 +191,7 @@ type Row = {
   diagram_data_url: string | null;
   diagram_mime_type: string | null;
   created_at: string;
+  updated_at?: string;
   topic?: string;
   subtopic?: string;
   source?: string;
@@ -241,7 +268,34 @@ function cloudError(error: { message: string } | null, what: string) {
   if (error) toast.error(`Could not ${what}: ${error.message}`);
 }
 
+export interface BankSyncStatus {
+  syncing: boolean;
+  fromCache: boolean;
+  serverTotalCount: number | null;
+}
+
+const SERVER_SYNC_STATUS: BankSyncStatus = {
+  syncing: false,
+  fromCache: false,
+  serverTotalCount: null,
+};
+
 let questionsLoading = false;
+let bankSyncStatus: BankSyncStatus = SERVER_SYNC_STATUS;
+const legacyDiagramCheckedSchools = new Set<string>();
+
+function setSyncStatus(next: BankSyncStatus) {
+  bankSyncStatus = next;
+}
+
+function maxUpdatedAtFromRows(rows: readonly Row[], fallback: string): string {
+  let max = fallback;
+  for (const r of rows) {
+    const ts = r.updated_at || r.created_at;
+    if (ts && ts > max) max = ts;
+  }
+  return max;
+}
 
 async function syncFavoritesFromCloud(schoolId: string | null, userId: string | null, seq: number) {
   const local = readLocalFavorites(userId);
@@ -275,6 +329,16 @@ async function syncFavoritesFromCloud(schoolId: string | null, userId: string | 
   }
 }
 
+function scheduleLegacyDiagramCheck(schoolId: string, seq: number) {
+  if (legacyDiagramCheckedSchools.has(schoolId)) return;
+  window.setTimeout(() => {
+    if (seq === loadSeq && cloudSchoolId === schoolId) {
+      legacyDiagramCheckedSchools.add(schoolId);
+      void markLegacyDiagramIds(schoolId, seq);
+    }
+  }, 1500);
+}
+
 /** Switches the bank between this device (null) and a school's shared bank. */
 export async function setCloudSchool(schoolId: string | null, userId?: string | null, force = false) {
   if (typeof window === "undefined") return;
@@ -302,66 +366,213 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
 
   if (!schoolId) {
     questionsLoading = false;
+    lastSyncedAt = null;
+    lastServerCount = null;
+    setSyncStatus(SERVER_SYNC_STATUS);
     questions = readLocal();
     emit();
     return;
   }
 
-  questionsLoading = true;
-  emit();
+  // Stage 1: Instant SWR hydrate from browser IndexedDB cache before any network wait.
+  const cached = !force ? await readCachedBank(schoolId, nextUserId) : null;
+  if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+
+  const hasWarmCache = Boolean(cached && cached.questions.length > 0);
+  if (hasWarmCache && cached) {
+    questions = cached.questions;
+    questionsLoading = false;
+    lastSyncedAt = cached.syncedAt;
+    lastServerCount = cached.serverCount;
+    setSyncStatus({ syncing: true, fromCache: true, serverTotalCount: cached.serverCount });
+    emit();
+  } else {
+    questionsLoading = true;
+    setSyncStatus({ syncing: true, fromCache: false, serverTotalCount: null });
+    emit();
+  }
+
+  // Stage 2: Check exact server count + incremental delta in parallel when cache is warm.
+  const countPromise = supabase
+    .from("questions")
+    .select("id", { count: "exact", head: true })
+    .eq("school_id", schoolId);
+
+  const deltaPromise =
+    hasWarmCache && cached?.syncedAt
+      ? supabase
+          .from("questions")
+          .select(LIST_COLUMNS)
+          .eq("school_id", schoolId)
+          .gt("updated_at", cached.syncedAt)
+          .order("updated_at", { ascending: false })
+          .limit(501)
+      : Promise.resolve({ data: null, error: null });
+
+  const [countRes, deltaRes] = await Promise.all([countPromise, deltaPromise]);
+  if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+
+  const serverCount = countRes.error ? null : (countRes.count ?? null);
+  const deltaFailed = Boolean(deltaRes.error);
+  const deltaRows = ((deltaRes.data ?? []) as unknown as Row[]);
+  const strategy = deltaFailed
+    ? "full"
+    : chooseSyncStrategy({
+        cachedCount: cached?.questions.length ?? 0,
+        serverCount,
+        deltaCount: deltaRows.length,
+        force,
+      });
+
+  if (strategy === "noop" && cached) {
+    lastSyncedAt = cached.syncedAt;
+    lastServerCount = serverCount ?? cached.questions.length;
+    setSyncStatus({ syncing: false, fromCache: true, serverTotalCount: lastServerCount });
+    emit();
+    scheduleLegacyDiagramCheck(schoolId, seq);
+    return;
+  }
+
+  if (strategy === "delta" && cached) {
+    const mappedDeltas = deltaRows.map((r) => fromRow({ ...r, diagram_data_url: null }));
+    const merged = mergeQuestionDeltas(cached.questions, mappedDeltas);
+    const nextSyncedAt = maxUpdatedAtFromRows(deltaRows, cached.syncedAt);
+    lastSyncedAt = nextSyncedAt;
+    lastServerCount = serverCount ?? merged.length;
+    questions = merged;
+    questionsLoading = false;
+    setSyncStatus({ syncing: false, fromCache: false, serverTotalCount: lastServerCount });
+    emit();
+    void writeCachedBank(schoolId, nextUserId, merged, nextSyncedAt, lastServerCount);
+    scheduleLegacyDiagramCheck(schoolId, seq);
+    return;
+  }
+
+  // Stage 3: Full sync — fetch page 0 immediately so cold users see first 1,000 cards fast,
+  // then fetch remaining pages in 4-concurrent windows and commit once atomically.
   const PAGE = 1000;
-  let loadedFirstPage = false;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
+  const MAX_CLIENT_ROWS = IDB_CACHE_ROW_LIMIT;
+  const fetchPage = (from: number) =>
+    supabase
       .from("questions")
       .select(LIST_COLUMNS)
       .eq("school_id", schoolId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
-    if (error) {
-      if (seq === loadSeq) {
-        questionsLoading = false;
-        emit();
-        cloudError(error, "load the school bank");
-      }
-      return;
-    }
-    if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
-    const rows = (data ?? []) as unknown as Row[];
-    const mapped = rows.map((r) => fromRow({ ...r, diagram_data_url: null }));
-    if (!loadedFirstPage) {
-      loadedFirstPage = true;
-      questions = mapped;
-      questionsLoading = false;
-      emit();
-    } else if (mapped.length > 0) {
-      const existing = new Set(questions.map((q) => q.id));
-      const fresh = mapped.filter((q) => !existing.has(q.id));
-      if (fresh.length > 0) {
-        questions = [...questions, ...fresh];
-        emit();
-      }
-    }
-    if (rows.length < PAGE) break;
-  }
+
+  const first = await fetchPage(0);
   if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
-  if (!loadedFirstPage) {
-    questions = [];
+  if (first.error) {
     questionsLoading = false;
+    setSyncStatus({ syncing: false, fromCache: hasWarmCache, serverTotalCount: serverCount });
+    emit();
+    if (!hasWarmCache) cloudError(first.error, "load the school bank");
+    return;
+  }
+
+  const page0Rows = (first.data ?? []) as unknown as Row[];
+  const page0Mapped = page0Rows.map((r) => fromRow({ ...r, diagram_data_url: null }));
+  let maxTs = maxUpdatedAtFromRows(page0Rows, "");
+
+  if (!hasWarmCache) {
+    questions = page0Mapped;
+    questionsLoading = false;
+    setSyncStatus({
+      syncing: page0Rows.length === PAGE,
+      fromCache: false,
+      serverTotalCount: serverCount ?? page0Mapped.length,
+    });
     emit();
   }
-  // Defer lightweight ID-only legacy diagram check so it never competes with initial rendering or visible diagram fetches.
-  window.setTimeout(() => {
-    if (seq === loadSeq && cloudSchoolId === schoolId) {
-      void markLegacyDiagramIds(schoolId, seq);
+
+  if (page0Rows.length < PAGE) {
+    const finalSyncedAt = maxTs || new Date().toISOString();
+    lastSyncedAt = finalSyncedAt;
+    lastServerCount = serverCount ?? page0Mapped.length;
+    if (hasWarmCache) {
+      questions = page0Mapped;
+      questionsLoading = false;
     }
-  }, 1500);
+    setSyncStatus({ syncing: false, fromCache: false, serverTotalCount: lastServerCount });
+    emit();
+    void writeCachedBank(schoolId, nextUserId, page0Mapped, finalSyncedAt, lastServerCount);
+    scheduleLegacyDiagramCheck(schoolId, seq);
+    return;
+  }
+
+  const allRows: Question[] = [...page0Mapped];
+  const seen = new Set(page0Mapped.map((q) => q.id));
+
+  if (serverCount !== null) {
+    const targetRows = Math.min(serverCount, MAX_CLIENT_ROWS);
+    const offsets: number[] = [];
+    for (let from = PAGE; from < targetRows; from += PAGE) offsets.push(from);
+
+    const CONCURRENCY = 4;
+    for (let i = 0; i < offsets.length; i += CONCURRENCY) {
+      const batchOffsets = offsets.slice(i, i + CONCURRENCY);
+      const batchResults = await Promise.all(batchOffsets.map((off) => fetchPage(off)));
+      if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+      for (const res of batchResults) {
+        if (res.error) {
+          setSyncStatus({ syncing: false, fromCache: hasWarmCache, serverTotalCount: serverCount });
+          emit();
+          if (!hasWarmCache) cloudError(res.error, "load the school bank");
+          return;
+        }
+        const rows = (res.data ?? []) as unknown as Row[];
+        maxTs = maxUpdatedAtFromRows(rows, maxTs);
+        for (const r of rows) {
+          if (seen.has(r.id)) continue;
+          seen.add(r.id);
+          allRows.push(fromRow({ ...r, diagram_data_url: null }));
+        }
+      }
+    }
+  } else {
+    // Unknown server count fallback: fetch in parallel 4-page windows until a short page arrives.
+    const CONCURRENCY = 4;
+    for (let base = PAGE; allRows.length < MAX_CLIENT_ROWS; base += PAGE * CONCURRENCY) {
+      const batchOffsets = Array.from({ length: CONCURRENCY }, (_, idx) => base + idx * PAGE);
+      const batchResults = await Promise.all(batchOffsets.map((off) => fetchPage(off)));
+      if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+      let done = false;
+      for (const res of batchResults) {
+        if (res.error) {
+          setSyncStatus({ syncing: false, fromCache: hasWarmCache, serverTotalCount: null });
+          emit();
+          if (!hasWarmCache) cloudError(res.error, "load the school bank");
+          return;
+        }
+        const rows = (res.data ?? []) as unknown as Row[];
+        maxTs = maxUpdatedAtFromRows(rows, maxTs);
+        for (const r of rows) {
+          if (seen.has(r.id)) continue;
+          seen.add(r.id);
+          allRows.push(fromRow({ ...r, diagram_data_url: null }));
+        }
+        if (rows.length < PAGE) done = true;
+      }
+      if (done) break;
+    }
+  }
+
+  if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
+  const finalSyncedAt = maxTs || new Date().toISOString();
+  lastSyncedAt = finalSyncedAt;
+  lastServerCount = serverCount ?? allRows.length;
+  questions = allRows;
+  questionsLoading = false;
+  setSyncStatus({ syncing: false, fromCache: false, serverTotalCount: lastServerCount });
+  emit();
+  void writeCachedBank(schoolId, nextUserId, allRows, finalSyncedAt, lastServerCount);
+  scheduleLegacyDiagramCheck(schoolId, seq);
 }
 
 // Diagrams can be multi-MB images; load metadata first and fetch image payloads lazily on demand.
 const LIST_COLUMNS =
-  "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
+  "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
 
 async function markLegacyDiagramIds(schoolId: string, seq: number) {
   const missingMimeIds = new Set<string>();
@@ -503,6 +714,14 @@ export function useQuestionsLoading(): boolean {
     subscribe,
     () => questionsLoading,
     () => false,
+  );
+}
+
+export function useBankSyncStatus(): BankSyncStatus {
+  return useSyncExternalStore(
+    subscribe,
+    () => bankSyncStatus,
+    () => SERVER_SYNC_STATUS,
   );
 }
 

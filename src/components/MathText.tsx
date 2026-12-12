@@ -97,7 +97,10 @@ function renderTable(headerLine: string, sepLine: string, bodyLines: string[]): 
   return `<div class="math-table-wrap"><table class="math-table">${thead}${tbody}</table></div>`;
 }
 
-export function mathToHtml(source: string): string {
+const MATH_CACHE_LIMIT = 2500;
+const mathHtmlCache = new Map<string, string>();
+
+function computeMathHtml(source: string): string {
   if (!source.includes("|")) return renderInlineMath(source);
   const lines = source.split(/\r?\n/);
   const blocks: string[] = [];
@@ -130,6 +133,25 @@ export function mathToHtml(source: string): string {
   }
   flushText();
   return blocks.join("");
+}
+
+export function mathToHtml(source: string): string {
+  if (!source) return "";
+  const hit = mathHtmlCache.get(source);
+  if (hit !== undefined) {
+    mathHtmlCache.delete(source);
+    mathHtmlCache.set(source, hit);
+    return hit;
+  }
+  const html = computeMathHtml(source);
+  if (source.length <= 4000) {
+    if (mathHtmlCache.size >= MATH_CACHE_LIMIT) {
+      const oldestKey = mathHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) mathHtmlCache.delete(oldestKey);
+    }
+    mathHtmlCache.set(source, html);
+  }
+  return html;
 }
 
 export const MathText = memo(function MathText({

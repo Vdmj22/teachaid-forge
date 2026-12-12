@@ -13,6 +13,8 @@ import {
   hasQuestionTag,
   matchesBoardFilter,
   matchesSourceFilter,
+  matchesSubjectFilter,
+  matchesTopicFilter,
   matchesYear,
   mcqAnswerIndex,
   normaliseText,
@@ -32,7 +34,17 @@ import {
   useWorksheet,
 } from "@/lib/store";
 import { classList, matchesClassFilter } from "@/lib/syllabus";
-import { boardList, BOARDS, BOOK_SOURCES, DIFFICULTIES, SECTION_KEYS, sourceList, type SectionKey } from "@/lib/types";
+import {
+  boardList,
+  BOARDS,
+  BOOK_SOURCES,
+  DIFFICULTIES,
+  SECTION_KEYS,
+  sourceList,
+  subjectList,
+  topicList,
+  type SectionKey,
+} from "@/lib/types";
 import { useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
@@ -46,7 +58,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const { perms } = useSchool();
   const { usedIds } = useUsedQuestionIds();
   const bank = useMemo(
-    () => (perms.subjects.length ? all.filter((q) => perms.subjects.includes(q.subject)) : all),
+    () => (perms.subjects.length ? all.filter((q) => matchesSubjectFilter(q.subject, perms.subjects)) : all),
     [all, perms.subjects],
   );
   const [board, setBoard] = useState(defaultQuestionPickerBoard(worksheet.config.board));
@@ -87,16 +99,19 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         (q) =>
           matchesBoardFilter(q.board, board) &&
           (!cls || matchesClassFilter(q.classLevel, cls)) &&
-          (!subject || q.subject === subject),
+          (!subject || matchesSubjectFilter(q.subject, subject)),
       ),
     [bank, board, cls, subject],
   );
   const subjects = useMemo(
-    () => uniq(bank.filter((q) => !cls || matchesClassFilter(q.classLevel, cls)).map((q) => q.subject)),
+    () => uniq(bank.filter((q) => !cls || matchesClassFilter(q.classLevel, cls)).flatMap((q) => subjectList(q.subject))),
     [bank, cls],
   );
   const chapters = useMemo(() => uniq(scoped.map((q) => q.chapter)), [scoped]);
-  const topics = useMemo(() => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).map((q) => q.topic)), [scoped, chapter]);
+  const topics = useMemo(
+    () => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).flatMap((q) => topicList(q.topic))),
+    [scoped, chapter],
+  );
   const years = useMemo(() => [...uniq(scoped.flatMap((q) => yearList(q.year))).reverse(), NO_YEAR], [scoped]);
   const sources = useMemo(
     () => [...Array.from(new Set([...BOOK_SOURCES, ...bank.flatMap((q) => sourceList(q.source))])), NO_SOURCE],
@@ -120,7 +135,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
       const marksOk = !marks || (marks === "5+" ? q.marks >= 5 : q.marks === Number(marks));
       return (
         (!chapter || q.chapter === chapter) &&
-        (!topic || q.topic === topic) &&
+        (!topic || matchesTopicFilter(q.topic, topic)) &&
         marksOk &&
         (!diff || q.difficulty === diff) &&
         (!year || matchesYear(q.year, year)) &&

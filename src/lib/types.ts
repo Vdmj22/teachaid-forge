@@ -162,6 +162,67 @@ export function formatBoardList(boards: readonly string[]): string {
   return boardList(boards.join(", ")).join(", ");
 }
 
+const SUBJECT_ALIASES: Record<string, string> = {
+  math: "Mathematics",
+  maths: "Mathematics",
+  "applied math": "Applied Mathematics",
+  "applied maths": "Applied Mathematics",
+  "core mathematics": "Mathematics",
+  "core maths": "Mathematics",
+};
+
+/** Preserves custom subject names while canonicalising known SUBJECTS and common aliases. */
+export function normaliseSubject(value: string, fallback = ""): string {
+  const clean = value.trim().replace(/\s+/g, " ");
+  if (!clean) return fallback;
+  const lower = clean.toLowerCase();
+  const alias = SUBJECT_ALIASES[lower];
+  if (alias) return alias;
+  return SUBJECTS.find((subject) => subject.toLowerCase() === lower) ?? clean;
+}
+
+/** Splits a single or comma-separated subject value into canonical unique names. */
+export function subjectList(value: string | undefined | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(value ?? "").split(/[,;/|]+/)) {
+    const norm = normaliseSubject(part);
+    if (!norm || norm.toLowerCase() === "all") continue;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+  }
+  return out;
+}
+
+export function formatSubjectList(subjects: readonly (string | undefined | null)[]): string {
+  return subjectList(subjects.filter(Boolean).join(", ")).join(", ");
+}
+
+/**
+ * Splits a single or multi-topic string into unique clean topic names.
+ * Uses `;`, `|`, or newlines as delimiters so commas/slashes inside syllabus topic names
+ * (such as "Order, Degree & Solutions" or "Congruence Criteria (SAS, ASA, SSS, RHS)") remain intact.
+ */
+export function topicList(value: string | undefined | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(value ?? "").split(/[;|\n]+/)) {
+    const clean = part.trim().replace(/\s+/g, " ");
+    if (!clean || clean.toLowerCase() === "all") continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function formatTopicList(topics: readonly (string | undefined | null)[]): string {
+  return topicList(topics.filter(Boolean).join("; ")).join("; ");
+}
+
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard", "HOTS"];
 
 export const BOOK_SOURCES = [

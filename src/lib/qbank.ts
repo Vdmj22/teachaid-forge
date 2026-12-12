@@ -3,12 +3,18 @@ import {
   DIFFICULTIES,
   formatBoardList,
   formatSourceList,
+  formatSubjectList,
+  formatTopicList,
   sourceList,
+  subjectList,
+  topicList,
   type Difficulty,
   type Question,
   type QuestionType,
 } from "./types";
-import { classList, formatClassList, matchesClassFilter } from "./syllabus";
+import { classList, formatClassList, matchesClassFilter, NO_CLASS } from "./syllabus";
+
+export { NO_CLASS };
 
 export const UNIQUE_QUESTION_TAG = "Unique";
 
@@ -335,6 +341,14 @@ export function buildMergedQuestionPatch(
     if (mergedBoards && mergedBoards !== formatBoardList(boardList(primary.board))) {
       patch.board = mergedBoards;
     }
+    const mergedSubjects = formatSubjectList(all.flatMap((q) => subjectList(q.subject)));
+    if (mergedSubjects && mergedSubjects !== formatSubjectList(subjectList(primary.subject))) {
+      patch.subject = mergedSubjects;
+    }
+    const mergedTopics = formatTopicList(all.flatMap((q) => topicList(q.topic)));
+    if (mergedTopics && mergedTopics !== formatTopicList(topicList(primary.topic))) {
+      patch.topic = mergedTopics;
+    }
   }
 
   if (!primary.answer?.trim()) {
@@ -498,7 +512,7 @@ export function worksheetSummary(
   fallbackSubject: string,
   fallbackMarks: number,
 ) {
-  const subjects = [...new Set(questions.map((q) => q.subject.trim()).filter(Boolean))];
+  const subjects = Array.from(new Set(questions.flatMap((q) => subjectList(q.subject))));
   return {
     subject: subjects.length ? subjects.join(", ") : fallbackSubject,
     maxMarks: questions.length ? questions.reduce((total, q) => total + q.marks, 0) : fallbackMarks,
@@ -570,6 +584,9 @@ export function matchesBoardFilter(questionBoard: string, filter: string): boole
 }
 
 export const NO_SOURCE = "No Source";
+export const NO_SUBJECT = "No Subject";
+export const NO_CHAPTER = "No Chapter";
+export const NO_TOPIC = "No Topic";
 
 /** Book/Source filter match: "", "All", "No Source", or any assigned book/source on the question. */
 export function matchesSourceFilter(
@@ -586,12 +603,72 @@ export function matchesSourceFilter(
   return wanted.some((w) => targetLower.includes(w));
 }
 
+/** Subject filter match: "", "All", "No Subject", single subject, comma-separated subjects, or string[]. */
+export function matchesSubjectFilter(
+  questionSubject: string | undefined | null,
+  filter: string | readonly string[] | undefined | null,
+): boolean {
+  const rawTokens = Array.isArray(filter)
+    ? filter.flatMap((part) => (part.trim().toLowerCase() === NO_SUBJECT.toLowerCase() ? [NO_SUBJECT] : subjectList(part)))
+    : typeof filter === "string" && filter.trim().toLowerCase() === NO_SUBJECT.toLowerCase()
+      ? [NO_SUBJECT]
+      : subjectList(typeof filter === "string" ? filter : undefined);
+  const wanted = rawTokens.map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "all");
+  if (!wanted.length) return true;
+  const target = subjectList(questionSubject).map((s) => s.toLowerCase());
+  if (wanted.includes(NO_SUBJECT.toLowerCase()) && target.length === 0) return true;
+  return wanted.some((w) => w !== NO_SUBJECT.toLowerCase() && target.includes(w));
+}
+
+/** Chapter filter match: "", "All", "No Chapter", or exact chapter name(s). */
+export function matchesChapterFilter(
+  questionChapter: string | undefined | null,
+  filter: string | readonly string[] | undefined | null,
+): boolean {
+  const rawTokens = Array.isArray(filter) ? filter : [typeof filter === "string" ? filter : ""];
+  const wanted = rawTokens
+    .map((c) => c.trim().toLowerCase())
+    .filter((c) => c && c !== "all");
+  if (!wanted.length) return true;
+  const target = (questionChapter ?? "").trim().toLowerCase();
+  if (wanted.includes(NO_CHAPTER.toLowerCase()) && !target) return true;
+  return wanted.some((w) => w !== NO_CHAPTER.toLowerCase() && target === w);
+}
+
+/** Topic filter match: "", "All", "No Topic", delimited topic list, or string[]. */
+export function matchesTopicFilter(
+  questionTopic: string | undefined | null,
+  filter: string | readonly string[] | undefined | null,
+): boolean {
+  const rawTokens = Array.isArray(filter)
+    ? filter.flatMap((part) => (part.trim().toLowerCase() === NO_TOPIC.toLowerCase() ? [NO_TOPIC] : topicList(part)))
+    : typeof filter === "string" && filter.trim().toLowerCase() === NO_TOPIC.toLowerCase()
+      ? [NO_TOPIC]
+      : topicList(typeof filter === "string" ? filter : undefined);
+  const wanted = rawTokens.map((t) => t.trim().toLowerCase()).filter((t) => t && t !== "all");
+  if (!wanted.length) return true;
+  const target = topicList(questionTopic).map((t) => t.toLowerCase());
+  if (wanted.includes(NO_TOPIC.toLowerCase()) && target.length === 0) return true;
+  return wanted.some((w) => w !== NO_TOPIC.toLowerCase() && target.includes(w));
+}
+
+/** True when a question is missing any core taxonomy field (class, subject, chapter, or topic). */
+export function hasMissingMetadata(
+  q: Pick<Question, "classLevel" | "subject" | "chapter" | "topic">,
+): boolean {
+  return (
+    classList(q.classLevel).length === 0 ||
+    subjectList(q.subject).length === 0 ||
+    !q.chapter?.trim() ||
+    topicList(q.topic).length === 0
+  );
+}
+
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const chapters = new Set(c.chapters);
-  const topics = new Set(c.topics);
+  const topics = c.topics.filter(Boolean);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
-  const targetSubject = c.subject.trim().toLowerCase();
   const excludeKeys = new Set<string>();
   if (exclude.size) {
     for (const q of bank) {
@@ -602,9 +679,9 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
     if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
     if (!matchesBoardFilter(q.board, c.board)) return false;
     if (!matchesClassFilter(q.classLevel, c.classLevel)) return false;
-    if (q.subject.trim().toLowerCase() !== targetSubject) return false;
+    if (!matchesSubjectFilter(q.subject, c.subject)) return false;
     if (!chapters.has(q.chapter)) return false;
-    if (topics.size && !topics.has(q.topic ?? "")) return false;
+    if (topics.length && !matchesTopicFilter(q.topic, topics)) return false;
     if (types.size && !types.has(q.questionType)) return false;
     if (c.source && !matchesSourceFilter(q.source, c.source)) return false;
     if (c.yearFrom || c.yearTo) {

@@ -1,4 +1,4 @@
-import { matchesBoardFilter, timeForMarks } from "./qbank";
+import { matchesBoardFilter, matchesSubjectFilter, timeForMarks } from "./qbank";
 import { classList, matchesClassFilter } from "./syllabus";
 import { CLASS_LEVELS, type PaperConfig, type Question, type SectionKey } from "./types";
 
@@ -30,11 +30,11 @@ export function filterParentEligibleBank(
   const cls = scope.assignedClass.trim();
   const board = scope.assignedBoard.trim();
   if (!cls || !board) return [];
-  const allowedSubjects = new Set(scope.subjects.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const allowedSubjects = scope.subjects.map((s) => s.trim()).filter(Boolean);
   return bank.filter((q) => {
     if (!matchesClassFilter(q.classLevel, cls)) return false;
     if (!matchesBoardFilter(q.board, board)) return false;
-    if (allowedSubjects.size > 0 && !allowedSubjects.has(q.subject.trim().toLowerCase())) return false;
+    if (allowedSubjects.length > 0 && !matchesSubjectFilter(q.subject, allowedSubjects)) return false;
     return true;
   });
 }

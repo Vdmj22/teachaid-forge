@@ -30,7 +30,7 @@ import {
   restoreQuestions,
 } from "@/lib/store";
 import { formatClassList, classList } from "@/lib/syllabus";
-import { boardList, formatBoardList, type Question } from "@/lib/types";
+import { boardList, formatBoardList, formatSubjectList, subjectList, type Question } from "@/lib/types";
 import { loadUsedQuestionIds } from "@/lib/used-questions";
 
 export interface DuplicateMergeDialogProps {
@@ -86,7 +86,7 @@ function classifyCrossScope(group: DuplicateGroup) {
   const classes = new Set(group.questions.map((q) => formatClassList(classList(q.classLevel))));
   const chapters = new Set(group.questions.map((q) => q.chapter.trim().toLowerCase()));
   const marks = new Set(group.questions.map((q) => q.marks));
-  const subjects = new Set(group.questions.map((q) => q.subject.trim().toLowerCase()));
+  const subjects = new Set(group.questions.map((q) => formatSubjectList(subjectList(q.subject)).toLowerCase()));
   const types = new Set(group.questions.map((q) => q.questionType));
   const diffChapterOrMarks =
     chapters.size > 1 || marks.size > 1 || subjects.size > 1 || types.size > 1;

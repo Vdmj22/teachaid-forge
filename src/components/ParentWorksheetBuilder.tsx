@@ -25,7 +25,7 @@ import {
   useQuestionsLoading,
 } from "@/lib/store";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
-import { SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import { SECTION_KEYS, SECTION_META, subjectList, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { notifySavedPapersChanged, useUsedQuestionIds } from "@/lib/used-questions";
 
 const MARK_PRESETS = [20, 25, 30, 40, 50];
@@ -67,7 +67,7 @@ export function ParentWorksheetBuilder() {
 
   const subjectOptions = useMemo(() => {
     if (perms.subjects.length) return perms.subjects;
-    const fromBank = Array.from(new Set(classBoardBank.map((q) => q.subject).filter(Boolean))).sort();
+    const fromBank = Array.from(new Set(classBoardBank.flatMap((q) => subjectList(q.subject)))).sort();
     return fromBank.length ? fromBank : ["Mathematics"];
   }, [perms.subjects, classBoardBank]);
 

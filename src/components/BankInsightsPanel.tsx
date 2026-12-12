@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ScanLine } from "lucide-react";
-import { matchesBoardFilter, needsFigureImage } from "@/lib/qbank";
+import { matchesBoardFilter, matchesSubjectFilter, needsFigureImage } from "@/lib/qbank";
 import { useQuestions } from "@/lib/store";
 import { chaptersFor, classList, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
-import { boardList, BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
+import { boardList, BOARDS, CLASS_LEVELS, subjectList, SUBJECTS } from "@/lib/types";
 
 const selectClass = "rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground";
 
@@ -17,10 +17,13 @@ export function BankInsightsPanel() {
     for (const q of bank) {
       const bs = boardList(q.board);
       const cs = classList(q.classLevel);
+      const ss = subjectList(q.subject);
       for (const b of bs.length ? bs : ["CBSE"]) {
         for (const c of cs.length ? cs : ["Class 10"]) {
-          const k = `${b}|||${c}|||${q.subject || "Mathematics"}`;
-          counts.set(k, (counts.get(k) ?? 0) + 1);
+          for (const s of ss.length ? ss : ["Mathematics"]) {
+            const k = `${b}|||${c}|||${s}`;
+            counts.set(k, (counts.get(k) ?? 0) + 1);
+          }
         }
       }
     }
@@ -46,7 +49,7 @@ export function BankInsightsPanel() {
         (q) =>
           matchesBoardFilter(q.board, board) &&
           (!classLevel || matchesClassFilter(q.classLevel, classLevel)) &&
-          (!subject || q.subject === subject),
+          (!subject || matchesSubjectFilter(q.subject, subject)),
       ),
     [bank, board, classLevel, subject],
   );

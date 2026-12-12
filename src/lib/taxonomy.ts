@@ -12,7 +12,11 @@ import {
   boardList,
   formatBoardList,
   formatSourceList,
+  formatSubjectList,
+  formatTopicList,
   normaliseSource,
+  subjectList,
+  topicList,
   type Question,
 } from "./types";
 
@@ -130,7 +134,7 @@ export function canonicalizeQuestionMetadata(
 ): Partial<Question> {
   const normBoard = formatBoardList(boardList(q.board)) || q.board.trim();
   const normClass = formatClassList(classList(q.classLevel)) || q.classLevel.trim();
-  const normSubject = q.subject.trim();
+  const normSubject = formatSubjectList(subjectList(q.subject)) || q.subject.trim();
   const { source, year } = extractYearAndCleanSource(q.source, q.year);
   const tax = resolveChapterCanonical(
     {
@@ -155,7 +159,7 @@ export function canonicalizeQuestionMetadata(
     year,
     chapter: tax.chapter.trim(),
     chapterKey: tax.chapterKey ?? q.chapterKey,
-    topic: tax.topic?.trim() || undefined,
+    topic: formatTopicList(topicList(tax.topic)) || undefined,
   };
 }
 

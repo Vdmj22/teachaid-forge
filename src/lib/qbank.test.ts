@@ -654,3 +654,119 @@ describe("cleanQuestionContent hygiene", () => {
     expect(cleanQuestionContent(table)).toBe(table);
   });
 });
+
+describe("multi-subject, multi-topic, and missing metadata filtering", () => {
+  it("normalizes and formats multi-subject lists while keeping custom subjects", async () => {
+    const { formatSubjectList, subjectList } = await import("./types");
+    expect(subjectList("maths, applied maths; Physics, mathematics")).toEqual([
+      "Mathematics",
+      "Applied Mathematics",
+      "Physics",
+    ]);
+    expect(formatSubjectList(["maths", "Robotics", "applied mathematics"])).toBe(
+      "Mathematics, Robotics, Applied Mathematics",
+    );
+  });
+
+  it("splits multi-topic strings on semicolons without splitting commas or slashes inside syllabus topics", async () => {
+    const { formatTopicList, topicList } = await import("./types");
+    const commaTopic = "Order, Degree & Solutions";
+    const slashTopic = "Increasing/Decreasing & Maxima/Minima";
+    expect(topicList(`${commaTopic}; ${slashTopic}; ${commaTopic}`)).toEqual([commaTopic, slashTopic]);
+    expect(formatTopicList([commaTopic, slashTopic, commaTopic])).toBe(`${commaTopic}; ${slashTopic}`);
+  });
+
+  it("matches multi-select arrays and missing metadata sentinels for class, subject, chapter, and topic", async () => {
+    const {
+      hasMissingMetadata,
+      matchesChapterFilter,
+      matchesSubjectFilter,
+      matchesTopicFilter,
+      NO_CHAPTER,
+      NO_CLASS,
+      NO_SUBJECT,
+      NO_TOPIC,
+    } = await import("./qbank");
+    const { matchesClassFilter } = await import("./syllabus");
+
+    expect(matchesClassFilter("Class 11, Class 12", ["Class 10", "Class 12"])).toBe(true);
+    expect(matchesClassFilter("", [NO_CLASS])).toBe(true);
+    expect(matchesClassFilter("Class 12", [NO_CLASS])).toBe(false);
+
+    expect(matchesSubjectFilter("Mathematics, Applied Mathematics", ["Applied Mathematics"])).toBe(true);
+    expect(matchesSubjectFilter("", [NO_SUBJECT])).toBe(true);
+    expect(matchesSubjectFilter("Mathematics", [NO_SUBJECT])).toBe(false);
+
+    expect(matchesChapterFilter("", NO_CHAPTER)).toBe(true);
+    expect(matchesChapterFilter("Matrices", NO_CHAPTER)).toBe(false);
+
+    expect(matchesTopicFilter("Order, Degree & Solutions; Variable Separable", ["Variable Separable"])).toBe(true);
+    expect(matchesTopicFilter("", [NO_TOPIC])).toBe(true);
+    expect(matchesTopicFilter("Bayes' Theorem", [NO_TOPIC])).toBe(false);
+
+    expect(hasMissingMetadata(q("ok", "Matrices", 2))).toBe(true); // topic is missing
+    expect(hasMissingMetadata({ ...q("full", "Matrices", 2), topic: "Inverse of a Matrix" })).toBe(false);
+    expect(hasMissingMetadata({ ...q("nocls", "Matrices", 2), classLevel: "", topic: "Inverse" })).toBe(true);
+    expect(hasMissingMetadata({ ...q("nosub", "Matrices", 2), subject: "", topic: "Inverse" })).toBe(true);
+    expect(hasMissingMetadata({ ...q("nochap", "", 2), topic: "Inverse" })).toBe(true);
+  });
+
+  it("collects chapters across multi-subject selections and filters eligiblePool & worksheetSummary", () => {
+    const combined = chaptersFor("CBSE", "Class 12", "Mathematics, Applied Mathematics");
+    const names = combined.map((c) => c.name);
+    expect(names).toContain("Vector Algebra");
+    expect(names).toContain("Financial Mathematics");
+
+    const multiQ: Question = {
+      ...q("m-1", "Probability", 2),
+      subject: "Mathematics, Applied Mathematics",
+      topic: "Conditional Probability; Bayes' Theorem",
+    };
+    const pool = eligiblePool([multiQ], {
+      board: "CBSE",
+      classLevel: "Class 12",
+      subject: "Applied Mathematics",
+      chapters: ["Probability"],
+      topics: ["Bayes' Theorem"],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 2: 1 },
+      difficulty: null,
+      excludeIds: [],
+      seed: 1,
+    });
+    expect(pool.map((x) => x.id)).toEqual(["m-1"]);
+    expect(worksheetSummary([multiQ], "Mathematics", 80)).toEqual({
+      subject: "Mathematics, Applied Mathematics",
+      maxMarks: 2,
+    });
+  });
+
+  it("merges multi-subjects and multi-topics in scope merge and preserves them in taxonomy normalization", async () => {
+    const { canonicalizeQuestionMetadata } = await import("./taxonomy");
+    const base: Question = {
+      ...q("b-1", "Matrices", 2),
+      subject: "Mathematics",
+      topic: "Types & Operations",
+    };
+    const extra: Question = {
+      ...q("b-2", "Matrices", 2),
+      subject: "Applied Mathematics",
+      topic: "Transpose & Symmetric Matrices",
+    };
+    const merged = buildMergedQuestionPatch(base, [extra], { mergeScope: true });
+    expect(merged.subject).toBe("Mathematics, Applied Mathematics");
+    expect(merged.topic).toBe("Types & Operations; Transpose & Symmetric Matrices");
+
+    const canon = canonicalizeQuestionMetadata({
+      ...base,
+      subject: "maths, applied maths",
+      topic: "Order, Degree & Solutions; Variable Separable",
+      chapter: "Differential Equations",
+    });
+    expect(canon.subject).toBe("Mathematics, Applied Mathematics");
+    expect(canon.topic).toBe("Order, Degree & Solutions; Variable Separable");
+  });
+});
+

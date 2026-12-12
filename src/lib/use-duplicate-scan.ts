@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { IDLE_DUPLICATE_SCAN_LIMIT, ON_DEMAND_DUPLICATE_SCAN_LIMIT } from "./bank-scale";
 import { findDuplicateGroups } from "./qbank";
 import { scanBankDuplicates, type DuplicateBadgeEntry, type ScanQuestionInput } from "./similarity-scan";
 import type { Question } from "./types";
@@ -35,6 +36,22 @@ function structuralFingerprint(questions: readonly Question[], includeExact: boo
   return `${questions.length}:${includeExact ? 1 : 0}:${h >>> 0}`;
 }
 
+export function shouldAutoRunDuplicateScan(count: number, manualRequested: boolean): {
+  run: boolean;
+  waitForIdle: boolean;
+  deferred: boolean;
+} {
+  if (count <= 0) return { run: false, waitForIdle: false, deferred: false };
+  if (count > ON_DEMAND_DUPLICATE_SCAN_LIMIT && !manualRequested) {
+    return { run: false, waitForIdle: false, deferred: true };
+  }
+  return {
+    run: true,
+    waitForIdle: count > IDLE_DUPLICATE_SCAN_LIMIT && !manualRequested,
+    deferred: false,
+  };
+}
+
 export function useDuplicateScan(
   questions: readonly Question[],
   includeExactCount: boolean,
@@ -42,10 +59,14 @@ export function useDuplicateScan(
   bankDuplicates: Map<string, DuplicateBadgeEntry>;
   totalRedundant: number;
   scanning: boolean;
+  scanDeferred: boolean;
+  triggerScan: () => void;
 } {
   const [bankDuplicates, setBankDuplicates] = useState<Map<string, DuplicateBadgeEntry>>(() => new Map());
   const [totalRedundant, setTotalRedundant] = useState(0);
   const [scanning, setScanning] = useState(false);
+  const [scanDeferred, setScanDeferred] = useState(false);
+  const [manualFingerprint, setManualFingerprint] = useState<string | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const seqRef = useRef(0);
@@ -56,6 +77,10 @@ export function useDuplicateScan(
     () => structuralFingerprint(questions, includeExactCount),
     [questions, includeExactCount],
   );
+
+  const triggerScan = useCallback(() => {
+    setManualFingerprint(fingerprint);
+  }, [fingerprint]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -77,17 +102,21 @@ export function useDuplicateScan(
 
   useEffect(() => {
     const current = latestQuestionsRef.current;
-    if (!current.length) {
+    const plan = shouldAutoRunDuplicateScan(current.length, manualFingerprint === fingerprint);
+
+    if (!plan.run) {
       setBankDuplicates(new Map());
       setTotalRedundant(0);
       setScanning(false);
+      setScanDeferred(plan.deferred);
       return;
     }
 
     const seq = ++seqRef.current;
+    setScanDeferred(false);
     setScanning(true);
 
-    const timer = window.setTimeout(() => {
+    const runScan = () => {
       const snapshot = latestQuestionsRef.current;
       const items: ScanQuestionInput[] = snapshot.map((q) => ({
         id: q.id,
@@ -96,9 +125,7 @@ export function useDuplicateScan(
         classLevel: q.classLevel,
         chapter: q.chapter,
       }));
-      const exactScanItems: Question[] | undefined = includeExactCount
-        ? snapshot.map((q) => ({ ...q }))
-        : undefined;
+      const exactScanItems: Question[] | undefined = includeExactCount ? (snapshot as Question[]) : undefined;
 
       const worker = workerRef.current;
       if (worker) {
@@ -131,12 +158,28 @@ export function useDuplicateScan(
         setTotalRedundant(redundant);
         setScanning(false);
       }
-    }, 120);
+    };
 
+    const ric = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    }).requestIdleCallback;
+    const cic = (window as unknown as {
+      cancelIdleCallback?: (handle: number) => void;
+    }).cancelIdleCallback;
+
+    if (plan.waitForIdle && typeof ric === "function") {
+      const idleId = ric(runScan, { timeout: 2000 });
+      return () => {
+        if (typeof cic === "function") cic(idleId);
+      };
+    }
+
+    const timer = window.setTimeout(runScan, plan.waitForIdle ? 600 : 120);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [fingerprint, includeExactCount]);
+  }, [fingerprint, includeExactCount, manualFingerprint]);
 
-  return { bankDuplicates, totalRedundant, scanning };
+  return { bankDuplicates, totalRedundant, scanning, scanDeferred, triggerScan };
 }

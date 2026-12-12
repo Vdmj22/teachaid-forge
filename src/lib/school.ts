@@ -63,6 +63,56 @@ async function fetchMemberRow(userId: string) {
   return fallback.data;
 }
 
+const SCHOOL_SESSION_CACHE_KEY = "examforge.schoolSession.v1";
+
+interface CachedSchoolSnapshot {
+  userId: string;
+  school: SchoolSession["school"];
+  role: SchoolRole | null;
+  perms: Perms;
+  parentProfile: ParentProfile | null;
+  request: SchoolSession["request"];
+  savedAt: number;
+}
+
+function readSchoolSnapshot(userId: string): CachedSchoolSnapshot | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SCHOOL_SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSchoolSnapshot | null;
+    if (!parsed || parsed.userId !== userId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeSchoolSnapshot(snapshot: CachedSchoolSnapshot | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!snapshot) {
+      window.localStorage.removeItem(SCHOOL_SESSION_CACHE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SCHOOL_SESSION_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    /* ignore storage errors in private browsing modes */
+  }
+}
+
+function snapshotKey(
+  s: Pick<SchoolSession, "school" | "role" | "perms" | "parentProfile" | "request">,
+): string {
+  return JSON.stringify({
+    school: s.school,
+    role: s.role,
+    perms: s.perms,
+    parentProfile: s.parentProfile,
+    request: s.request,
+  });
+}
+
 let refreshEpoch = 0;
 
 async function runRefreshSchool() {
@@ -72,10 +122,28 @@ async function runRefreshSchool() {
     const { data: sessionData } = await supabase.auth.getSession();
     const user = sessionData.session?.user ?? null;
     if (!user) {
+      writeSchoolSnapshot(null);
       set({ ready: true, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null });
       void setCloudSchool(null);
       void setChapterSchool(null);
       return;
+    }
+
+    // SWR fast-path: hydrate immediately from cached membership snapshot and start loading the bank
+    // in parallel while verifying current role/permissions with Postgres.
+    const cached = readSchoolSnapshot(user.id);
+    if (cached) {
+      set({
+        ready: true,
+        user,
+        school: cached.school,
+        role: cached.role,
+        perms: cached.perms,
+        parentProfile: cached.parentProfile,
+        request: cached.request,
+      });
+      void setCloudSchool(cached.school?.id ?? null, user.id);
+      void setChapterSchool(cached.school?.id ?? null);
     }
 
     // Query existing membership directly first; only run accept_invite RPC when not yet an active member.
@@ -128,14 +196,22 @@ async function runRefreshSchool() {
             canSlides: member!.can_slides,
             canDirectBank: false,
           };
-    set({ ready: true, user, school, role, perms, parentProfile, request });
-    void setCloudSchool(school?.id ?? null, user.id);
-    void setChapterSchool(school?.id ?? null);
+
+    const nextState = { school, role, perms, parentProfile, request };
+    writeSchoolSnapshot({ userId: user.id, ...nextState, savedAt: Date.now() });
+
+    const changed = !cached || snapshotKey(cached) !== snapshotKey(nextState);
+    if (changed) {
+      set({ ready: true, user, ...nextState });
+      void setCloudSchool(school?.id ?? null, user.id);
+      void setChapterSchool(school?.id ?? null);
+    }
 
     // Verify JWT validity with Supabase Auth in the background without blocking first paint.
     void supabase.auth.getUser().then(({ data, error }) => {
       if (epoch !== refreshEpoch) return;
       if (error || !data.user) {
+        writeSchoolSnapshot(null);
         set({ ready: true, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null });
         void setCloudSchool(null);
         void setChapterSchool(null);
@@ -145,6 +221,7 @@ async function runRefreshSchool() {
     });
   } catch {
     if (epoch !== refreshEpoch) return;
+    writeSchoolSnapshot(null);
     set({ ready: true, user: null, school: null, role: null, perms: GUEST, parentProfile: null, request: null });
     void setCloudSchool(null);
     void setChapterSchool(null);

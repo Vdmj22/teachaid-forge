@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { boardList } from "./types";
+import { boardList, formatTopicList, subjectList, topicList } from "./types";
+
+export const NO_CLASS = "No Class";
 
 /** One chapter in the syllabus master. `key` is a stable identifier stored on questions. */
 export interface Chapter {
@@ -638,7 +640,7 @@ export function useCustomChapters() {
   return useSyncExternalStore(subscribe, () => custom, () => EMPTY);
 }
 
-/** Chapters for one or more comma-separated boards/classes and a subject. Custom chapters override built-in per scope. */
+/** Chapters for one or more comma-separated boards/classes/subjects. Custom chapters override built-in per scope. */
 export function chaptersFor(
   board: string,
   classLevel: string,
@@ -647,22 +649,28 @@ export function chaptersFor(
 ): Chapter[] {
   const boards = board === "All" || !board.trim() ? ["All"] : boardList(board);
   const classes = classList(classLevel);
-  if (!classes.length || !subject.trim()) return [];
+  const subjects = subjectList(subject);
+  if (!classes.length || !subjects.length) return [];
 
   const collected: Chapter[] = [];
   for (const cls of classes) {
-    for (const b of boards) {
-      const own = customList.filter(
-        (c) => (b === "All" || c.board === b) && c.classLevel === cls && c.subject === subject,
-      );
-      if (own.length) {
-        collected.push(...[...own].sort((a, bRow) => a.number - bRow.number));
-        continue;
+    for (const sub of subjects) {
+      const subLower = sub.toLowerCase();
+      for (const b of boards) {
+        const own = customList.filter(
+          (c) => (b === "All" || c.board === b) && c.classLevel === cls && c.subject.toLowerCase() === subLower,
+        );
+        if (own.length) {
+          collected.push(...[...own].sort((a, bRow) => a.number - bRow.number));
+          continue;
+        }
+        const eff = b === "All" ? "CBSE" : (ALIASES[b] ?? b);
+        collected.push(
+          ...BUILT_IN.filter(
+            (c) => c.board === eff && c.classLevel === cls && c.subject.toLowerCase() === subLower,
+          ),
+        );
       }
-      const eff = b === "All" ? "CBSE" : (ALIASES[b] ?? b);
-      collected.push(
-        ...BUILT_IN.filter((c) => c.board === eff && c.classLevel === cls && c.subject === subject),
-      );
     }
   }
 
@@ -750,14 +758,22 @@ export function formatClassList(classes: readonly string[]): string {
   return classList(classes.join(", ")).join(", ");
 }
 
-/** Matches single or multi-class question values against a filter ("All", "Class 12", or "Class 11, Class 12"). */
-export function matchesClassFilter(questionClass: string | undefined | null, filter: string): boolean {
-  const selected = filter.trim();
-  if (!selected || selected.toLowerCase() === "all") return true;
-  const wanted = classList(selected).map((c) => c.toLowerCase());
+/** Matches single or multi-class question values against a filter ("All", "No Class", "Class 12", or an array). */
+export function matchesClassFilter(
+  questionClass: string | undefined | null,
+  filter: string | readonly string[],
+): boolean {
+  const rawTokens =
+    typeof filter === "string"
+      ? filter.trim().toLowerCase() === NO_CLASS.toLowerCase()
+        ? [NO_CLASS]
+        : classList(filter)
+      : filter.flatMap((part) => (part.trim().toLowerCase() === NO_CLASS.toLowerCase() ? [NO_CLASS] : classList(part)));
+  const wanted = rawTokens.map((c) => c.trim().toLowerCase()).filter((c) => c && c !== "all");
   if (!wanted.length) return true;
   const target = classList(questionClass).map((c) => c.toLowerCase());
-  return wanted.some((w) => target.includes(w));
+  if (wanted.includes(NO_CLASS.toLowerCase()) && target.length === 0) return true;
+  return wanted.some((w) => w !== NO_CLASS.toLowerCase() && target.includes(w));
 }
 
 /** Formats canonical chapters and topics for extraction prompts. */
@@ -775,23 +791,26 @@ export function syllabusPromptBlock(
   return `Official syllabus chapters & topics for ${board} ${classLevel} ${subject} (prefer these exact names):\n${lines.join("\n")}`;
 }
 
-/** Resolves an extracted chapter & topic against the configured syllabus without inventing off-syllabus names. */
+/** Resolves an extracted chapter & topic(s) against the configured syllabus without inventing off-syllabus names. */
 export function resolveExtractedChapterTopic(
   item: { board: string; classLevel: string; subject: string; chapter: string; topic?: string | undefined },
   customList: Chapter[] = custom,
 ): { chapter: string; chapterKey?: string | undefined; topic?: string | undefined } {
   const list = chaptersFor(item.board || "CBSE", item.classLevel, item.subject, customList);
   const matched = matchChapter(item.chapter, null, list);
-  if (!matched) return { chapter: item.chapter, topic: item.topic || undefined };
-  const rawTopic = item.topic?.trim();
-  const matchedTopic =
-    rawTopic && matched.topics.length
+  const topics = topicList(item.topic);
+  if (!matched) {
+    return { chapter: item.chapter, topic: formatTopicList(topics) || undefined };
+  }
+  const resolvedTopics = topics.map((rawTopic) =>
+    matched.topics.length
       ? matched.topics.find((t) => normaliseChapterName(t) === normaliseChapterName(rawTopic)) ?? rawTopic
-      : rawTopic || undefined;
+      : rawTopic,
+  );
   return {
     chapter: matched.name,
     chapterKey: matched.key,
-    topic: matchedTopic,
+    topic: formatTopicList(resolvedTopics) || undefined,
   };
 }
 

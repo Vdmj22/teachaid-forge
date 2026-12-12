@@ -4,21 +4,30 @@ import {
   dedupeUniqueQuestions,
   formatMcqOption,
   formatYearList,
+  hasMissingMetadata,
   hasQuestionTag,
   hasRawBrMarkup,
   matchesBoardFilter,
+  matchesChapterFilter,
   matchesSourceFilter,
+  matchesSubjectFilter,
+  matchesTopicFilter,
   matchesYear,
   mcqAnswerIndex,
   mergeYearLists,
   missingAnswer,
   needsFigureImage,
+  NO_CHAPTER,
+  NO_CLASS,
   NO_SOURCE,
+  NO_SUBJECT,
+  NO_TOPIC,
   NO_YEAR,
   toggleQuestionTag,
   UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
+import { buildSearchText } from "@/lib/bank-scale";
 import { planTaxonomyBackfill, type TaxonomyBackfillSummary } from "@/lib/taxonomy";
 import { useDuplicateScan } from "@/lib/use-duplicate-scan";
 import { Button } from "@/components/ui/button";
@@ -116,6 +125,7 @@ import {
   toggleFavorite,
   updateMany,
   updateQuestion,
+  useBankSyncStatus,
   useFavorites,
   useQuestions,
   useQuestionsLoading,
@@ -129,8 +139,13 @@ import {
   DIFFICULTIES,
   formatBoardList,
   formatSourceList,
+  formatSubjectList,
+  formatTopicList,
+  normaliseSubject,
   sourceList,
+  subjectList,
   SUBJECTS,
+  topicList,
   type Difficulty,
   type Question,
 } from "@/lib/types";
@@ -199,18 +214,19 @@ interface Filters {
   query: string;
   board: string;
   source: string;
-  subject: string;
-  classLevel: string;
+  subject: string[];
+  classLevel: string[];
   marks: string;
   year: string;
   chapter: string;
-  topic: string;
+  topic: string[];
   difficulty: string;
   qtype: string;
   batch: string;
   brCodeOnly: boolean;
   needsFigure: boolean;
   noAnswer: boolean;
+  missingMetaOnly: boolean;
   favoritesOnly: boolean;
   uniqueTaggedOnly: boolean;
   uniqueOnly: boolean;
@@ -222,24 +238,49 @@ const DEFAULT_FILTERS: Filters = {
   query: "",
   board: "All",
   source: "All",
-  subject: "All",
-  classLevel: "All",
+  subject: [],
+  classLevel: [],
   marks: "All",
   year: "All",
   chapter: "All",
-  topic: "All",
+  topic: [],
   difficulty: "All",
   qtype: "All",
   batch: "",
   brCodeOnly: false,
   needsFigure: false,
   noAnswer: false,
+  missingMetaOnly: false,
   favoritesOnly: false,
   uniqueTaggedOnly: false,
   uniqueOnly: false,
   unusedOnly: false,
   showAll: false,
 };
+
+function normaliseMultiFilter(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return Array.from(new Set(raw.map((v) => String(v).trim()).filter((v) => v && v.toLowerCase() !== "all")));
+  }
+  if (typeof raw === "string") {
+    const clean = raw.trim();
+    if (!clean || clean.toLowerCase() === "all") return [];
+    return [clean];
+  }
+  return [];
+}
+
+function normaliseStoredFilters(raw: unknown): Filters {
+  if (!raw || typeof raw !== "object") return DEFAULT_FILTERS;
+  const r = raw as Record<string, unknown>;
+  return {
+    ...DEFAULT_FILTERS,
+    ...(r as Partial<Filters>),
+    subject: normaliseMultiFilter(r["subject"]),
+    classLevel: normaliseMultiFilter(r["classLevel"]),
+    topic: normaliseMultiFilter(r["topic"]),
+  };
+}
 
 type BusyAction = { id: string; kind: "solution" | "similar" | "diagram" } | null;
 
@@ -318,7 +359,7 @@ function ChapterManager({
         (q) =>
           matchesBoardFilter(q.board, ctx.board) &&
           matchesClassFilter(q.classLevel, ctx.classLevel) &&
-          q.subject === ctx.subject,
+          matchesSubjectFilter(q.subject, ctx.subject),
       ),
     [questions, ctx],
   );
@@ -329,8 +370,10 @@ function ChapterManager({
       if (!q.chapter) continue;
       const entry = map.get(q.chapter) ?? { count: 0, topics: [] };
       entry.count++;
-      if (q.topic?.trim() && !entry.topics.some((t) => t.toLowerCase() === q.topic!.trim().toLowerCase())) {
-        entry.topics.push(q.topic.trim());
+      for (const t of topicList(q.topic)) {
+        if (!entry.topics.some((existing) => existing.toLowerCase() === t.toLowerCase())) {
+          entry.topics.push(t);
+        }
       }
       map.set(q.chapter, entry);
     }
@@ -769,7 +812,7 @@ function BankPage() {
   useEffect(() => {
     try {
       const saved = window.sessionStorage.getItem(FILTER_KEY);
-      if (saved) setF({ ...DEFAULT_FILTERS, ...(JSON.parse(saved) as Partial<Filters>) });
+      if (saved) setF(normaliseStoredFilters(JSON.parse(saved)));
     } catch {
       /* ignore */
     }
@@ -807,6 +850,7 @@ function BankPage() {
     brCodeOnly,
     needsFigure,
     noAnswer,
+    missingMetaOnly,
     favoritesOnly,
     uniqueTaggedOnly,
     uniqueOnly,
@@ -847,6 +891,7 @@ function BankPage() {
   }, []);
 
   const questionsLoading = useQuestionsLoading();
+  const syncStatus = useBankSyncStatus();
   const loading = !filtersLoaded || questionsLoading;
 
   // Single-pass memoized bank statistics (replaces O(N^2) latestBatch and repeated filter passes).
@@ -860,15 +905,33 @@ function BankPage() {
     let brCount = 0;
     let figCount = 0;
     let noAnsCount = 0;
+    let noTopicCount = 0;
+    let noChapterCount = 0;
+    let noClassCount = 0;
+    let noSubjectCount = 0;
+    let missingMetaCount = 0;
     let favCount = 0;
     let uniqueTaggedCount = 0;
 
     for (const q of questions) {
-      if (q.chapter) chapterSet.add(q.chapter);
-      if (q.subject) subjectMap.set(q.subject, (subjectMap.get(q.subject) ?? 0) + 1);
-      for (const cls of classList(q.classLevel)) {
+      if (q.chapter.trim()) chapterSet.add(q.chapter);
+      else noChapterCount++;
+
+      const subs = subjectList(q.subject);
+      if (subs.length === 0) noSubjectCount++;
+      for (const s of subs) {
+        subjectMap.set(s, (subjectMap.get(s) ?? 0) + 1);
+      }
+
+      const clss = classList(q.classLevel);
+      if (clss.length === 0) noClassCount++;
+      for (const cls of clss) {
         classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
       }
+
+      if (topicList(q.topic).length === 0) noTopicCount++;
+      if (hasMissingMetadata(q)) missingMetaCount++;
+
       for (const b of boardList(q.board)) {
         boardMap.set(b, (boardMap.get(b) ?? 0) + 1);
       }
@@ -898,8 +961,15 @@ function BankPage() {
       brMarkupCount: brCount,
       needsFigureCount: figCount,
       noAnswerCount: noAnsCount,
+      noTopicCount,
+      noChapterCount,
+      noClassCount,
+      noSubjectCount,
+      missingMetaCount,
       favoritesCount: favCount,
       uniqueTaggedCount,
+      classCountMap: classMap,
+      subjectCountMap: subjectMap,
       boards: sortEntries(boardMap),
       sources: sortEntries(sourceMap),
       classes: sortEntries(classMap),
@@ -907,7 +977,19 @@ function BankPage() {
     };
   }, [questions, favorites]);
 
-  const { bankDuplicates, totalRedundant } = useDuplicateScan(questions, allowDelete);
+  const {
+    bankDuplicates,
+    totalRedundant,
+    scanning: dupScanning,
+    scanDeferred: dupScanDeferred,
+    triggerScan: triggerDupScan,
+  } = useDuplicateScan(questions, allowDelete);
+
+  const searchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const q of questions) map.set(q.id, buildSearchText(q));
+    return map;
+  }, [questions]);
 
   const years = useMemo(
     () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
@@ -924,6 +1006,16 @@ function BankPage() {
     return Array.from(new Set([...BOOK_SOURCES, ...customSources]));
   }, [questions]);
 
+  const subjectOptions = useMemo(() => {
+    const customSubjects = questions.flatMap((q) => subjectList(q.subject));
+    return Array.from(new Set([...SUBJECTS, ...customSubjects]));
+  }, [questions]);
+
+  const allBankTopics = useMemo(
+    () => Array.from(new Set(questions.flatMap((q) => topicList(q.topic)))).sort(),
+    [questions],
+  );
+
   /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
   const scoped = useMemo(
     () =>
@@ -931,14 +1023,26 @@ function BankPage() {
         (q) =>
           matchesBoardFilter(q.board, board) &&
           matchesClassFilter(q.classLevel, classLevel) &&
-          (subject === "All" || q.subject === subject),
+          matchesSubjectFilter(q.subject, subject),
       ),
     [questions, board, classLevel, subject],
   );
 
+  const realSelectedClasses = useMemo(
+    () => classLevel.filter((c) => c !== NO_CLASS),
+    [classLevel],
+  );
+  const realSelectedSubjects = useMemo(
+    () => subject.filter((s) => s !== NO_SUBJECT),
+    [subject],
+  );
+
   const syllabusChapters = useMemo(
-    () => (classLevel !== "All" && subject !== "All" ? chaptersFor(board, classLevel, subject, custom) : []),
-    [board, classLevel, subject, custom],
+    () =>
+      realSelectedClasses.length > 0 && realSelectedSubjects.length > 0
+        ? chaptersFor(board, formatClassList(realSelectedClasses), formatSubjectList(realSelectedSubjects), custom)
+        : [],
+    [board, realSelectedClasses, realSelectedSubjects, custom],
   );
 
   const chapterCounts = useMemo(() => {
@@ -961,29 +1065,38 @@ function BankPage() {
     return [...syl, ...extra];
   }, [syllabusChapters, chapterCounts]);
 
-  const topics = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          scoped
-            .filter((q) => chapter === "All" || q.chapter === chapter)
-            .map((q) => q.topic ?? "")
-            .filter(Boolean),
-        ),
-      ).sort(),
-    [scoped, chapter],
-  );
+  const { topics, topicCountMap } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const q of scoped) {
+      if (!matchesChapterFilter(q.chapter, chapter)) continue;
+      for (const t of topicList(q.topic)) {
+        counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+    }
+    return {
+      topics: Array.from(counts.keys()).sort(),
+      topicCountMap: counts,
+    };
+  }, [scoped, chapter]);
 
   useEffect(() => {
-    if (chapter !== "All" && !chapters.includes(chapter)) set({ chapter: "All", topic: "All" });
-    else if (topic !== "All" && !topics.includes(topic)) set({ topic: "All" });
+    if (chapter !== "All" && chapter !== NO_CHAPTER && !chapters.includes(chapter)) {
+      set({ chapter: "All", topic: [] });
+      return;
+    }
+    if (topic.length > 0) {
+      const next = topic.filter((t) => t === NO_TOPIC || topics.includes(t));
+      if (next.length !== topic.length) set({ topic: next });
+    }
   }, [chapters, topics, chapter, topic, set]);
 
   const activeFilters = useMemo(
     () =>
-      (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
-        (k) => k !== "showAll" && f[k] !== DEFAULT_FILTERS[k],
-      ).length,
+      (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter((k) => {
+        if (k === "showAll") return false;
+        const val = f[k];
+        return Array.isArray(val) ? val.length > 0 : val !== DEFAULT_FILTERS[k];
+      }).length,
     [f],
   );
 
@@ -996,24 +1109,20 @@ function BankPage() {
     if (!shouldShowQuestions) return [];
     const q = deferredQuery.trim().toLowerCase();
     const list = scoped.filter((item) => {
-      if (
-        q &&
-        !`${item.content} ${item.chapter} ${item.topic ?? ""} ${item.subtopic ?? ""} ${item.source ?? ""} ${(item.tags ?? []).join(" ")}`
-          .toLowerCase()
-          .includes(q)
-      ) {
+      if (q && !(searchIndex.get(item.id) ?? buildSearchText(item)).includes(q)) {
         return false;
       }
       if (!matchesSourceFilter(item.source, source)) return false;
       if (!matchesYear(item.year, year)) return false;
-      if (chapter !== "All" && item.chapter !== chapter) return false;
-      if (topic !== "All" && item.topic !== topic) return false;
+      if (!matchesChapterFilter(item.chapter, chapter)) return false;
+      if (!matchesTopicFilter(item.topic, topic)) return false;
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;
       if (qtype !== "All" && item.questionType !== qtype) return false;
       if (batch && item.importBatch !== batch) return false;
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (needsFigure && !needsFigureImage(item)) return false;
       if (noAnswer && !missingAnswer(item)) return false;
+      if (missingMetaOnly && !hasMissingMetadata(item)) return false;
       if (favoritesOnly && !favorites.has(item.id)) return false;
       if (uniqueTaggedOnly && !hasQuestionTag(item, UNIQUE_QUESTION_TAG)) return false;
       if (unusedOnly && usedIds.has(item.id)) return false;
@@ -1026,6 +1135,7 @@ function BankPage() {
   }, [
     shouldShowQuestions,
     scoped,
+    searchIndex,
     deferredQuery,
     source,
     year,
@@ -1038,6 +1148,7 @@ function BankPage() {
     brCodeOnly,
     needsFigure,
     noAnswer,
+    missingMetaOnly,
     favoritesOnly,
     uniqueTaggedOnly,
     uniqueOnly,
@@ -1074,12 +1185,18 @@ function BankPage() {
       ["brCodeOnly", "BR markup"],
       ["needsFigure", "Needs figure"],
       ["noAnswer", "Missing answer"],
+      ["missingMetaOnly", "Missing metadata"],
       ["favoritesOnly", "Favorites"],
       ["uniqueTaggedOnly", "Unique tagged"],
       ["uniqueOnly", "Hide duplicates"],
       ["unusedOnly", "Unused only"],
     ];
-    return labels.filter(([k]) => f[k] !== DEFAULT_FILTERS[k]).map(([, l]) => l);
+    return labels
+      .filter(([k]) => {
+        const val = f[k];
+        return Array.isArray(val) ? val.length > 0 : val !== DEFAULT_FILTERS[k];
+      })
+      .map(([, l]) => l);
   }, [shouldShowQuestions, filtered.length, questions.length, f]);
 
   const shown = useMemo(() => filtered.slice(0, page * PAGE_SIZE), [filtered, page]);
@@ -1110,6 +1227,79 @@ function BankPage() {
 
   const inWorksheet = useMemo(() => new Set(Object.values(worksheet.sections).flat()), [worksheet.sections]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedTargets = useMemo(
+    () => (selected.length ? questions.filter((q) => selectedSet.has(q.id)) : []),
+    [questions, selected.length, selectedSet],
+  );
+
+  const bulkTopicQuickOptions = useMemo(() => {
+    if (!selectedTargets.length) return [];
+    const seen = new Map<string, string>();
+    const addTopicOpt = (t: string) => {
+      const clean = t.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    };
+    for (const t of topics) addTopicOpt(t);
+    for (const q of selectedTargets) {
+      for (const t of topicList(q.topic)) addTopicOpt(t);
+      const effBoard = q.board || (board === "All" ? "CBSE" : board);
+      const effClass = q.classLevel || formatClassList(realSelectedClasses);
+      const effSubject = q.subject || formatSubjectList(realSelectedSubjects);
+      if (effClass && effSubject) {
+        const chList = chaptersFor(effBoard, effClass, effSubject, custom);
+        const matched = q.chapter.trim() ? matchChapter(q.chapter, null, chList) : null;
+        const sourceChapters = matched ? [matched] : chList;
+        for (const ch of sourceChapters) {
+          for (const t of ch.topics) addTopicOpt(t);
+        }
+      }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [selectedTargets, topics, board, realSelectedClasses, realSelectedSubjects, custom]);
+
+  function handleQuickAddClass(pickedClass: string) {
+    if (!selectedTargets.length) return;
+    const undoPatches = selectedTargets.map((q) => ({ id: q.id, patch: { classLevel: q.classLevel } }));
+    const patches = selectedTargets.map((q) => ({
+      id: q.id,
+      patch: { classLevel: formatClassList([...classList(q.classLevel), pickedClass]) },
+    }));
+    void bulkPatchQuestions(patches).then((count) => {
+      toast.success(`Added class “${pickedClass}” to ${count} question${count === 1 ? "" : "s"}.`, {
+        action: { label: "Undo", onClick: () => void bulkPatchQuestions(undoPatches) },
+      });
+    });
+  }
+
+  function handleQuickAddSubject(pickedSubject: string) {
+    if (!selectedTargets.length) return;
+    const undoPatches = selectedTargets.map((q) => ({ id: q.id, patch: { subject: q.subject } }));
+    const patches = selectedTargets.map((q) => ({
+      id: q.id,
+      patch: { subject: formatSubjectList([...subjectList(q.subject), pickedSubject]) },
+    }));
+    void bulkPatchQuestions(patches).then((count) => {
+      toast.success(`Added subject “${pickedSubject}” to ${count} question${count === 1 ? "" : "s"}.`, {
+        action: { label: "Undo", onClick: () => void bulkPatchQuestions(undoPatches) },
+      });
+    });
+  }
+
+  function handleQuickAddTopic(pickedTopic: string) {
+    if (!selectedTargets.length) return;
+    const undoPatches = selectedTargets.map((q) => ({ id: q.id, patch: { topic: q.topic ?? "" } }));
+    const patches = selectedTargets.map((q) => ({
+      id: q.id,
+      patch: { topic: formatTopicList([...topicList(q.topic), pickedTopic]) },
+    }));
+    void bulkPatchQuestions(patches).then((count) => {
+      toast.success(`Added topic “${pickedTopic}” to ${count} question${count === 1 ? "" : "s"}.`, {
+        action: { label: "Undo", onClick: () => void bulkPatchQuestions(undoPatches) },
+      });
+    });
+  }
 
   const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -1274,18 +1464,33 @@ function BankPage() {
         action: { label: "Undo", onClick: () => restoreQuestions(removed) },
       });
     } else if (modalAction.kind === "retagChapter" && value) {
-      const targetBoard = board === "All" ? "CBSE" : board;
-      const targetClass = classLevel === "All" ? "" : classLevel;
-      const targetSubject = subject === "All" ? "" : subject;
-      const matched =
-        targetClass && targetSubject
-          ? matchChapter(value, null, chaptersFor(targetBoard, targetClass, targetSubject, custom))
-          : null;
-      updateMany(modalAction.ids, {
-        chapter: matched?.name ?? value,
-        chapterKey: matched?.key ?? "",
+      const targetIds = new Set(modalAction.ids);
+      const targets = questions.filter((q) => targetIds.has(q.id));
+      const undoPatches = targets.map((q) => ({
+        id: q.id,
+        patch: { chapter: q.chapter, chapterKey: q.chapterKey ?? "" },
+      }));
+      const patches = targets.map((q) => {
+        const effBoard = q.board || (board === "All" ? "CBSE" : board);
+        const effClass = q.classLevel || formatClassList(realSelectedClasses);
+        const effSubject = q.subject || formatSubjectList(realSelectedSubjects);
+        const matched =
+          effClass && effSubject
+            ? matchChapter(value, null, chaptersFor(effBoard, effClass, effSubject, custom))
+            : null;
+        return {
+          id: q.id,
+          patch: {
+            chapter: matched?.name ?? value.trim(),
+            chapterKey: matched?.key ?? "",
+          },
+        };
       });
-      toast.success("Chapter re-tagged.");
+      void bulkPatchQuestions(patches).then((count) => {
+        toast.success(`Chapter updated on ${count} question${count === 1 ? "" : "s"}.`, {
+          action: { label: "Undo", onClick: () => void bulkPatchQuestions(undoPatches) },
+        });
+      });
     } else if (modalAction.kind === "normalizeTaxonomy") {
       const { patches } = modalAction;
       setModalAction(null);
@@ -1327,12 +1532,29 @@ function BankPage() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold md:text-3xl">Question Bank</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
-            {loading
-              ? "Loading question bank…"
-              : shouldShowQuestions
-                ? `${questions.length} stored · ${filtered.length} matching filters`
-                : `${questions.length} stored · pick a class, chapter, or quick filter below to browse`}
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground tabular-nums">
+            <span>
+              {loading
+                ? "Loading question bank…"
+                : shouldShowQuestions
+                  ? `${questions.length} stored · ${filtered.length} matching filters`
+                  : `${questions.length} stored · pick a class, chapter, or quick filter below to browse`}
+            </span>
+            {!loading && syncStatus.syncing && (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" />
+                Syncing updates…
+              </span>
+            )}
+            {!loading &&
+              !syncStatus.syncing &&
+              syncStatus.serverTotalCount !== null &&
+              syncStatus.serverTotalCount > questions.length && (
+                <span className="text-xs text-muted-foreground">
+                  (Showing latest {questions.length.toLocaleString()} of{" "}
+                  {syncStatus.serverTotalCount.toLocaleString()})
+                </span>
+              )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1487,15 +1709,39 @@ function BankPage() {
             options={[...sourceOptions, NO_SOURCE]}
             label="Book / Source"
           />
-          <Facet value={classLevel} onChange={(v) => set({ classLevel: v })} options={CLASS_LEVELS} label="Class" />
-          <Facet value={subject} onChange={(v) => set({ subject: v })} options={SUBJECTS} label="Subject" />
+          <MultiFacet
+            label="Class"
+            selected={classLevel}
+            onChange={(v) => set({ classLevel: v })}
+            options={CLASS_LEVELS}
+            missingOption={NO_CLASS}
+            counts={stats.classCountMap}
+            missingCount={stats.noClassCount}
+          />
+          <MultiFacet
+            label="Subject"
+            selected={subject}
+            onChange={(v) => set({ subject: v })}
+            options={subjectOptions}
+            missingOption={NO_SUBJECT}
+            counts={stats.subjectCountMap}
+            missingCount={stats.noSubjectCount}
+          />
           <Facet
             value={chapter}
-            onChange={(v) => set({ chapter: v, topic: "All" })}
-            options={chapters}
+            onChange={(v) => set({ chapter: v, topic: [] })}
+            options={[...chapters, NO_CHAPTER]}
             label="Chapter"
           />
-          {topics.length > 0 && <Facet value={topic} onChange={(v) => set({ topic: v })} options={topics} label="Topic" />}
+          <MultiFacet
+            label="Topic"
+            selected={topic}
+            onChange={(v) => set({ topic: v })}
+            options={topics}
+            missingOption={NO_TOPIC}
+            counts={topicCountMap}
+            missingCount={stats.noTopicCount}
+          />
           <Facet value={marks} onChange={(v) => set({ marks: v })} options={["1", "2", "3", "4", "5+"]} label="Marks" />
           <Facet value={year} onChange={(v) => set({ year: v })} options={years} label="Year" />
           <Facet
@@ -1597,6 +1843,68 @@ function BankPage() {
           >
             Missing answer ({stats.noAnswerCount})
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              set({
+                topic: topic.includes(NO_TOPIC)
+                  ? topic.filter((t) => t !== NO_TOPIC)
+                  : [...topic, NO_TOPIC],
+              })
+            }
+            aria-pressed={topic.includes(NO_TOPIC)}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              topic.includes(NO_TOPIC)
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Missing topic ({stats.noTopicCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ chapter: chapter === NO_CHAPTER ? "All" : NO_CHAPTER, topic: [] })}
+            aria-pressed={chapter === NO_CHAPTER}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              chapter === NO_CHAPTER
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Missing chapter ({stats.noChapterCount})
+          </button>
+          {stats.noClassCount > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                set({
+                  classLevel: classLevel.includes(NO_CLASS)
+                    ? classLevel.filter((c) => c !== NO_CLASS)
+                    : [...classLevel, NO_CLASS],
+                })
+              }
+              aria-pressed={classLevel.includes(NO_CLASS)}
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                classLevel.includes(NO_CLASS)
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-input bg-background hover:bg-muted"
+              }`}
+            >
+              No class ({stats.noClassCount})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => set({ missingMetaOnly: !missingMetaOnly })}
+            aria-pressed={missingMetaOnly}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              missingMetaOnly
+                ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            Missing metadata ({stats.missingMetaCount})
+          </button>
           {stats.brMarkupCount > 0 && (
             <button
               type="button"
@@ -1621,19 +1929,95 @@ function BankPage() {
               Merge duplicates ({totalRedundant})
             </button>
           )}
+          {allowDelete && dupScanDeferred && !dupScanning && (
+            <button
+              type="button"
+              onClick={triggerDupScan}
+              className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+            >
+              <GitMerge className="size-3.5" />
+              Scan duplicates
+            </button>
+          )}
+          {allowDelete && dupScanning && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground">
+              <Loader2 className="size-3 animate-spin" />
+              Checking duplicates…
+            </span>
+          )}
         </div>
-        {classLevel !== "All" && subject !== "All" && syllabusChapters.length === 0 && (
+        {realSelectedClasses.length > 0 && realSelectedSubjects.length > 0 && syllabusChapters.length === 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
             No syllabus is configured for {board === "All" ? "" : `${board} `}
-            {classLevel} {subject}. Showing chapters found in your questions — admins can add the chapter list under
-            Tools → Syllabus chapters.
+            {formatClassList(realSelectedClasses)} {formatSubjectList(realSelectedSubjects)}. Showing chapters found in
+            your questions — admins can add the chapter list under Tools → Syllabus chapters.
           </p>
         )}
       </div>
 
       {selected.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
-          <strong>{selected.length} selected</strong>
+          <strong className="tabular-nums">{selected.length} selected</strong>
+          <select
+            defaultValue=""
+            aria-label="Assign class to selected"
+            onChange={(e) => {
+              const picked = e.target.value;
+              if (!picked) return;
+              if (picked === "__assign__") setAssigningTargets(selectedTargets);
+              else handleQuickAddClass(picked);
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Assign class…</option>
+            {CLASS_LEVELS.map((cls) => (
+              <option key={cls} value={cls}>
+                + {cls}
+              </option>
+            ))}
+            <option value="__assign__">Multiple / replace classes…</option>
+          </select>
+          <select
+            defaultValue=""
+            aria-label="Assign subject to selected"
+            onChange={(e) => {
+              const picked = e.target.value;
+              if (!picked) return;
+              if (picked === "__assign__") setAssigningTargets(selectedTargets);
+              else handleQuickAddSubject(picked);
+              e.target.value = "";
+            }}
+            className={fieldClass}
+          >
+            <option value="">Assign subject…</option>
+            {subjectOptions.map((s) => (
+              <option key={s} value={s}>
+                + {s}
+              </option>
+            ))}
+            <option value="__assign__">Multiple / custom subject…</option>
+          </select>
+          <select
+            defaultValue=""
+            aria-label="Assign topic to selected"
+            onChange={(e) => {
+              const picked = e.target.value;
+              if (!picked) return;
+              if (picked === "__assign__") setAssigningTargets(selectedTargets);
+              else handleQuickAddTopic(picked);
+              e.target.value = "";
+            }}
+            className={`${fieldClass} max-w-52`}
+          >
+            <option value="">Assign topic…</option>
+            {bulkTopicQuickOptions.map((t) => (
+              <option key={t} value={t}>
+                + {t}
+              </option>
+            ))}
+            <option value="__assign__">+ Custom / multiple topics…</option>
+          </select>
           <select
             defaultValue=""
             onChange={(e) => {
@@ -1673,10 +2057,9 @@ function BankPage() {
           <button
             type="button"
             onClick={() => {
-              const targets = questions.filter((q) => selectedSet.has(q.id));
-              const allTagged = targets.every((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG));
+              const allTagged = selectedTargets.every((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG));
               void bulkPatchQuestions(
-                targets.map((q) => ({
+                selectedTargets.map((q) => ({
                   id: q.id,
                   patch: {
                     tags: allTagged
@@ -1691,13 +2074,13 @@ function BankPage() {
                 allTagged ? "Removed Unique tag from selected questions." : "Tagged selected questions as Unique.",
               );
             }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             <Gem className="size-4" /> Tag Unique
           </button>
           <button
             onClick={() => setModalAction({ kind: "retagChapter", ids: selected })}
-            className="rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+            className="whitespace-nowrap rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
           >
             Re-tag chapter
           </button>
@@ -1708,16 +2091,17 @@ function BankPage() {
               const pickedSource = e.target.value;
               if (!pickedSource) return;
               if (pickedSource === "__custom__") {
-                setAssigningTargets(questions.filter((q) => selectedSet.has(q.id)));
+                setAssigningTargets(selectedTargets);
               } else {
-                const targets = questions.filter((q) => selectedSet.has(q.id));
                 void bulkPatchQuestions(
-                  targets.map((q) => ({
+                  selectedTargets.map((q) => ({
                     id: q.id,
                     patch: { source: formatSourceList([...sourceList(q.source), pickedSource]) },
                   })),
                 );
-                toast.success(`Added book / source “${pickedSource}” to ${targets.length} question${targets.length === 1 ? "" : "s"}.`);
+                toast.success(
+                  `Added book / source “${pickedSource}” to ${selectedTargets.length} question${selectedTargets.length === 1 ? "" : "s"}.`,
+                );
               }
               e.target.value = "";
             }}
@@ -1733,10 +2117,10 @@ function BankPage() {
           </select>
           <button
             type="button"
-            onClick={() => setAssigningTargets(questions.filter((q) => selectedSet.has(q.id)))}
-            className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted"
+            onClick={() => setAssigningTargets(selectedTargets)}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-primary/40 bg-card px-3 py-2 font-medium text-primary hover:bg-muted"
           >
-            <Layers className="size-4" /> Assign class / course / year / book
+            <Layers className="size-4" /> Assign class / subject / topic / scope
           </button>
           <button
             onClick={() => addManyToWorksheet(questions.filter((q) => selectedSet.has(q.id)))}
@@ -1826,9 +2210,7 @@ function BankPage() {
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-12 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" /> Loading questions…
-        </div>
+        <QuestionBankSkeleton />
       ) : questions.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
           <h2 className="font-display text-lg font-bold">Nothing here yet</h2>
@@ -1867,7 +2249,7 @@ function BankPage() {
                   <button
                     key={cls}
                     type="button"
-                    onClick={() => set({ classLevel: cls })}
+                    onClick={() => set({ classLevel: [cls] })}
                     className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
                   >
                     {cls} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
@@ -1883,7 +2265,7 @@ function BankPage() {
                   <button
                     key={sub}
                     type="button"
-                    onClick={() => set({ subject: sub })}
+                    onClick={() => set({ subject: [sub] })}
                     className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5"
                   >
                     {sub} <span className="ml-1 text-xs text-muted-foreground">({count})</span>
@@ -1985,6 +2367,27 @@ function BankPage() {
               >
                 Missing answer ({stats.noAnswerCount})
               </button>
+              <button
+                type="button"
+                onClick={() => set({ topic: [NO_TOPIC] })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium tabular-nums hover:border-primary hover:bg-primary/5"
+              >
+                Missing topic ({stats.noTopicCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ chapter: NO_CHAPTER })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium tabular-nums hover:border-primary hover:bg-primary/5"
+              >
+                Missing chapter ({stats.noChapterCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ missingMetaOnly: true })}
+                className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm font-medium tabular-nums text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+              >
+                Missing metadata ({stats.missingMetaCount})
+              </button>
               {stats.latestBatchId && (
                 <button
                   type="button"
@@ -2058,8 +2461,8 @@ function BankPage() {
           <MarkdownImportDialog
             defaults={{
               board: board === "All" ? "CBSE" : board,
-              classLevel: classLevel === "All" ? "" : classLevel,
-              subject: subject === "All" ? "" : subject,
+              classLevel: formatClassList(realSelectedClasses),
+              subject: realSelectedSubjects[0] ?? "",
             }}
             onClose={() => setImportOpen(false)}
             onImported={(b) => {
@@ -2074,8 +2477,8 @@ function BankPage() {
           <AutoSelectDialog
             defaults={{
               board,
-              classLevel: classLevel === "All" ? "" : classLevel,
-              subject: subject === "All" ? "" : subject,
+              classLevel: realSelectedClasses[0] ?? "",
+              subject: realSelectedSubjects[0] ?? "",
             }}
             onClose={() => setAutoOpen(false)}
           />
@@ -2085,8 +2488,8 @@ function BankPage() {
         <ChapterManager
           initial={{
             board: board === "All" ? "CBSE" : board,
-            classLevel: classLevel === "All" ? "Class 10" : classLevel,
-            subject: subject === "All" ? "Mathematics" : subject,
+            classLevel: realSelectedClasses[0] ?? "Class 10",
+            subject: realSelectedSubjects[0] ?? "Mathematics",
           }}
           questions={questions}
           canEdit={allowDelete}
@@ -2097,6 +2500,8 @@ function BankPage() {
         <EditDialog
           question={editing}
           extraBoards={boardOptions}
+          extraSubjects={subjectOptions}
+          extraTopics={allBankTopics}
           extraSources={sourceOptions}
           existingYears={years.filter((y) => y !== NO_YEAR)}
           onClose={() => setEditing(null)}
@@ -2106,6 +2511,8 @@ function BankPage() {
         <AssignScopeDialog
           targets={assigningTargets}
           extraBoards={boardOptions}
+          extraSubjects={subjectOptions}
+          extraTopics={allBankTopics}
           extraSources={sourceOptions}
           existingYears={years.filter((y) => y !== NO_YEAR)}
           onClose={() => setAssigningTargets(null)}
@@ -2170,6 +2577,37 @@ function BankPage() {
         </div>
       )}
     </AppShell>
+  );
+}
+
+function QuestionBankSkeleton() {
+  return (
+    <div className="grid gap-4 xl:grid-cols-2" aria-busy="true" aria-label="Loading questions">
+      {Array.from({ length: 6 }).map((_, idx) => (
+        <div
+          key={idx}
+          className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper"
+        >
+          <div className="mb-2 flex items-center gap-2">
+            <div className="size-4 animate-pulse rounded bg-muted" />
+            <div className="h-5 w-16 animate-pulse rounded-full bg-muted" />
+            <div className="h-5 w-14 animate-pulse rounded-full bg-muted" />
+            <div className="h-5 w-24 animate-pulse rounded-full bg-muted" />
+          </div>
+          <div className="mb-3 h-3.5 w-2/3 animate-pulse rounded bg-muted/80" />
+          <div className="space-y-2">
+            <div className="h-4 w-full animate-pulse rounded bg-muted/70" />
+            <div className="h-4 w-5/6 animate-pulse rounded bg-muted/70" />
+            <div className="h-4 w-2/3 animate-pulse rounded bg-muted/50" />
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <div className="h-7 w-20 animate-pulse rounded-md bg-muted/70" />
+            <div className="h-7 w-28 animate-pulse rounded-md bg-muted/70" />
+            <div className="h-7 w-24 animate-pulse rounded-md bg-muted/70" />
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -2362,7 +2800,7 @@ const QuestionCard = memo(function QuestionCard({
 
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         <Action onClick={() => onEdit(item)} icon={Pencil} label="Quick edit" />
-        <Action onClick={() => onAssignScope(item)} icon={Layers} label="Class / Course / Year / Book" />
+        <Action onClick={() => onAssignScope(item)} icon={Layers} label="Class / Subject / Topic / Scope" />
         <Action
           onClick={() => void onSolution(item)}
           icon={busyKind === "solution" ? Loader2 : BrainCircuit}
@@ -2454,42 +2892,290 @@ function Facet({
   );
 }
 
+function MultiFacet({
+  label,
+  selected,
+  onChange,
+  options,
+  missingOption,
+  counts,
+  missingCount,
+}: {
+  label: string;
+  selected: readonly string[];
+  onChange: (next: string[]) => void;
+  options: readonly string[];
+  missingOption?: string | undefined;
+  counts?: ReadonlyMap<string, number> | undefined;
+  missingCount?: number | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setSearch("");
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setSearch("");
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const allOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([...options, ...selected.filter((item) => !missingOption || item !== missingOption)]),
+      ),
+    [options, selected, missingOption],
+  );
+
+  const queryNorm = search.trim().toLowerCase();
+  const visibleOptions = useMemo(
+    () => (queryNorm ? allOptions.filter((o) => o.toLowerCase().includes(queryNorm)) : allOptions),
+    [allOptions, queryNorm],
+  );
+  const showMissing =
+    Boolean(missingOption) && (!queryNorm || missingOption!.toLowerCase().includes(queryNorm));
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const triggerText =
+    selected.length === 0
+      ? `${label}: All`
+      : selected.length === 1
+        ? `${label}: ${selected[0]}`
+        : `${label}: ${selected.length} selected`;
+
+  function toggleValue(val: string) {
+    if (selectedSet.has(val)) {
+      onChange(selected.filter((x) => x !== val));
+    } else {
+      onChange([...selected, val]);
+    }
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => {
+          setOpen((v) => {
+            if (v) setSearch("");
+            return !v;
+          });
+        }}
+        className={`${fieldClass} inline-flex max-w-60 items-center justify-between gap-1.5 whitespace-nowrap ${
+          selected.length > 0 ? "border-primary bg-primary/10 text-primary" : ""
+        }`}
+      >
+        <span className="truncate">{triggerText}</span>
+        <ChevronDown className={`size-3.5 shrink-0 opacity-70 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          aria-label={label}
+          className="absolute left-0 top-full z-40 mt-1.5 w-64 rounded-lg border border-border bg-card p-2 shadow-paper"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-xs">
+            <span className="font-semibold text-muted-foreground">
+              {selected.length > 0 ? `${selected.length} selected` : `All ${label.toLowerCase()}`}
+            </span>
+            <div className="flex items-center gap-2">
+              {allOptions.length > 0 && selected.length < allOptions.length && (
+                <button
+                  type="button"
+                  onClick={() => onChange(allOptions)}
+                  className="font-medium text-primary hover:underline"
+                >
+                  Select all
+                </button>
+              )}
+              {selected.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="font-medium text-muted-foreground hover:text-foreground hover:underline"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          {allOptions.length + (missingOption ? 1 : 0) > 7 && (
+            <div className="relative mb-1.5">
+              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`Filter ${label.toLowerCase()}…`}
+                className="h-7 w-full rounded border border-input bg-background pl-7 pr-6 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="max-h-60 space-y-0.5 overflow-auto">
+            {visibleOptions.length === 0 && !showMissing ? (
+              <p className="px-2 py-3 text-center text-xs text-muted-foreground">No matching {label.toLowerCase()}</p>
+            ) : (
+              visibleOptions.map((opt) => {
+                const checked = selectedSet.has(opt);
+                const cnt = counts?.get(opt);
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="option"
+                    aria-selected={checked}
+                    onClick={() => toggleValue(opt)}
+                    className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                      checked ? "bg-primary/10 font-medium text-primary" : "text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`flex size-3.5 shrink-0 items-center justify-center rounded border ${
+                          checked ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"
+                        }`}
+                      >
+                        {checked && <Check className="size-2.5" />}
+                      </span>
+                      <span className="truncate">{opt}</span>
+                    </span>
+                    {cnt !== undefined && (
+                      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{cnt}</span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+
+            {showMissing && missingOption && (
+              <div className={visibleOptions.length > 0 ? "mt-1 border-t border-border pt-1" : ""}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selectedSet.has(missingOption)}
+                  onClick={() => toggleValue(missingOption)}
+                  className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                    selectedSet.has(missingOption)
+                      ? "bg-primary/10 font-medium text-primary"
+                      : "text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`flex size-3.5 shrink-0 items-center justify-center rounded border ${
+                        selectedSet.has(missingOption)
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input bg-background"
+                      }`}
+                    >
+                      {selectedSet.has(missingOption) && <Check className="size-2.5" />}
+                    </span>
+                    <span className="truncate">{missingOption}</span>
+                  </span>
+                  {missingCount !== undefined && (
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{missingCount}</span>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const DEFAULT_YEARS = ["2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018"] as const;
 
 function AssignScopeDialog({
   targets,
   extraBoards,
+  extraSubjects,
+  extraTopics,
   extraSources,
   existingYears,
   onClose,
 }: {
   targets: Question[];
   extraBoards: readonly string[];
+  extraSubjects: readonly string[];
+  extraTopics: readonly string[];
   extraSources: readonly string[];
   existingYears: readonly string[];
   onClose: () => void;
 }) {
+  const custom = useCustomChapters();
   const single = targets.length === 1 ? targets[0]! : null;
   const [classMode, setClassMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [subjectMode, setSubjectMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [chapterMode, setChapterMode] = useState<"keep" | "set" | "clear">(single ? "set" : "keep");
+  const [topicMode, setTopicMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [boardMode, setBoardMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [yearMode, setYearMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [sourceMode, setSourceMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() =>
     single ? classList(single.classLevel) : [],
   );
-  const [selectedBoards, setSelectedBoards] = useState<string[]>(() =>
-    single ? boardList(single.board) : [],
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(() =>
+    single ? subjectList(single.subject) : [],
   );
-  const [selectedYears, setSelectedYears] = useState<string[]>(() =>
-    single ? yearList(single.year) : [],
-  );
-  const [selectedSources, setSelectedSources] = useState<string[]>(() =>
-    single ? sourceList(single.source) : [],
-  );
+  const [chapterInput, setChapterInput] = useState<string>(() => (single ? single.chapter : ""));
+  const [selectedTopics, setSelectedTopics] = useState<string[]>(() => (single ? topicList(single.topic) : []));
+  const [selectedBoards, setSelectedBoards] = useState<string[]>(() => (single ? boardList(single.board) : []));
+  const [selectedYears, setSelectedYears] = useState<string[]>(() => (single ? yearList(single.year) : []));
+  const [selectedSources, setSelectedSources] = useState<string[]>(() => (single ? sourceList(single.source) : []));
+
+  const [customSubject, setCustomSubject] = useState("");
+  const [customTopic, setCustomTopic] = useState("");
   const [customBoard, setCustomBoard] = useState("");
   const [customYear, setCustomYear] = useState("");
   const [customSource, setCustomSource] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const allSubjects = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...SUBJECTS,
+          ...extraSubjects,
+          ...targets.flatMap((t) => subjectList(t.subject)),
+          ...selectedSubjects,
+        ]),
+      ),
+    [extraSubjects, targets, selectedSubjects],
+  );
 
   const allBoards = useMemo(
     () =>
@@ -2530,9 +3216,94 @@ function AssignScopeDialog({
     [extraSources, targets, selectedSources],
   );
 
+  const scopeBoards = useMemo(
+    () =>
+      selectedBoards.length > 0
+        ? selectedBoards
+        : Array.from(new Set(targets.flatMap((t) => boardList(t.board)))),
+    [selectedBoards, targets],
+  );
+  const scopeClasses = useMemo(
+    () =>
+      selectedClasses.length > 0
+        ? selectedClasses
+        : Array.from(new Set(targets.flatMap((t) => classList(t.classLevel)))),
+    [selectedClasses, targets],
+  );
+  const scopeSubjects = useMemo(
+    () =>
+      selectedSubjects.length > 0
+        ? selectedSubjects
+        : Array.from(new Set(targets.flatMap((t) => subjectList(t.subject)))),
+    [selectedSubjects, targets],
+  );
+
+  const syllabusChapterSuggestions = useMemo(
+    () =>
+      chaptersFor(
+        formatBoardList(scopeBoards) || "CBSE",
+        formatClassList(scopeClasses),
+        formatSubjectList(scopeSubjects),
+        custom,
+      ),
+    [scopeBoards, scopeClasses, scopeSubjects, custom],
+  );
+
+  const chapterDatalistOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...syllabusChapterSuggestions.map((c) => c.name),
+          ...targets.map((t) => t.chapter.trim()).filter(Boolean),
+        ]),
+      ),
+    [syllabusChapterSuggestions, targets],
+  );
+
+  const topicQuickSuggestions = useMemo(() => {
+    const out = new Set<string>();
+    const activeChapters =
+      chapterMode === "set" && chapterInput.trim()
+        ? [chapterInput.trim()]
+        : Array.from(new Set(targets.map((t) => t.chapter.trim()).filter(Boolean)));
+    for (const chapName of activeChapters) {
+      const matched = matchChapter(chapName, null, syllabusChapterSuggestions);
+      if (matched) {
+        for (const tp of matched.topics) out.add(tp);
+      }
+    }
+    for (const t of targets) {
+      for (const tp of topicList(t.topic)) out.add(tp);
+    }
+    for (const tp of selectedTopics) out.add(tp);
+    return Array.from(out);
+  }, [chapterMode, chapterInput, targets, syllabusChapterSuggestions, selectedTopics]);
+
+  const topicDatalistOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...topicQuickSuggestions,
+          ...syllabusChapterSuggestions.flatMap((c) => c.topics),
+          ...extraTopics,
+        ]),
+      ),
+    [topicQuickSuggestions, syllabusChapterSuggestions, extraTopics],
+  );
+
   function toggleClass(cls: string) {
     setSelectedClasses((prev) => (prev.includes(cls) ? prev.filter((x) => x !== cls) : [...prev, cls]));
     if (!single && classMode === "keep") setClassMode("add");
+  }
+
+  function toggleSubject(sub: string) {
+    setSelectedSubjects((prev) => (prev.includes(sub) ? prev.filter((x) => x !== sub) : [...prev, sub]));
+    if (!single && subjectMode === "keep") setSubjectMode("add");
+  }
+
+  function toggleTopic(tp: string) {
+    setSelectedTopics((prev) => (prev.includes(tp) ? prev.filter((x) => x !== tp) : [...prev, tp]));
+    if (!single && topicMode === "keep") setTopicMode("add");
   }
 
   function toggleBoard(b: string) {
@@ -2548,6 +3319,22 @@ function AssignScopeDialog({
   function toggleSource(s: string) {
     setSelectedSources((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
     if (!single && sourceMode === "keep") setSourceMode("add");
+  }
+
+  function addCustomSubjects() {
+    const parsed = subjectList(customSubject);
+    if (!parsed.length) return;
+    setSelectedSubjects((prev) => subjectList([...prev, ...parsed].join(", ")));
+    if (!single && subjectMode === "keep") setSubjectMode("add");
+    setCustomSubject("");
+  }
+
+  function addCustomTopics() {
+    const parsed = topicList(customTopic);
+    if (!parsed.length) return;
+    setSelectedTopics((prev) => topicList([...prev, ...parsed].join("; ")));
+    if (!single && topicMode === "keep") setTopicMode("add");
+    setCustomTopic("");
   }
 
   function addCustomCourse() {
@@ -2577,27 +3364,68 @@ function AssignScopeDialog({
   }
 
   async function apply() {
-    if (classMode !== "keep" && selectedClasses.length === 0) {
-      toast.error("Select at least one class or choose No change.");
-      return;
-    }
-    if (boardMode !== "keep" && selectedBoards.length === 0) {
-      toast.error("Select at least one course/board or choose No change.");
-      return;
-    }
-    if (yearMode === "add" && selectedYears.length === 0) {
-      toast.error("Select at least one year to add or choose No change.");
-      return;
-    }
+    const nextSelectedSubjects = customSubject.trim()
+      ? subjectList([...selectedSubjects, ...subjectList(customSubject)].join(", "))
+      : selectedSubjects;
+    const effectiveSubjectMode = !single && subjectMode === "keep" && customSubject.trim() ? "add" : subjectMode;
+
+    const nextSelectedTopics = customTopic.trim()
+      ? topicList([...selectedTopics, ...topicList(customTopic)].join("; "))
+      : selectedTopics;
+    const effectiveTopicMode = !single && topicMode === "keep" && customTopic.trim() ? "add" : topicMode;
+
+    const nextSelectedBoards = customBoard.trim()
+      ? boardList([...selectedBoards, customBoard.trim()].join(", "))
+      : selectedBoards;
+    const effectiveBoardMode = !single && boardMode === "keep" && customBoard.trim() ? "add" : boardMode;
+
+    const nextSelectedYears = customYear.trim()
+      ? yearList([...selectedYears, ...yearList(customYear)].join(", "))
+      : selectedYears;
+    const effectiveYearMode = !single && yearMode === "keep" && customYear.trim() ? "add" : yearMode;
+
     const nextSelectedSources = customSource.trim()
       ? sourceList([...selectedSources, ...sourceList(customSource)].join(", "))
       : selectedSources;
     const effectiveSourceMode = !single && sourceMode === "keep" && customSource.trim() ? "add" : sourceMode;
+
+    if (classMode !== "keep" && selectedClasses.length === 0) {
+      toast.error("Select at least one class or choose No change.");
+      return;
+    }
+    if (effectiveSubjectMode !== "keep" && nextSelectedSubjects.length === 0) {
+      toast.error("Select at least one subject or choose No change.");
+      return;
+    }
+    if (chapterMode === "set" && !chapterInput.trim()) {
+      toast.error("Enter a chapter name or choose No change.");
+      return;
+    }
+    if (effectiveTopicMode === "add" && nextSelectedTopics.length === 0) {
+      toast.error("Select or enter at least one topic to add, or choose No change.");
+      return;
+    }
+    if (effectiveBoardMode !== "keep" && nextSelectedBoards.length === 0) {
+      toast.error("Select at least one course/board or choose No change.");
+      return;
+    }
+    if (effectiveYearMode === "add" && nextSelectedYears.length === 0) {
+      toast.error("Select at least one year to add or choose No change.");
+      return;
+    }
     if (effectiveSourceMode === "add" && nextSelectedSources.length === 0) {
       toast.error("Select or enter at least one book/source to add, or choose No change.");
       return;
     }
-    if (classMode === "keep" && boardMode === "keep" && yearMode === "keep" && effectiveSourceMode === "keep") {
+    if (
+      classMode === "keep" &&
+      effectiveSubjectMode === "keep" &&
+      chapterMode === "keep" &&
+      effectiveTopicMode === "keep" &&
+      effectiveBoardMode === "keep" &&
+      effectiveYearMode === "keep" &&
+      effectiveSourceMode === "keep"
+    ) {
       onClose();
       return;
     }
@@ -2609,24 +3437,67 @@ function AssignScopeDialog({
 
       for (const q of targets) {
         const patch: Partial<Question> = {};
-        if (classMode !== "keep") {
-          patch.classLevel =
-            classMode === "replace"
+        const nextClass =
+          classMode === "keep"
+            ? q.classLevel
+            : classMode === "replace"
               ? formatClassList(selectedClasses)
               : formatClassList([...classList(q.classLevel), ...selectedClasses]);
+        if (classMode !== "keep") patch.classLevel = nextClass;
+
+        const nextSubject =
+          effectiveSubjectMode === "keep"
+            ? q.subject
+            : effectiveSubjectMode === "replace"
+              ? formatSubjectList(nextSelectedSubjects)
+              : formatSubjectList([...subjectList(q.subject), ...nextSelectedSubjects]);
+        if (effectiveSubjectMode !== "keep") patch.subject = nextSubject;
+
+        const nextBoard =
+          effectiveBoardMode === "keep"
+            ? q.board
+            : effectiveBoardMode === "replace"
+              ? formatBoardList(nextSelectedBoards)
+              : formatBoardList([...boardList(q.board), ...nextSelectedBoards]);
+        if (effectiveBoardMode !== "keep") patch.board = nextBoard;
+
+        if (chapterMode === "clear") {
+          patch.chapter = "";
+          patch.chapterKey = "";
+        } else if (chapterMode === "set") {
+          const cleanChap = chapterInput.trim();
+          const matched = matchChapter(cleanChap, null, chaptersFor(nextBoard || "CBSE", nextClass, nextSubject, custom));
+          patch.chapter = matched?.name ?? cleanChap;
+          patch.chapterKey = matched?.key ?? "";
+        } else if (
+          (classMode !== "keep" || effectiveSubjectMode !== "keep" || effectiveBoardMode !== "keep") &&
+          q.chapter.trim()
+        ) {
+          const matched = matchChapter(
+            q.chapter,
+            null,
+            chaptersFor(nextBoard || "CBSE", nextClass, nextSubject, custom),
+          );
+          if (matched && matched.key !== (q.chapterKey ?? "")) {
+            patch.chapterKey = matched.key;
+          }
         }
-        if (boardMode !== "keep") {
-          patch.board =
-            boardMode === "replace"
-              ? formatBoardList(selectedBoards)
-              : formatBoardList([...boardList(q.board), ...selectedBoards]);
+
+        if (effectiveTopicMode !== "keep") {
+          const nextTopic =
+            effectiveTopicMode === "replace"
+              ? formatTopicList(nextSelectedTopics)
+              : formatTopicList([...topicList(q.topic), ...nextSelectedTopics]);
+          patch.topic = nextTopic || undefined;
         }
-        if (yearMode !== "keep") {
+
+        if (effectiveYearMode !== "keep") {
           patch.year =
-            yearMode === "replace"
-              ? formatYearList(selectedYears)
-              : mergeYearLists(q.year, formatYearList(selectedYears));
+            effectiveYearMode === "replace"
+              ? formatYearList(nextSelectedYears)
+              : mergeYearLists(q.year, formatYearList(nextSelectedYears));
         }
+
         if (effectiveSourceMode !== "keep") {
           const nextSource =
             effectiveSourceMode === "replace"
@@ -2634,11 +3505,18 @@ function AssignScopeDialog({
               : formatSourceList([...sourceList(q.source), ...nextSelectedSources]);
           patch.source = nextSource || undefined;
         }
+
         if (Object.keys(patch).length > 0) {
-          undoPatches.push({
-            id: q.id,
-            patch: { classLevel: q.classLevel, board: q.board, year: q.year, source: q.source },
-          });
+          const undoPatch: Partial<Question> = {};
+          if ("classLevel" in patch) undoPatch.classLevel = q.classLevel;
+          if ("subject" in patch) undoPatch.subject = q.subject;
+          if ("chapter" in patch) undoPatch.chapter = q.chapter;
+          if ("chapterKey" in patch) undoPatch.chapterKey = q.chapterKey ?? "";
+          if ("topic" in patch) undoPatch.topic = q.topic;
+          if ("board" in patch) undoPatch.board = q.board;
+          if ("year" in patch) undoPatch.year = q.year;
+          if ("source" in patch) undoPatch.source = q.source;
+          undoPatches.push({ id: q.id, patch: undoPatch });
           patches.push({ id: q.id, patch });
         }
       }
@@ -2646,7 +3524,7 @@ function AssignScopeDialog({
       const count = await bulkPatchQuestions(patches);
       onClose();
       toast.success(
-        `Updated class / course / year / book on ${count} question${count === 1 ? "" : "s"}.`,
+        `Updated metadata on ${count} question${count === 1 ? "" : "s"}.`,
         undoPatches.length
           ? {
               action: {
@@ -2667,16 +3545,16 @@ function AssignScopeDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
       role="dialog"
-      aria-label="Assign classes, courses, years and books"
+      aria-label="Assign classes, subjects, chapters, topics and scope"
     >
-      <div className="max-h-[88vh] w-full max-w-xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
+      <div className="max-h-[88vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-card p-5 shadow-paper">
         <h2 className="font-display text-lg font-bold">
-          Assign classes, courses, years &amp; books ({targets.length}{" "}
+          Assign classes, subjects, chapters, topics &amp; scope ({targets.length}{" "}
           {targets.length === 1 ? "question" : "questions"})
         </h2>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          A question can belong to multiple classes, exams, years, and books (such as RD Sharma, ML Aggarwal, CBSE,
-          ICSE) and will appear under every assigned filter.
+          Questions can belong to multiple classes, subjects, topics, exams, years, and books and will match every
+          assigned filter.
         </p>
 
         <div className="mt-4 space-y-4">
@@ -2728,6 +3606,214 @@ function AssignScopeDialog({
                 );
               })}
             </div>
+          </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Subjects</span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setSubjectMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        subjectMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allSubjects.map((sub) => {
+                const active = selectedSubjects.includes(sub);
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => toggleSubject(sub)}
+                    aria-pressed={active}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                );
+              })}
+            </div>
+            <form
+              className="mt-2.5 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustomSubjects();
+              }}
+            >
+              <input
+                value={customSubject}
+                onChange={(e) => setCustomSubject(e.target.value)}
+                placeholder="Add custom subject (e.g. Applied Mathematics)…"
+                className={`${fieldClass} h-8 flex-1 px-2.5 py-1 text-xs`}
+              />
+              <button
+                type="submit"
+                disabled={!customSubject.trim()}
+                className="h-8 rounded-md border border-input px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Add subject
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Chapter</span>
+              <div className="flex gap-1 text-xs">
+                {(
+                  single
+                    ? ([
+                        ["set", "Set chapter"],
+                        ["clear", "Clear chapter"],
+                      ] as const)
+                    : ([
+                        ["keep", "No change"],
+                        ["set", "Set chapter"],
+                        ["clear", "Clear chapter"],
+                      ] as const)
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setChapterMode(m)}
+                    className={`rounded px-2 py-1 font-medium transition-colors ${
+                      chapterMode === m
+                        ? "bg-primary text-primary-foreground"
+                        : "border border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {chapterMode !== "clear" && (
+              <div>
+                <input
+                  list="assign-chapter-suggestions"
+                  value={chapterInput}
+                  onChange={(e) => {
+                    setChapterInput(e.target.value);
+                    if (!single && chapterMode === "keep" && e.target.value.trim()) {
+                      setChapterMode("set");
+                    }
+                  }}
+                  placeholder="Type or choose a syllabus chapter…"
+                  className={`${fieldClass} h-8 w-full px-2.5 py-1 text-xs`}
+                />
+                <datalist id="assign-chapter-suggestions">
+                  {chapterDatalistOptions.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Topics</span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add selected"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setTopicMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        topicMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {topicQuickSuggestions.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {topicQuickSuggestions.map((tp) => {
+                  const active = selectedTopics.includes(tp);
+                  return (
+                    <button
+                      key={tp}
+                      type="button"
+                      onClick={() => toggleTopic(tp)}
+                      aria-pressed={active}
+                      className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {tp}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Pick a chapter above for syllabus topic suggestions, or add custom topic(s) below.
+              </p>
+            )}
+            <form
+              className="mt-2.5 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustomTopics();
+              }}
+            >
+              <input
+                list="assign-topic-suggestions"
+                value={customTopic}
+                onChange={(e) => setCustomTopic(e.target.value)}
+                placeholder="Add topic(s), separated by ; for multiple…"
+                className={`${fieldClass} h-8 flex-1 px-2.5 py-1 text-xs`}
+              />
+              <datalist id="assign-topic-suggestions">
+                {topicDatalistOptions.map((tp) => (
+                  <option key={tp} value={tp} />
+                ))}
+              </datalist>
+              <button
+                type="submit"
+                disabled={!customTopic.trim()}
+                className="h-8 rounded-md border border-input px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Add topic
+              </button>
+            </form>
           </section>
 
           <section className="rounded-lg border border-border p-3">
@@ -2969,12 +4055,16 @@ function AssignScopeDialog({
 function EditDialog({
   question,
   extraBoards,
+  extraSubjects,
+  extraTopics,
   extraSources,
   existingYears,
   onClose,
 }: {
   question: Question;
   extraBoards: readonly string[];
+  extraSubjects: readonly string[];
+  extraTopics: readonly string[];
   extraSources: readonly string[];
   existingYears: readonly string[];
   onClose: () => void;
@@ -2982,12 +4072,21 @@ function EditDialog({
   const custom = useCustomChapters();
   const [draft, setDraft] = useState(question);
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() => classList(question.classLevel));
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(() => subjectList(question.subject));
+  const [selectedTopics, setSelectedTopics] = useState<string[]>(() => topicList(question.topic));
   const [selectedBoards, setSelectedBoards] = useState<string[]>(() => boardList(question.board));
   const [selectedYears, setSelectedYears] = useState<string[]>(() => yearList(question.year));
   const [selectedSources, setSelectedSources] = useState<string[]>(() => sourceList(question.source));
+  const [customSubject, setCustomSubject] = useState("");
+  const [customTopic, setCustomTopic] = useState("");
   const [customBoard, setCustomBoard] = useState("");
   const [customYear, setCustomYear] = useState("");
   const [customSource, setCustomSource] = useState("");
+
+  const allSubjects = useMemo(
+    () => Array.from(new Set([...SUBJECTS, ...extraSubjects, ...selectedSubjects])),
+    [extraSubjects, selectedSubjects],
+  );
 
   const allBoards = useMemo(
     () => Array.from(new Set([...BOARDS, ...extraBoards, ...selectedBoards])),
@@ -3009,16 +4108,26 @@ function EditDialog({
       chaptersFor(
         formatBoardList(selectedBoards) || draft.board,
         formatClassList(selectedClasses) || draft.classLevel,
-        draft.subject,
+        formatSubjectList(selectedSubjects) || draft.subject,
         custom,
       ),
-    [selectedBoards, selectedClasses, draft.board, draft.classLevel, draft.subject, custom],
+    [selectedBoards, selectedClasses, selectedSubjects, draft.board, draft.classLevel, draft.subject, custom],
   );
 
   const topicSuggestions = useMemo(() => {
-    const ch = chapterSuggestions.find((c) => c.name === draft.chapter);
-    return ch?.topics ?? [];
-  }, [chapterSuggestions, draft.chapter]);
+    const ch =
+      matchChapter(draft.chapter, null, chapterSuggestions) ??
+      chapterSuggestions.find((c) => c.name === draft.chapter);
+    return Array.from(new Set([...(ch?.topics ?? []), ...selectedTopics]));
+  }, [chapterSuggestions, draft.chapter, selectedTopics]);
+
+  const allTopicDatalist = useMemo(
+    () =>
+      Array.from(
+        new Set([...topicSuggestions, ...chapterSuggestions.flatMap((c) => c.topics), ...extraTopics]),
+      ),
+    [topicSuggestions, chapterSuggestions, extraTopics],
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4">
@@ -3057,6 +4166,50 @@ function EditDialog({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+              Subjects (select one or more, or add custom)
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {allSubjects.map((sub) => {
+                const active = selectedSubjects.includes(sub);
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedSubjects((prev) =>
+                        prev.includes(sub) ? prev.filter((x) => x !== sub) : [...prev, sub],
+                      )
+                    }
+                    className={`rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-input bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                );
+              })}
+              <input
+                value={customSubject}
+                onChange={(e) => setCustomSubject(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customSubject.trim()) {
+                    e.preventDefault();
+                    const parsed = subjectList(customSubject);
+                    if (parsed.length) setSelectedSubjects((prev) => subjectList([...prev, ...parsed].join(", ")));
+                    setCustomSubject("");
+                  }
+                }}
+                placeholder="+ Custom subject"
+                className="h-7 w-32 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+              />
             </div>
           </div>
 
@@ -3191,16 +4344,7 @@ function EditDialog({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <select
-            value={draft.subject}
-            onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-            className={`${fieldClass} w-full`}
-          >
-            {Array.from(new Set([...SUBJECTS, draft.subject].filter(Boolean))).map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <input
               list="edit-chapter-suggestions"
@@ -3215,23 +4359,6 @@ function EditDialog({
               ))}
             </datalist>
           </div>
-          <div>
-            <input
-              list="edit-topic-suggestions"
-              value={draft.topic ?? ""}
-              onChange={(e) => setDraft({ ...draft, topic: e.target.value || undefined })}
-              placeholder="Topic"
-              className={`${fieldClass} w-full`}
-            />
-            <datalist id="edit-topic-suggestions">
-              {topicSuggestions.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
-          </div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-2 gap-3">
           <input
             type="number"
             min={1}
@@ -3248,6 +4375,54 @@ function EditDialog({
               <option key={d}>{d}</option>
             ))}
           </select>
+        </div>
+
+        <div className="mt-3 rounded-lg border border-border p-3">
+          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+            Topics (select one or more, or add custom)
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {topicSuggestions.map((tp) => {
+              const active = selectedTopics.includes(tp);
+              return (
+                <button
+                  key={tp}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setSelectedTopics((prev) => (prev.includes(tp) ? prev.filter((x) => x !== tp) : [...prev, tp]))
+                  }
+                  className={`rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-input bg-background hover:bg-muted"
+                  }`}
+                >
+                  {tp}
+                </button>
+              );
+            })}
+            <input
+              list="edit-topic-suggestions"
+              value={customTopic}
+              onChange={(e) => setCustomTopic(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && customTopic.trim()) {
+                  e.preventDefault();
+                  const parsed = topicList(customTopic);
+                  if (parsed.length) setSelectedTopics((prev) => topicList([...prev, ...parsed].join("; ")));
+                  setCustomTopic("");
+                }
+              }}
+              placeholder="+ Custom topic (use ; for multiple)"
+              className="h-7 min-w-44 flex-1 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/40"
+            />
+            <datalist id="edit-topic-suggestions">
+              {allTopicDatalist.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+          </div>
         </div>
 
         <label className="mt-3 block text-xs font-semibold text-muted-foreground">
@@ -3273,12 +4448,23 @@ function EditDialog({
                 toast.error("Select at least one class.");
                 return;
               }
+              const nextSubjects = customSubject.trim()
+                ? subjectList([...selectedSubjects, ...subjectList(customSubject)].join(", "))
+                : selectedSubjects;
+              if (!nextSubjects.length) {
+                toast.error("Select at least one subject.");
+                return;
+              }
               if (!selectedBoards.length) {
                 toast.error("Select at least one course or board.");
                 return;
               }
               const nextClass = formatClassList(selectedClasses);
+              const nextSubject = formatSubjectList(nextSubjects);
               const nextBoard = formatBoardList(selectedBoards);
+              const nextTopics = customTopic.trim()
+                ? topicList([...selectedTopics, ...topicList(customTopic)].join("; "))
+                : selectedTopics;
               const nextYears = customYear.trim()
                 ? yearList([...selectedYears, ...yearList(customYear)].join(", "))
                 : selectedYears;
@@ -3288,11 +4474,13 @@ function EditDialog({
               const matched = matchChapter(
                 draft.chapter,
                 null,
-                chaptersFor(nextBoard, nextClass, draft.subject, custom),
+                chaptersFor(nextBoard, nextClass, nextSubject, custom),
               );
               updateQuestion(question.id, {
                 ...draft,
                 classLevel: nextClass,
+                subject: nextSubject,
+                topic: formatTopicList(nextTopics) || undefined,
                 board: nextBoard,
                 year: formatYearList(nextYears),
                 source: formatSourceList(nextSources) || undefined,

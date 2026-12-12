@@ -14,6 +14,7 @@ import {
   hasQuestionTag,
   matchesBoardFilter,
   matchesSourceFilter,
+  matchesSubjectFilter,
   normaliseText,
   scaleDistribution,
   timeForMarks,
@@ -111,20 +112,18 @@ export function AutoSelectDialog({
     [bank, favoritesOnly, uniqueTaggedOnly, diffFilter, source, favorites],
   );
 
-  const normSub = subject.trim().toLowerCase();
-
   const yearOptions = useMemo(() => {
     const ys = new Set<string>();
     sourceBank
       .filter(
         (q) =>
           matchesClassFilter(q.classLevel, classLevel) &&
-          q.subject.trim().toLowerCase() === normSub &&
+          matchesSubjectFilter(q.subject, subject) &&
           matchesBoardFilter(q.board, board),
       )
       .forEach((q) => yearList(q.year).forEach((y) => /^\d{4}$/.test(y) && ys.add(y)));
     return [...ys].sort();
-  }, [sourceBank, board, classLevel, normSub]);
+  }, [sourceBank, board, classLevel, subject]);
   const fromIdx = yearFrom ? Math.max(0, yearOptions.indexOf(yearFrom)) : 0;
   const toIdx = yearTo && yearOptions.includes(yearTo) ? yearOptions.indexOf(yearTo) : yearOptions.length - 1;
 
@@ -146,7 +145,7 @@ export function AutoSelectDialog({
     for (const q of sourceBank) {
       if (
         !matchesClassFilter(q.classLevel, classLevel) ||
-        q.subject.trim().toLowerCase() !== normSub ||
+        !matchesSubjectFilter(q.subject, subject) ||
         !matchesBoardFilter(q.board, board)
       ) {
         continue;
@@ -159,7 +158,7 @@ export function AutoSelectDialog({
       if (q.chapter) counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
     }
     return counts;
-  }, [bank, sourceBank, board, classLevel, normSub, excludedIds]);
+  }, [bank, sourceBank, board, classLevel, subject, excludedIds]);
 
   const chapterOptions = useMemo(() => {
     const syl = chaptersFor(board, classLevel, subject, custom)
