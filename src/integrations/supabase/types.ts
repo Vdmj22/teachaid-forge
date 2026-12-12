@@ -578,20 +578,7 @@ export type Database = {
       }
       claim_telegram_upload: { Args: { _chat: number }; Returns: Json }
       create_school: { Args: { _name: string }; Returns: string }
-      find_exact_duplicate_hashes: {
-        Args: { _limit?: number; _school: string }
-        Returns: {
-          dup_hash: string
-          group_count: number
-          question_ids: string[]
-        }[]
-      }
-      get_bank_summary: { Args: { _school: string }; Returns: Json }
       get_school_telegram_code: { Args: { _school: string }; Returns: string }
-      get_school_used_question_ids: {
-        Args: { _school: string }
-        Returns: string[]
-      }
       get_teacher_used_question_ids: {
         Args: { _school: string }
         Returns: string[]
@@ -624,55 +611,6 @@ export type Database = {
           _username?: string
         }
         Returns: Json
-      }
-      search_questions_page: {
-        Args: {
-          _batch?: string
-          _board?: string
-          _chapter?: string
-          _classes?: string[]
-          _cursor_created_at?: string | null
-          _cursor_id?: string | null
-          _difficulty?: string
-          _limit?: number
-          _marks?: string
-          _missing_meta?: boolean
-          _needs_figure?: boolean
-          _no_answer?: boolean
-          _query?: string
-          _qtype?: string
-          _school: string
-          _source?: string
-          _subjects?: string[]
-          _topics?: string[]
-          _year?: string
-        }
-        Returns: {
-          answer: string | null
-          board: string
-          chapter: string
-          chapter_key: string
-          class_level: string
-          content: string
-          created_at: string
-          diagram_mime_type: string | null
-          difficulty: string
-          figure_description: string
-          id: string
-          import_batch: string
-          marks: number
-          options: Json
-          question_type: string
-          solution: string | null
-          source: string
-          subject: string
-          subtopic: string
-          syllabus: string
-          tags: string[]
-          topic: string
-          updated_at: string
-          year: string
-        }[]
       }
     }
     Enums: {
