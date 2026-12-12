@@ -1,5 +1,7 @@
 # Roadmap
 
+- [ ] Verify and fix same-title new-paper overwrites in school and guest saves, including draft switches during pending autosave.
+
 - [x] Verify reported missing parent/logo fields against the live schema; all six fields and logo read/write grants already exist, so the finding is stale.
 - [x] Fix parent multi-class eligibility in both the practice filter and database access check, with regression verification.
 

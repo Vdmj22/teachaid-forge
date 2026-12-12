@@ -68,9 +68,9 @@ function isMissingRpcError(error: { code?: string; message?: string } | null | u
 }
 
 async function fetchSchoolUsedIdsFromServer(schoolId: string): Promise<Set<string>> {
-  const rpcFn = (supabase as unknown as { rpc?: unknown }).rpc;
+  const rpcFn = (supabase as unknown as { rpc?: (name: string, args: { _school: string }) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }> }).rpc;
   if (usedRpcSupported && typeof rpcFn === "function") {
-    const { data, error } = await supabase.rpc("get_school_used_question_ids", { _school: schoolId });
+    const { data, error } = await rpcFn.call(supabase, "get_school_used_question_ids", { _school: schoolId });
     if (!error && Array.isArray(data)) {
       const used = new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0));
       writeSessionUsedCache(schoolId, used);

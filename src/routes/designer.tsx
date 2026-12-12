@@ -67,6 +67,7 @@ import {
 import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type Difficulty, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
+import { paperSaveTarget } from "@/lib/paper-save-target";
 import { supabase } from "@/integrations/supabase/client";
 import { scanPaperDuplicates } from "@/lib/similarity-scan";
 
@@ -200,12 +201,14 @@ function DesignerPage() {
 
   const [activePaperId, setActivePaperId] = useState<string | null>(null);
   const activePaperIdRef = useRef<string | null>(null);
+  const paperSessionRef = useRef(0);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isTeacher = school.role === "teacher";
   const lockedPaper = isTeacher && Boolean(activePaperId);
 
   function setActivePaper(id: string | null) {
+    paperSessionRef.current += 1;
     activePaperIdRef.current = id;
     setActivePaperId(id);
   }
@@ -248,7 +251,9 @@ function DesignerPage() {
   }
 
   function writePaper(silent: boolean): Promise<void> {
+    const session = paperSessionRef.current;
     const run = async () => {
+      if (session !== paperSessionRef.current) return;
       if (school.role === "parent") return;
       const title = worksheet.config.examTitle || "Untitled paper";
       const summary = worksheetSummary(
@@ -264,12 +269,7 @@ function DesignerPage() {
 
       // Guest localStorage persistence (per AGENTS.md)
       if (!school.school || !school.user) {
-        let currentId = activePaperIdRef.current;
-        if (!currentId) {
-          const existing = savedPapers.find((p) => p.title.trim().toLowerCase() === title.trim().toLowerCase());
-          if (existing) currentId = existing.id;
-          else currentId = crypto.randomUUID();
-        }
+        const { id: currentId } = paperSaveTarget(activePaperIdRef.current, () => crypto.randomUUID());
         const entry: SavedPaper = {
           id: currentId,
           title,
@@ -286,25 +286,14 @@ function DesignerPage() {
           }
           return next;
         });
-        setActivePaper(currentId);
+        activePaperIdRef.current = currentId;
+        setActivePaperId(currentId);
         notifySavedPapersChanged();
         if (!silent) toast.success(`"${title}" saved on this device.`);
         return;
       }
 
-      let currentId = activePaperIdRef.current;
-      if (!currentId && school.school) {
-        const { data: found } = await supabase
-          .from("saved_papers")
-          .select("id")
-          .eq("school_id", school.school.id)
-          .eq("created_by", school.user.id)
-          .ilike("title", title)
-          .limit(1);
-        if (found && found.length > 0 && found[0]) {
-          currentId = found[0].id;
-        }
-      }
+      const { id: currentId, isNew } = paperSaveTarget(activePaperIdRef.current, () => crypto.randomUUID());
 
       const payload = {
         title,
@@ -313,7 +302,7 @@ function DesignerPage() {
         sections: worksheet.sections,
       };
       let savedEntry: SavedPaper | undefined;
-      if (currentId) {
+      if (!isNew) {
         const { data, error } = await supabase
           .from("saved_papers")
           .update(payload as never)
@@ -325,14 +314,17 @@ function DesignerPage() {
       } else {
         const { data, error } = await supabase
           .from("saved_papers")
-          .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
+          .insert({ ...payload, id: currentId, school_id: school.school.id, created_by: school.user.id } as never)
           .select("id, title, config, sections, created_by, created_at")
           .single();
         if (error) throw error;
         savedEntry = mapRows([data])[0];
       }
       if (savedEntry) {
-        setActivePaper(savedEntry.id);
+        if (session === paperSessionRef.current) {
+          activePaperIdRef.current = savedEntry.id;
+          setActivePaperId(savedEntry.id);
+        }
         setSavedPapers((prev) => [savedEntry, ...prev.filter((p) => p.id !== savedEntry.id)]);
       }
       notifySavedPapersChanged();
