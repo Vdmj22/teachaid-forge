@@ -55,9 +55,15 @@ async function fetchMemberRow(userId: string) {
     .eq("user_id", userId)
     .maybeSingle();
   if (!fullQuery.error) return fullQuery.data;
+  const noJoinCode = await supabase
+    .from("school_members")
+    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used, schools(id, name, logo_data_url)")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!noJoinCode.error) return noJoinCode.data;
   const fallback = await supabase
     .from("school_members")
-    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name, join_code)")
+    .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, schools(id, name)")
     .eq("user_id", userId)
     .maybeSingle();
   return fallback.data;
@@ -158,12 +164,12 @@ async function runRefreshSchool() {
     }
     if (epoch !== refreshEpoch) return;
 
-    const s = member?.schools as { id: string; name: string; join_code: string; logo_data_url?: string | null } | null | undefined;
+    const s = member?.schools as { id: string; name: string; join_code?: string; logo_data_url?: string | null } | null | undefined;
     const active = !!member && member.status === "active";
     const request = member && !active
       ? { status: (member.status === "rejected" ? "rejected" : "pending") as "pending" | "rejected", schoolName: s?.name ?? "your school", role: member.role as SchoolRole, subjects: member.subjects ?? [] }
       : null;
-    const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code, logoDataUrl: s.logo_data_url ?? null } : null;
+    const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code ?? "", logoDataUrl: s.logo_data_url ?? null } : null;
     const role = school ? (member!.role as SchoolRole) : null;
     const extended = member as {
       assigned_class?: string;

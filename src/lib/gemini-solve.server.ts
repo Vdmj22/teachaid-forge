@@ -1,5 +1,6 @@
 // Solves questions with the school's own Gemini key, so no Lovable AI credits are used.
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { buildSolutionUserPrompt, GEMINI_SOLVE_SYSTEM_INSTRUCTION } from "./ai-prompt-safety";
 import { getGeminiApiKeys, isInvalidKeyError } from "./gemini-keys.server";
 
 const MODELS = [
@@ -12,11 +13,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function geminiSolve(q: { content: string; options?: string[]; subject: string; classLevel: string; marks: number }) {
   const keys = getGeminiApiKeys();
   if (!keys.length) throw new Error("Gemini key is not set up yet.");
-  const prompt = `You are a CBSE ${q.classLevel} ${q.subject} examiner. Write the marking-scheme solution for this ${q.marks}-mark question.
-Rules: number each step; show formulas, substitutions and units; use $...$ LaTeX for maths (\\dfrac for fractions); end with "Final answer: ...". For an MCQ, start with the correct option letter like "(b)" and give a short reason. Keep the solution clear and concise. Return only the solution text.
-
-Question:
-${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
+  const prompt = buildSolutionUserPrompt(q);
   const errors: string[] = [];
   for (let keyIdx = 0; keyIdx < keys.length; keyIdx++) {
     const ai = new GoogleGenAI({
@@ -29,8 +26,13 @@ ${q.content}${q.options?.length ? `\nOptions:\n${q.options.join("\n")}` : ""}`;
         try {
           const config =
             model.mode === "gemini4"
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
-              : {};
+              ? {
+                  systemInstruction: GEMINI_SOLVE_SYSTEM_INSTRUCTION,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+                }
+              : {
+                  systemInstruction: GEMINI_SOLVE_SYSTEM_INSTRUCTION,
+                };
           const response = await ai.models.generateContent({
             model: model.id,
             contents: prompt,

@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   session: null as Record<string, unknown> | null,
   files: [] as Array<{ file_id: string; mime_type: string; file_size: number; message_id: number }>,
   questions: [] as Array<Record<string, unknown>>,
+  questionUpdates: [] as Array<Record<string, unknown>>,
   bank: [] as Array<Record<string, unknown>>,
   replies: [] as string[],
   inferenceCalls: 0,
@@ -28,6 +29,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
       }
       if (table === "telegram_session_files") data = [...state.files].sort((a, b) => a.message_id - b.message_id);
       if (table === "questions" && operation === "insert") state.questions.push(...payload as Array<Record<string, unknown>>);
+      if (table === "questions" && operation === "update") state.questionUpdates.push(payload as Record<string, unknown>);
       if (table === "questions" && operation === "read") {
         data = rangeSlice ? state.bank.slice(rangeSlice[0], rangeSlice[1] + 1) : state.bank;
       }
@@ -101,6 +103,35 @@ describe("Telegram album import end to end", () => {
     await handler({ request: new Request("http://localhost/api/public/telegram/webhook", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secret }, body: JSON.stringify({ message: { chat: { id: 123 }, text: "/done" } }) }) });
     expect(state.questions).toHaveLength(1);
     expect(state.questions[0]?.["options"]).toEqual(["4", "5"]);
+    expect(state.questionUpdates).toHaveLength(0);
+    expect(state.session["skipped_count"]).toBe(1);
+    expect(state.session["status"]).toBe("completed");
+  });
+  it("never updates existing bank questions even when a duplicate arrives with a different year", async () => {
+    state.session = { id: "test-session", school_id: "test-school", chat_id: 123, status: "awaiting_upload", course: "CBSE", class_level: "Class 10", subject: "Mathematics", semester: "", input_text: "", file_id: null, file_mime: null };
+    state.files = [{ file_id: "page-one", mime_type: "image/jpeg", file_size: 3, message_id: 1 }];
+    state.questions = []; state.questionUpdates = []; state.replies = []; state.inferenceCalls = 0;
+    const content = "Prove that $\\sqrt{2}$ is irrational.";
+    state.bank = [{ id: "existing-q1", year: "2024", content, options: [], class_level: "Class 10", subject: "Mathematics", board: "CBSE", chapter: "Real Numbers", marks: 3, question_type: "Short Answer", figure_description: "", diagram_data_url: null }];
+    vi.stubEnv("TELEGRAM_API_KEY", "test-connection");
+    vi.stubEnv("GEMINI_API_KEY_NEW", "test-gemini");
+    vi.stubEnv("LOVABLE_API_KEY", "test-gateway");
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
+      if (url.endsWith("/sendMessage")) { state.replies.push(String(body["text"])); return Response.json({ ok: true }); }
+      if (url.endsWith("/getFile")) return Response.json({ result: { file_path: "page.jpg", file_size: 3 } });
+      if (url.includes("/file/")) return new Response(new Uint8Array([1, 2, 3]));
+      if (url.includes("generativelanguage.googleapis.com")) return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({ sourceQuestionCount: 1, questions: [
+        { content, options: [], chapter: "Real Numbers", questionType: "Short Answer", marks: 3, year: "2099", answer: "Proof" },
+      ] }) }] } }] });
+      throw new Error(`Unexpected test request: ${url}`);
+    }));
+    const handler = (Route as unknown as { server: { handlers: { POST: (args: { request: Request }) => Promise<Response> } } }).server.handlers.POST;
+    const secret = createHash("sha256").update("telegram-webhook:test-connection").digest("base64url");
+    await handler({ request: new Request("http://localhost/api/public/telegram/webhook", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secret }, body: JSON.stringify({ message: { chat: { id: 123 }, text: "/done" } }) }) });
+    expect(state.questionUpdates).toHaveLength(0);
+    expect(state.questions).toHaveLength(0);
     expect(state.session["skipped_count"]).toBe(1);
     expect(state.session["status"]).toBe("completed");
   });

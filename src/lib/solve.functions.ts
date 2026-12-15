@@ -15,10 +15,12 @@ export const solveQuestionFree = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
-    const [{ geminiSolve }, { enforceRateLimit }] = await Promise.all([
+    const [{ geminiSolve }, { enforceRateLimit }, { requireActiveStaff }] = await Promise.all([
       import("./gemini-solve.server"),
       import("./rate-limit.server"),
+      import("./staff-auth.server"),
     ]);
+    await requireActiveStaff(context.userId, "staff");
     enforceRateLimit("ai:solve-free", 60, 10 * 60_000, context.userId);
     return geminiSolve(data);
   });

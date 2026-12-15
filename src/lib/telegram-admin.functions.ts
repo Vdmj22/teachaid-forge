@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { resolveTrustedAppOrigin } from "./telegram-origin";
 
 export interface TelegramBotStatus {
   configured: boolean;
@@ -17,22 +17,6 @@ export interface TelegramBotStatus {
 const SchoolInput = z.object({
   schoolId: z.string().min(1).max(120),
 });
-
-function resolveAppOrigin(): string {
-  const fromEnv = process.env["APP_URL"]?.trim();
-  if (fromEnv && /^https?:\/\//i.test(fromEnv)) {
-    return fromEnv.replace(/\/+$/, "");
-  }
-  const req = getRequest();
-  if (req) {
-    const proto = (req.headers.get("x-forwarded-proto") || "https").split(",")[0]!.trim();
-    const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0]!.trim();
-    if (host && /^[a-zA-Z0-9.:-]+$/.test(host)) {
-      return `${proto === "http" ? "http" : "https"}://${host}`;
-    }
-  }
-  return "";
-}
 
 async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmin: boolean): Promise<{
   status: TelegramBotStatus;
@@ -51,15 +35,16 @@ async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmi
     .eq("status", "active")
     .maybeSingle();
 
-  if (memberErr || !membership) {
-    throw new Error("Only active school members can access Telegram bot status.");
+  if (memberErr || !membership || (membership.role !== "admin" && membership.role !== "teacher")) {
+    throw new Error("Only active school staff can access Telegram bot status.");
   }
-  if (requireAdmin && membership.role !== "admin") {
+  const isAdmin = membership.role === "admin";
+  if (requireAdmin && !isAdmin) {
     throw new Error("Only school admins can update Telegram webhook settings.");
   }
 
-  const origin = resolveAppOrigin();
-  const expectedWebhookUrl = origin ? `${origin}/api/public/telegram/webhook` : "/api/public/telegram/webhook";
+  const origin = resolveTrustedAppOrigin();
+  const expectedWebhookUrl = origin ? `${origin}/api/public/telegram/webhook` : "";
   const transport = resolveTelegramTransport();
 
   if (!transport) {
@@ -71,7 +56,7 @@ async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmi
         botUsername: null,
         botFirstName: null,
         webhookUrl: null,
-        expectedWebhookUrl,
+        expectedWebhookUrl: isAdmin ? expectedWebhookUrl : "",
         webhookMatchesApp: false,
         lastErrorMessage: null,
       },
@@ -84,11 +69,13 @@ async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmi
       headers: transport.headers(),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null),
-    fetch(transport.apiUrl("getWebhookInfo"), {
-      method: "POST",
-      headers: transport.headers(),
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null),
+    isAdmin
+      ? fetch(transport.apiUrl("getWebhookInfo"), {
+          method: "POST",
+          headers: transport.headers(),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const meJson = meRes?.ok
@@ -104,7 +91,7 @@ async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmi
       } | null)
     : null;
 
-  const webhookUrl = whJson?.result?.url?.trim() || null;
+  const webhookUrl = isAdmin ? (whJson?.result?.url?.trim() || null) : null;
   return {
     transport,
     status: {
@@ -113,9 +100,9 @@ async function fetchTelegramStatus(schoolId: string, userId: string, requireAdmi
       botUsername: meJson?.result?.username ?? null,
       botFirstName: meJson?.result?.first_name ?? null,
       webhookUrl,
-      expectedWebhookUrl,
-      webhookMatchesApp: Boolean(webhookUrl && origin && webhookUrl === expectedWebhookUrl),
-      lastErrorMessage: whJson?.result?.last_error_message ?? null,
+      expectedWebhookUrl: isAdmin ? expectedWebhookUrl : "",
+      webhookMatchesApp: Boolean(isAdmin && webhookUrl && origin && webhookUrl === expectedWebhookUrl),
+      lastErrorMessage: isAdmin ? (whJson?.result?.last_error_message ?? null) : null,
     },
   };
 }
@@ -138,9 +125,10 @@ export const connectTelegramWebhook = createServerFn({ method: "POST" })
         "No Telegram bot token is configured on this server. Add TELEGRAM_BOT_TOKEN (from @BotFather) in Settings → Secrets first.",
       );
     }
-    if (!/^https:\/\//i.test(status.expectedWebhookUrl)) {
+    const trustedOrigin = resolveTrustedAppOrigin();
+    if (!trustedOrigin || !status.expectedWebhookUrl.startsWith(`${trustedOrigin}/`)) {
       throw new Error(
-        "Telegram requires a public HTTPS app URL to register a webhook. Open your published/HTTPS app URL and try again.",
+        "APP_URL must be set to a valid public HTTPS origin in server environment variables before connecting the Telegram webhook.",
       );
     }
 

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { timingSafeEqual } from "crypto";
+import { sanitizePromptLabel } from "@/lib/ai-prompt-safety";
 import { svgToDataUrl } from "@/lib/figure-roundtrip";
 import { cleanQuestionContent, normaliseMcqAnswer, dupKey, formatYearList, mergeYearLists } from "@/lib/qbank";
 import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
@@ -139,12 +140,20 @@ async function gemini(
 ) {
   const key = process.env["GEMINI_API_KEY_NEW"] || process.env["GEMINI_API_KEY"];
   if (!key) throw new Error("Gemini key is not set up yet in ExamForge.");
+  const safeCourse = sanitizePromptLabel(meta.course, "CBSE", 60);
+  const safeClass = sanitizePromptLabel(meta.classLevel, "Class 10", 40);
+  const safeSubject = sanitizePromptLabel(meta.subject, "General", 80);
+  const safeSemester = sanitizePromptLabel(meta.semester, "Not specified", 60);
   const locked = `Selected metadata (LOCKED — must use these exact values):
-- Course/Board: ${meta.course} (${BOARDS.join(", ")} or custom)
-- Class: ${meta.classLevel}
-- Subject: ${meta.subject}
-- Semester/Term: ${meta.semester || "Not specified"}${taxonomyBlock ? `\n\n${taxonomyBlock}` : ""}`;
-  const parts: unknown[] = [{ text: `${PROMPT}\n\n${locked}\n\nAttached files: ${images.length}. Treat every attached image as a page of the same upload, in attachment order. Count and extract questions across ALL pages.\n\nTeacher content:\n${text || "(see attached files)"}` }];
+- Course/Board: ${safeCourse} (${BOARDS.join(", ")} or custom)
+- Class: ${safeClass}
+- Subject: ${safeSubject}
+- Semester/Term: ${safeSemester}${taxonomyBlock ? `\n\n${taxonomyBlock}` : ""}`;
+  const parts: unknown[] = [
+    {
+      text: `${locked}\n\nAttached files: ${images.length}. Treat every attached image as a page of the same upload, in attachment order. Count and extract questions across ALL pages.\n\n<teacher_content>\n${text || "(see attached files)"}\n</teacher_content>`,
+    },
+  ];
   for (const img of images) parts.push({ inline_data: { mime_type: img.mime, data: img.b64 } });
   let lastErr = "Gemini request failed.";
   const deadline = Date.now() + GEMINI_TOTAL_BUDGET_MS;
@@ -154,7 +163,11 @@ async function gemini(
     const generationConfig = model.startsWith("gemini-4-")
       ? { responseMimeType: TELEGRAM_GENERATION_CONFIG.responseMimeType, maxOutputTokens: TELEGRAM_GENERATION_CONFIG.maxOutputTokens }
       : TELEGRAM_GENERATION_CONFIG;
-    const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig });
+    const body = JSON.stringify({
+      systemInstruction: { parts: [{ text: PROMPT }] },
+      contents: [{ role: "user", parts }],
+      generationConfig,
+    });
     let r: Response;
     try {
       // Bound total wait inside the webhook so Telegram does not time out and retry.
@@ -387,15 +400,11 @@ async function executeSession(
       marks: q.marks, questionType: q.question_type as QuestionType,
       figureDescription: q.figure_description ?? "", diagramDataUrl: q.diagram_data_url ?? undefined,
     });
-    const existingByKey = new Map<string, { id: string; year: string }>();
+    const existingKeys = new Set<string>();
     for (const row of existing) {
-      const k = keyForRow(row);
-      if (!existingByKey.has(k)) {
-        existingByKey.set(k, { id: row.id, year: formatYearList([row.year ?? ""]) });
-      }
+      existingKeys.add(keyForRow(row));
     }
 
-    const yearUpdates = new Map<string, string>();
     const batchByKey = new Map<string, (typeof candidates)[number]>();
     let skipped = 0;
     const skippedTitles: string[] = [];
@@ -403,16 +412,10 @@ async function executeSession(
 
     for (const q of candidates) {
       const key = keyForRow(q);
-      const hit = existingByKey.get(key);
-      if (hit) {
-        const merged = mergeYearLists(hit.year, q.year);
-        if (q.year && merged !== hit.year) {
-          hit.year = merged;
-          yearUpdates.set(hit.id, merged);
-        } else {
-          skipped++;
-          skippedTitles.push(q.content.slice(0, 60));
-        }
+      // Telegram ingestion is strictly insert-only so linked chats can never overwrite existing bank questions.
+      if (existingKeys.has(key)) {
+        skipped++;
+        skippedTitles.push(q.content.slice(0, 60));
         continue;
       }
       const inBatch = batchByKey.get(key);
@@ -430,16 +433,7 @@ async function executeSession(
       rows.push(q);
     }
 
-    for (const [id, mergedYear] of yearUpdates.entries()) {
-      const { error: yrErr } = await supabaseAdmin
-        .from("questions")
-        .update({ year: mergedYear })
-        .eq("id", id)
-        .eq("school_id", session.school_id);
-      if (yrErr) throw new Error(yrErr.message);
-    }
-
-    if (!rows.length && !yearUpdates.size && skipped) {
+    if (!rows.length && skipped) {
       await supabaseAdmin
         .from("telegram_sessions")
         .update({ status: "completed", import_batch: batch, saved_count: 0, skipped_count: skipped, error_message: null })
@@ -452,7 +446,7 @@ async function executeSession(
       return;
     }
 
-    if (!rows.length && !yearUpdates.size) throw new Error("No questions could be created from this message.");
+    if (!rows.length) throw new Error("No questions could be created from this message.");
     for (let i = 0; i < rows.length; i += 200) {
       const { error } = await supabaseAdmin.from("questions").insert(rows.slice(i, i + 200) as never);
       if (error) throw new Error(error.message);
@@ -474,12 +468,11 @@ async function executeSession(
     const lines = rows
       .slice(0, 15)
       .map((r, i) => `${i + 1}. [${r.marks}m ${r.question_type}${r.diagram_data_url ? " 📐" : ""}] ${r.content.slice(0, 70)}`);
-    const mergedPart = yearUpdates.size ? `, ${yearUpdates.size} updated with additional year(s)` : "";
     const skippedPart = skipped ? `, ${skipped} skipped (already in bank)` : "";
     await reply(
       transport,
       session.chat_id,
-      `✅ Saved ${rows.length} questions${mergedPart}${skippedPart}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${label}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}${rows.length ? `\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}` : ""}\n\nRecorded in Admin Portal → School → Telegram sessions.${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`,
+      `✅ Saved ${rows.length} questions${skippedPart}${out.sourceQuestionCount ? ` (found ${out.sourceQuestionCount} in source)` : ""}\n${label}\n🕒 ${now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}${rows.length ? `\n📐 Diagrams: ${diagrams}${missing ? ` · ⚠️ ${missing} need a figure` : ""}\n\n${lines.join("\n")}${rows.length > 15 ? `\n…and ${rows.length - 15} more` : ""}` : ""}\n\nRecorded in Admin Portal → School → Telegram sessions.${skippedTitles.length ? `\n\nSkipped (already in bank):\n${skippedTitles.slice(0, 10).map((t, i) => `${i + 1}. ${t}`).join("\n")}` : ""}`,
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "unknown";
