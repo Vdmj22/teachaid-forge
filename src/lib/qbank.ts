@@ -809,13 +809,43 @@ export function autoSelect(bank: Question[], c: AutoSelectCriteria): AutoSelectR
   return { picked, warnings, pool };
 }
 
-/** True when a question describes a figure but has no image attached yet. */
+/** Formats the staff-only Question ID badge (prefers q_code, falls back to shortened id). */
+/** Returns the 8-character uppercase ID prefix for staff matching (e.g. "09EEB741"). */
+export function formatShortQuestionId(id: string): string {
+  return id.trim().slice(0, 8).toUpperCase();
+}
+
+/** Primary Question Code for JSON exports: prefers q_code, falls back to 8-character uppercase ID prefix. */
+export function formatQuestionCode(q: { id: string; qCode?: string | null | undefined }): string {
+  const code = q.qCode?.trim();
+  if (code) return code;
+  return formatShortQuestionId(q.id);
+}
+
+/**
+ * Staff-only display label combining q_code and 8-character uppercase ID prefix
+ * (e.g. "EF-14704 · 09EEB741") so staff can match either format effortlessly.
+ */
+export function formatStaffQuestionId(q: { id: string; qCode?: string | null | undefined }): string {
+  const code = q.qCode?.trim();
+  const shortId = formatShortQuestionId(q.id);
+  if (code && shortId && code.toUpperCase() !== shortId) {
+    return `${code} · ${shortId}`;
+  }
+  return code || shortId;
+}
+
+/** True when a question needs a figure and has neither figureSvg nor diagramDataUrl attached yet. */
 export function needsFigureImage(q: {
   figureDescription?: string;
+  figureSvg?: string | undefined;
+  needsFigure?: boolean | undefined;
   diagramDataUrl?: string | undefined;
   hasDiagram?: boolean | undefined;
 }): boolean {
-  return Boolean(q.figureDescription?.trim()) && !q.diagramDataUrl && !q.hasDiagram;
+  if (q.figureSvg?.trim() || q.diagramDataUrl || q.hasDiagram) return false;
+  if (q.needsFigure === true) return true;
+  return Boolean(q.figureDescription?.trim());
 }
 
 const SUBPART = /(?:^|\n)\s*(?=\((?:i{1,3}|iv|v|vi{0,3}|ix|x|[a-h])\)\s)/;

@@ -11,9 +11,12 @@ export type QuestionType =
 
 export interface Question {
   id: string;
+  qCode?: string | undefined;
   content: string;
   options: string[];
   figureDescription: string;
+  figureSvg?: string | undefined;
+  needsFigure?: boolean | undefined;
   subject: string;
   classLevel: string;
   board: string;

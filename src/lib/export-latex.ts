@@ -463,7 +463,7 @@ export function buildPaperLatex({
         lines.push(renderMcqOptions(q.options));
       }
 
-      const hasFigure = Boolean(q.diagramDataUrl || q.hasDiagram || q.figureDescription.trim());
+      const hasFigure = Boolean(q.figureSvg?.trim() || q.diagramDataUrl || q.hasDiagram || q.figureDescription.trim());
       if (includeFigurePlaceholders && hasFigure) {
         const figName = `figure-q${questionNumber}.png`;
         const figNote = q.figureDescription.trim() || "Attach question diagram here";

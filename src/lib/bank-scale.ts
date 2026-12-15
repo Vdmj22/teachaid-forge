@@ -14,11 +14,14 @@ export const SERVER_SEARCH_THRESHOLD = 20_000;
 
 export type SyncStrategy = "noop" | "delta" | "full";
 
-export function buildSearchText(q: Pick<
-  Question,
-  "content" | "chapter" | "topic" | "subtopic" | "subject" | "classLevel" | "source" | "tags"
->): string {
-  return `${q.content} ${q.chapter} ${q.topic ?? ""} ${q.subtopic ?? ""} ${q.subject} ${q.classLevel} ${q.source ?? ""} ${(q.tags ?? []).join(" ")}`.toLowerCase();
+export function buildSearchText(
+  q: Pick<
+    Question,
+    "content" | "chapter" | "topic" | "subtopic" | "subject" | "classLevel" | "source" | "tags"
+  > & { qCode?: string | undefined; id?: string | undefined },
+): string {
+  const shortId = q.id ? q.id.slice(0, 8) : "";
+  return `${q.qCode ?? ""} ${shortId} ${q.content} ${q.chapter} ${q.topic ?? ""} ${q.subtopic ?? ""} ${q.subject} ${q.classLevel} ${q.source ?? ""} ${(q.tags ?? []).join(" ")}`.toLowerCase();
 }
 
 /**

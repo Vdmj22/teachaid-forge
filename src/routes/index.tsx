@@ -3,6 +3,7 @@ import { runWebMCPTool } from "@/lib/webmcp-telemetry";
 import {
   dedupeUniqueQuestions,
   formatMcqOption,
+  formatStaffQuestionId,
   formatYearList,
   hasMissingMetadata,
   hasQuestionTag,
@@ -76,6 +77,9 @@ import {
 import { GuestWelcome } from "@/components/GuestWelcome";
 import { downloadTextFile, questionsToMarkdown, QUESTION_TYPES } from "@/lib/markdown";
 
+import { buildFigListExport } from "@/lib/figure-batch";
+import { QuestionFigure } from "@/components/QuestionFigure";
+
 const MarkdownImportDialog = lazy(() =>
   import("@/components/MarkdownImportDialog").then((m) => ({ default: m.MarkdownImportDialog })),
 );
@@ -84,6 +88,9 @@ const AutoSelectDialog = lazy(() =>
 );
 const DuplicateMergeDialog = lazy(() =>
   import("@/components/DuplicateMergeDialog").then((m) => ({ default: m.DuplicateMergeDialog })),
+);
+const ImportFigFileModal = lazy(() =>
+  import("@/components/ImportFigFileModal").then((m) => ({ default: m.ImportFigFileModal })),
 );
 import {
   addCustomChapters,
@@ -865,6 +872,7 @@ function BankPage() {
   const [assigningTargets, setAssigningTargets] = useState<Question[] | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [figImportOpen, setFigImportOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [modalAction, setModalAction] = useState<ModalAction>(null);
@@ -1616,6 +1624,32 @@ function BankPage() {
               <DropdownMenuLabel>Figures &amp; Syllabus</DropdownMenuLabel>
               <DropdownMenuItem
                 onSelect={() => {
+                  const selectedSet = new Set(selected);
+                  const { items, source } = buildFigListExport(questions, selectedSet);
+                  if (!items.length) {
+                    toast.error("No questions need a figure.");
+                    return;
+                  }
+                  downloadTextFile(
+                    "examforge-fig-list.json",
+                    JSON.stringify(items, null, 2),
+                    "application/json",
+                  );
+                  toast.success(
+                    source === "selected"
+                      ? `Exported ${items.length} selected question${items.length === 1 ? "" : "s"} to examforge-fig-list.json.`
+                      : `Exported ${items.length} question${items.length === 1 ? "" : "s"} needing figures to examforge-fig-list.json.`,
+                  );
+                }}
+              >
+                <FileDown className="size-4" /> Export Fig List (
+                {selected.length > 0 ? `${selected.length} selected` : stats.needsFigureCount})
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setFigImportOpen(true)}>
+                <ImageIcon className="size-4" /> Import Fig File
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
                   const items = questions.filter(needsFigureImage);
                   if (!items.length) {
                     toast.error("No questions need a figure.");
@@ -1625,10 +1659,10 @@ function BankPage() {
                   toast.success(`${items.length} figure requests exported.`);
                 }}
               >
-                <FileDown className="size-4" /> Export figure list ({stats.needsFigureCount})
+                <FileDown className="size-4" /> Export figure markdown (.md)
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => figureInputRef.current?.click()}>
-                <ImageIcon className="size-4" /> Import figures file
+                <Upload className="size-4" /> Import figure markdown (.md)
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setChaptersOpen(true)}>
                 <BookOpen className="size-4" /> Syllabus chapters…
@@ -2472,6 +2506,11 @@ function BankPage() {
           />
         </Suspense>
       )}
+      {figImportOpen && (
+        <Suspense fallback={null}>
+          <ImportFigFileModal questions={questions} onClose={() => setFigImportOpen(false)} />
+        </Suspense>
+      )}
       {autoOpen && (
         <Suspense fallback={null}>
           <AutoSelectDialog
@@ -2650,8 +2689,9 @@ const QuestionCard = memo(function QuestionCard({
 }) {
   const answerText = item.answer?.trim();
   const hasSolved = Boolean(item.solution?.trim());
-  const hasFigureMedia = Boolean(item.diagramDataUrl || item.hasDiagram);
+  const hasFigureMedia = Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.hasDiagram);
   const isUniqueTagged = hasQuestionTag(item, UNIQUE_QUESTION_TAG);
+  const staffCode = formatStaffQuestionId(item);
 
   return (
     <article className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-paper [content-visibility:auto] [contain-intrinsic-size:auto_320px]">
@@ -2686,6 +2726,12 @@ const QuestionCard = memo(function QuestionCard({
         >
           <Gem className="size-4" />
         </button>
+        <span
+          title="Staff-only Question ID (hidden from printouts, exports, and slides)"
+          className="rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-tight text-muted-foreground"
+        >
+          {staffCode}
+        </span>
         <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
           {item.marks} mark{item.marks === 1 ? "" : "s"}
         </span>
@@ -2769,11 +2815,11 @@ const QuestionCard = memo(function QuestionCard({
           Figure: {item.figureDescription}
         </p>
       )}
-      {item.diagramDataUrl ? (
-        <img
-          src={item.diagramDataUrl}
+      {item.figureSvg?.trim() || item.diagramDataUrl ? (
+        <QuestionFigure
+          figureSvg={item.figureSvg}
+          diagramDataUrl={item.diagramDataUrl}
           alt={item.figureDescription || "Generated question diagram"}
-          loading="lazy"
           className="mt-3 max-h-64 w-full rounded-md border border-border bg-white object-contain p-2"
         />
       ) : item.hasDiagram ? (
@@ -2785,10 +2831,16 @@ const QuestionCard = memo(function QuestionCard({
         <FigureDrop
           hasImage={hasFigureMedia}
           onImage={(dataUrl, mime) => {
-            updateQuestion(item.id, { diagramDataUrl: dataUrl, diagramMimeType: mime });
+            updateQuestion(item.id, { diagramDataUrl: dataUrl, diagramMimeType: mime, needsFigure: false });
             toast.success("Figure saved with the question.");
           }}
-          onRemove={() => updateQuestion(item.id, { diagramDataUrl: undefined, diagramMimeType: undefined })}
+          onRemove={() =>
+            updateQuestion(item.id, {
+              figureSvg: undefined,
+              diagramDataUrl: undefined,
+              diagramMimeType: undefined,
+            })
+          }
         />
       )}
       {item.solution && (

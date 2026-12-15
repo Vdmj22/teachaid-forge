@@ -65,10 +65,13 @@ export type Database = {
           diagram_mime_type: string | null
           difficulty: string
           figure_description: string
+          figure_svg?: string | null
           id: string
           import_batch: string
           marks: number
+          needs_figure?: boolean | null
           options: NonNullable<Json>
+          q_code?: string | null
           question_type: string
           school_id: string
           solution: string | null
@@ -95,10 +98,13 @@ export type Database = {
           diagram_mime_type?: string | null
           difficulty?: string
           figure_description?: string
+          figure_svg?: string | null
           id?: string
           import_batch?: string
           marks?: number
+          needs_figure?: boolean | null
           options?: NonNullable<Json>
+          q_code?: string | null
           question_type?: string
           school_id: string
           solution?: string | null
@@ -124,10 +130,13 @@ export type Database = {
           diagram_mime_type?: string | null
           difficulty?: string
           figure_description?: string
+          figure_svg?: string | null
           id?: string
           import_batch?: string
           marks?: number
+          needs_figure?: boolean | null
           options?: NonNullable<Json>
+          q_code?: string | null
           question_type?: string
           school_id?: string
           solution?: string | null

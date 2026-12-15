@@ -1,6 +1,6 @@
 import { clearCachedBank, readCachedBank, writeCachedBank } from "./bank-cache";
 import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
-import { svgToDataUrl } from "./figure-roundtrip";
+import { normalizeFigureSvg, svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
 import { cleanQuestionContent, dupKey } from "./qbank";
 import { useSyncExternalStore } from "react";
@@ -113,7 +113,7 @@ function readLocal(): Question[] {
     const parsed = q ? (JSON.parse(q) as Question[]) : [];
     return parsed.map((item) => ({
       ...item,
-      hasDiagram: Boolean(item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
+      hasDiagram: Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
     }));
   } catch {
     return [];
@@ -181,9 +181,12 @@ function persistWorksheet() {
 
 type Row = {
   id: string;
+  q_code?: string | null;
   content: string;
   options: unknown;
   figure_description: string;
+  figure_svg?: string | null;
+  needs_figure?: boolean | null;
   subject: string;
   class_level: string;
   board: string;
@@ -209,11 +212,15 @@ type Row = {
 
 function fromRow(r: Row): Question {
   const diagramDataUrl = repairSvgDataUrl(r.diagram_data_url);
+  const figureSvg = r.figure_svg?.trim() ? (normalizeFigureSvg(r.figure_svg) ?? r.figure_svg.trim()) : undefined;
   return {
     id: r.id,
+    qCode: r.q_code?.trim() || undefined,
     content: r.content,
     options: Array.isArray(r.options) ? (r.options as string[]) : [],
     figureDescription: r.figure_description,
+    figureSvg,
+    needsFigure: typeof r.needs_figure === "boolean" ? r.needs_figure : undefined,
     subject: r.subject,
     classLevel: r.class_level,
     board: r.board,
@@ -225,7 +232,7 @@ function fromRow(r: Row): Question {
     solution: r.solution ?? undefined,
     diagramDataUrl,
     diagramMimeType: r.diagram_mime_type ?? undefined,
-    hasDiagram: Boolean(diagramDataUrl || r.diagram_mime_type),
+    hasDiagram: Boolean(figureSvg || diagramDataUrl || r.diagram_mime_type),
     topic: r.topic || undefined,
     subtopic: r.subtopic || undefined,
     source: r.source || undefined,
@@ -241,9 +248,12 @@ function fromRow(r: Row): Question {
 function toRow(q: Partial<Question>) {
   const out: Record<string, unknown> = {};
   if (q.id !== undefined) out["id"] = q.id;
+  if ("qCode" in q) out["q_code"] = q.qCode ?? null;
   if (q.content !== undefined) out["content"] = q.content;
   if (q.options !== undefined) out["options"] = q.options;
   if (q.figureDescription !== undefined) out["figure_description"] = q.figureDescription;
+  if ("figureSvg" in q) out["figure_svg"] = q.figureSvg ?? null;
+  if ("needsFigure" in q) out["needs_figure"] = q.needsFigure ?? false;
   if (q.subject !== undefined) out["subject"] = q.subject;
   if (q.classLevel !== undefined) out["class_level"] = q.classLevel;
   if (q.board !== undefined) out["board"] = q.board;
@@ -431,7 +441,7 @@ export async function setCloudSchool(
     hasWarmCache && cached?.syncedAt
       ? supabase
           .from("questions")
-          .select(LIST_COLUMNS)
+          .select(activeListColumns)
           .eq("school_id", schoolId)
           .gt("updated_at", cached.syncedAt)
           .order("updated_at", { ascending: false })
@@ -481,14 +491,26 @@ export async function setCloudSchool(
   // then fetch remaining pages in 4-concurrent windows and commit once atomically.
   const PAGE = 1000;
   const MAX_CLIENT_ROWS = IDB_CACHE_ROW_LIMIT;
-  const fetchPage = (from: number) =>
-    supabase
+  const fetchPage = async (from: number) => {
+    const res = await supabase
       .from("questions")
-      .select(LIST_COLUMNS)
+      .select(activeListColumns)
       .eq("school_id", schoolId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
+    if (res.error && activeListColumns === LIST_COLUMNS && /q_code|figure_svg|needs_figure|column|schema cache/i.test(res.error.message)) {
+      activeListColumns = LEGACY_LIST_COLUMNS;
+      return supabase
+        .from("questions")
+        .select(activeListColumns)
+        .eq("school_id", schoolId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+    }
+    return res;
+  };
 
   const first = await fetchPage(0);
   if (seq !== loadSeq || cloudSchoolId !== schoolId) return;
@@ -599,9 +621,12 @@ export async function setCloudSchool(
   scheduleLegacyDiagramCheck(schoolId, seq);
 }
 
-// Diagrams can be multi-MB images; load metadata first and fetch image payloads lazily on demand.
+// Diagrams can be multi-MB images; load metadata (including lightweight SVG figures & q_code) first and fetch raster payloads lazily on demand.
 const LIST_COLUMNS =
+  "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
+const LEGACY_LIST_COLUMNS =
   "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
+let activeListColumns = LIST_COLUMNS;
 
 async function markLegacyDiagramIds(schoolId: string, seq: number) {
   const missingMimeIds = new Set<string>();
@@ -649,6 +674,7 @@ export async function ensureDiagramsLoaded(ids: string[]): Promise<void> {
     return (
       q &&
       q.hasDiagram &&
+      !q.figureSvg?.trim() &&
       !q.diagramDataUrl &&
       !diagramFetchInFlight.has(id) &&
       !diagramCheckedEmpty.has(id)
@@ -980,9 +1006,15 @@ export function updateQuestion(id: string, patch: Partial<Question>) {
   if ("options" in normalizedPatch && normalizedPatch.options !== undefined) {
     normalizedPatch.options = sanitiseOptions(normalizedPatch.options);
   }
-  if ("diagramDataUrl" in normalizedPatch) {
-    normalizedPatch.hasDiagram = Boolean(normalizedPatch.diagramDataUrl);
-    if (normalizedPatch.diagramDataUrl) diagramCheckedEmpty.delete(id);
+  if ("diagramDataUrl" in normalizedPatch || "figureSvg" in normalizedPatch) {
+    const existing = questions.find((q) => q.id === id);
+    const nextDiagram = "diagramDataUrl" in normalizedPatch ? normalizedPatch.diagramDataUrl : existing?.diagramDataUrl;
+    const nextSvg = "figureSvg" in normalizedPatch ? normalizedPatch.figureSvg : existing?.figureSvg;
+    normalizedPatch.hasDiagram = Boolean(nextSvg?.trim() || nextDiagram);
+    if (nextSvg?.trim() || nextDiagram) {
+      normalizedPatch.needsFigure = false;
+      diagramCheckedEmpty.delete(id);
+    }
   }
   if (needsCompression(normalizedPatch.diagramDataUrl)) {
     // Show immediately on screen, save non-diagram fields now, and ALWAYS persist compressed or original diagram.
@@ -1067,6 +1099,74 @@ export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Par
     }
   }
   return updated;
+}
+
+/**
+ * Saves bulk sanitized SVG figures to `figure_svg` (and sets `needs_figure = false`)
+ * in safe batches of 25 rows per batch, updating local Question Bank state immediately.
+ */
+export async function bulkUpdateFigureSvgs(
+  entries: ReadonlyArray<{ id: string; figureSvg: string }>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ updated: number; failed: number }> {
+  if (!entries.length) return { updated: 0, failed: 0 };
+
+  const BATCH_SIZE = 25;
+  const schoolId = cloudSchoolId;
+  let updated = 0;
+  let failed = 0;
+  const appliedById = new Map<string, string>();
+
+  if (!schoolId) {
+    for (const item of entries) {
+      appliedById.set(item.id, item.figureSvg);
+    }
+    questions = questions.map((q) => {
+      const svg = appliedById.get(q.id);
+      if (!svg) return q;
+      updated++;
+      return { ...q, figureSvg: svg, needsFigure: false, hasDiagram: true };
+    });
+    persistQuestions();
+    onProgress?.(entries.length, entries.length);
+    return { updated, failed: 0 };
+  }
+
+  for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+    const batch = entries.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (entry) => {
+        const { error } = await supabase
+          .from("questions")
+          .update({ figure_svg: entry.figureSvg, needs_figure: false } as never)
+          .eq("id", entry.id);
+        return { entry, error };
+      }),
+    );
+
+    const batchApplied = new Map<string, string>();
+    for (const { entry, error } of results) {
+      if (error) {
+        failed++;
+      } else {
+        updated++;
+        appliedById.set(entry.id, entry.figureSvg);
+        batchApplied.set(entry.id, entry.figureSvg);
+      }
+    }
+
+    if (batchApplied.size > 0) {
+      questions = questions.map((q) => {
+        const svg = batchApplied.get(q.id);
+        return svg ? { ...q, figureSvg: svg, needsFigure: false, hasDiagram: true } : q;
+      });
+      persistQuestions();
+    }
+
+    onProgress?.(Math.min(i + batch.length, entries.length), entries.length);
+  }
+
+  return { updated, failed };
 }
 
 export function deleteQuestions(ids: string[]) {

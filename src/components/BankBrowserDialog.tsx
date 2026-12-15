@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Gem, Star, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
+import { QuestionFigure } from "@/components/QuestionFigure";
 import {
   ALL_BOARDS,
   NO_SOURCE,
@@ -10,6 +11,7 @@ import {
   defaultQuestionPickerBoard,
   dupKey,
   formatMcqOption,
+  formatStaffQuestionId,
   hasQuestionTag,
   matchesBoardFilter,
   matchesSourceFilter,
@@ -406,14 +408,18 @@ export function BankBrowserDialog({
                       ))}
                     </div>
                   )}
-                  {q.diagramDataUrl && (
-                    <img
-                      src={q.diagramDataUrl}
-                      alt="Diagram"
-                      className="mt-1 max-h-24 rounded border border-border bg-white p-1.5"
+                  {(q.figureSvg?.trim() || q.diagramDataUrl) && (
+                    <QuestionFigure
+                      figureSvg={q.figureSvg}
+                      diagramDataUrl={q.diagramDataUrl}
+                      alt={q.figureDescription || "Diagram"}
+                      className="mt-1 max-h-24 rounded border border-border bg-white object-contain p-1.5"
                     />
                   )}
                   <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-muted-foreground">
+                    <span className="rounded border border-border bg-muted/80 px-1.5 font-mono text-[10px] font-medium">
+                      {formatStaffQuestionId(q)}
+                    </span>
                     <span className="rounded bg-muted px-1.5">{q.marks}M</span>
                     <span
                       className={`rounded px-1.5 ${

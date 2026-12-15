@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MathText } from "./MathText";
+import { QuestionFigure } from "./QuestionFigure";
 import { formatMcqOption } from "@/lib/qbank";
 import { useSchool } from "@/lib/school";
 import { setCloudSchool } from "@/lib/store";
@@ -609,7 +610,11 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
                                     </div>
                                   )}
                                   {q.diagram_data_url && (
-                                    <img src={q.diagram_data_url} alt="Diagram" className="mt-2 max-h-36 rounded border border-border bg-white p-1" />
+                                    <QuestionFigure
+                                      diagramDataUrl={q.diagram_data_url}
+                                      alt="Diagram"
+                                      className="mt-2 max-h-36 rounded border border-border bg-white object-contain p-1"
+                                    />
                                   )}
                                   {(q.answer || q.solution) && (
                                     <div className="mt-2 rounded bg-muted/40 p-2 text-xs">

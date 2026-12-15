@@ -28,12 +28,13 @@ import { AppShell, Guard } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { MathText } from "@/components/MathText";
+import { QuestionFigure } from "@/components/QuestionFigure";
 import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
 import { SlideStudioBar } from "@/components/SlideStudioBar";
 import { SlideWatermarkLayer } from "@/components/SlideWatermark";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
-import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import {
   dedupeUniqueQuestions,
   dupKey,
@@ -224,8 +225,9 @@ function SlidesPage() {
         marks: q.marks,
         difficulty: q.difficulty,
         questionType: q.questionType,
-        diagramDataUrl: q.diagramDataUrl,
-        diagramMimeType: q.diagramMimeType,
+        figureSvg: q.figureSvg?.trim() || undefined,
+        diagramDataUrl: resolveQuestionFigureUrl(q),
+        diagramMimeType: q.figureSvg?.trim() ? "image/svg+xml" : q.diagramMimeType,
       })),
     );
     if (opts?.meta?.board) setBoard(opts.meta.board);
@@ -900,9 +902,15 @@ function SlidesPage() {
                       }}
                     />
                   </label>
-                  {slide.diagramDataUrl && (
+                  {(slide.figureSvg?.trim() || slide.diagramDataUrl) && (
                     <button
-                      onClick={() => patchSlide(slide.id, { diagramDataUrl: undefined, diagramMimeType: undefined })}
+                      onClick={() =>
+                        patchSlide(slide.id, {
+                          figureSvg: undefined,
+                          diagramDataUrl: undefined,
+                          diagramMimeType: undefined,
+                        })
+                      }
                       className="rounded-md border border-input px-3 py-1.5"
                     >
                       Remove diagram
@@ -1135,7 +1143,8 @@ function SlideView({
   studio: SlideStudioStyle;
   big?: boolean;
 }) {
-  const layout = questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription));
+  const hasSlideFigure = Boolean(slide.figureSvg?.trim() || slide.diagramDataUrl);
+  const layout = questionLayout(slide.questionLayout, Boolean(hasSlideFigure || slide.figureDescription));
   const appearance = resolveSlideAppearance(layout.theme, studio);
   const bgSrc = appearance.customBgDataUrl || appearance.bgSvgDataUrl;
 
@@ -1145,6 +1154,7 @@ function SlideView({
   const boxRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const [fitScale, setFitScale] = useState(1);
+  const [brokenDiagramSrc, setBrokenDiagramSrc] = useState<string | null>(null);
 
   const optionsKey = slide.options.join("\n");
 
@@ -1321,7 +1331,7 @@ function SlideView({
               )}
             </div>
           </div>
-          {slide.diagramDataUrl ? (
+          {(slide.figureSvg?.trim() || (slide.diagramDataUrl && brokenDiagramSrc !== slide.diagramDataUrl)) ? (
             <div
               className={`ml-auto flex max-h-[72%] w-2/5 self-start items-center justify-center rounded-2xl p-3 transition-all ${
                 appearance.isDark
@@ -1337,11 +1347,13 @@ function SlideView({
                   : undefined
               }
             >
-              <img
-                src={slide.diagramDataUrl}
+              <QuestionFigure
+                figureSvg={slide.figureSvg}
+                diagramDataUrl={slide.diagramDataUrl}
                 alt={slide.figureDescription || "Question diagram"}
                 referrerPolicy="no-referrer"
                 className="max-h-full w-full object-contain"
+                onBroken={() => setBrokenDiagramSrc(slide.diagramDataUrl ?? null)}
               />
             </div>
           ) : slide.figureDescription ? (
@@ -2071,7 +2083,9 @@ function BankPicker({
                                 <div className="mt-0.5 text-xs text-muted-foreground">
                                   Section {section} · {question.marks} mark{question.marks === 1 ? "" : "s"}
                                   {question.chapter ? ` · ${question.chapter}` : ""}
-                                  {question.diagramDataUrl || question.hasDiagram ? " · has diagram" : ""}
+                                  {question.figureSvg?.trim() || question.diagramDataUrl || question.hasDiagram
+                                    ? " · has diagram"
+                                    : ""}
                                 </div>
                               </div>
                             </label>
@@ -2169,7 +2183,7 @@ const PickerRow = memo(function PickerRow({
           {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} {b.marks === 1 ? "mark" : "marks"}
           {b.source ? ` · ${b.source}` : ""}
           {b.year ? ` · ${b.year}` : ""}
-          {b.diagramDataUrl || b.hasDiagram ? " · has diagram" : ""}
+          {b.figureSvg?.trim() || b.diagramDataUrl || b.hasDiagram ? " · has diagram" : ""}
         </div>
       </div>
     </label>

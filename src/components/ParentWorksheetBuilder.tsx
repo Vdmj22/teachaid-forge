@@ -3,9 +3,11 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { BookOpenCheck, Download, FilePlus, Info, KeyRound, Loader2, Printer, Sparkles } from "lucide-react";
 import { MathText } from "@/components/MathText";
+import { QuestionFigure } from "@/components/QuestionFigure";
 import { supabase } from "@/integrations/supabase/client";
 import { toPngDataUrl } from "@/lib/diagram";
 import { exportDocx } from "@/lib/export.functions";
+import { resolveQuestionFigureUrl } from "@/lib/figure-roundtrip";
 import {
   bucketParentQuestions,
   buildParentWorksheetConfig,
@@ -305,7 +307,8 @@ export function ParentWorksheetBuilder() {
           const items = await Promise.all(
             generated.sections[k].map(async (orig) => {
               const q = latestById.get(orig.id) ?? orig;
-              const diagramDataUrl = q.diagramDataUrl ? await toPngDataUrl(q.diagramDataUrl) : undefined;
+              const resolvedFigure = resolveQuestionFigureUrl(q);
+              const diagramDataUrl = resolvedFigure ? await toPngDataUrl(resolvedFigure) : undefined;
               const formattedOpts = q.options.map((o, i) => formatMcqOption(o, i));
               const longestOpt = Math.max(0, ...formattedOpts.map((o) => o.length));
               const perRow = longestOpt <= 22 ? 4 : longestOpt <= 50 ? 2 : 1;
@@ -804,8 +807,13 @@ export function ParentWorksheetBuilder() {
                                   ))}
                                 </div>
                               )}
-                              {q.diagramDataUrl && (
-                                <img src={q.diagramDataUrl} alt="Diagram" className="mt-2 max-h-48 object-contain" />
+                              {(q.figureSvg?.trim() || q.diagramDataUrl) && (
+                                <QuestionFigure
+                                  figureSvg={q.figureSvg}
+                                  diagramDataUrl={q.diagramDataUrl}
+                                  alt={q.figureDescription || "Diagram"}
+                                  className="mt-2 max-h-48 object-contain"
+                                />
                               )}
                             </div>
                             <span className="shrink-0 font-semibold text-slate-700">[{q.marks}]</span>

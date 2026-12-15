@@ -79,10 +79,54 @@ function base64ToUtf8(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/**
+ * Extracts, sanitizes, and normalizes an inline `<svg>...</svg>` block with xmlns and
+ * a responsive viewBox so figures render crisply at any size. Returns null if invalid.
+ */
+export function normalizeFigureSvg(rawSvg: string | null | undefined): string | null {
+  if (!rawSvg) return null;
+  const match = rawSvg.match(/<svg\b[\s\S]*?<\/svg>/i);
+  if (!match) return null;
+  let clean = sanitizeSvg(match[0]).trim();
+  if (!/^<svg\b/i.test(clean) || !/<\/svg>\s*$/i.test(clean)) return null;
+  const openTagMatch = clean.match(/^<svg\b[^>]*>/i);
+  if (!openTagMatch) return null;
+  let openTag = openTagMatch[0];
+  if (!/\bxmlns\s*=/i.test(openTag)) {
+    openTag = openTag.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  if (!/\bviewBox\s*=/i.test(openTag)) {
+    const wMatch = openTag.match(/\bwidth\s*=\s*["']?(\d+(?:\.\d+)?)/i);
+    const hMatch = openTag.match(/\bheight\s*=\s*["']?(\d+(?:\.\d+)?)/i);
+    const w = wMatch ? Math.max(10, Number(wMatch[1])) : 400;
+    const h = hMatch ? Math.max(10, Number(hMatch[1])) : 300;
+    openTag = openTag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${w} ${h}"`);
+  }
+  clean = openTag + clean.slice(openTagMatch[0].length);
+  // Escape bare ampersands (e.g. "A & B" inside <text>) so strict XML SVG parsers never break.
+  clean = clean.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, "&amp;");
+  return clean;
+}
+
 export function svgToDataUrl(svg: string) {
-  let clean = sanitizeSvg(svg.trim());
-  if (!/xmlns=/.test(clean)) clean = clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-  return `data:image/svg+xml;base64,${utf8ToBase64(clean)}`;
+  const clean = normalizeFigureSvg(svg) ?? sanitizeSvg(svg.trim());
+  const withXmlns = /\bxmlns\s*=/i.test(clean)
+    ? clean
+    : clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;base64,${utf8ToBase64(withXmlns)}`;
+}
+
+/**
+ * Resolves the renderable image data URL for a question or slide, prioritizing
+ * `figureSvg` (sanitized SVG markup) and falling back to `diagramDataUrl`.
+ */
+export function resolveQuestionFigureUrl(q: {
+  figureSvg?: string | null | undefined;
+  diagramDataUrl?: string | null | undefined;
+}): string | undefined {
+  const normalizedSvg = normalizeFigureSvg(q.figureSvg);
+  if (normalizedSvg) return svgToDataUrl(normalizedSvg);
+  return q.diagramDataUrl || undefined;
 }
 
 const ALLOWED_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);

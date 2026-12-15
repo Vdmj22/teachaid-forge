@@ -3,6 +3,7 @@
  * transfer helpers (applying smart case-study splitting, sub-question formatting,
  * metadata carry-over, and reliable in-memory + localStorage handoff).
  */
+import { resolveQuestionFigureUrl } from "./figure-roundtrip";
 import type { Difficulty, PaperConfig, Question, QuestionType } from "./types";
 import type { QuestionLayout } from "./slide-layout";
 import { splitQuestionForSlides } from "./slide-split";
@@ -26,6 +27,7 @@ export interface Slide {
   marks: number;
   difficulty: Difficulty;
   questionType: QuestionType;
+  figureSvg?: string | undefined;
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
   inkDataUrl?: string | undefined;
@@ -80,6 +82,7 @@ export function splitSlideItem(s: Slide, maxChars?: number): Slide[] {
     content: part.content,
     partLabel: part.partLabel,
     options: part.keepOptions ? s.options : [],
+    figureSvg: part.keepDiagram ? s.figureSvg : undefined,
     diagramDataUrl: part.keepDiagram ? s.diagramDataUrl : undefined,
     diagramMimeType: part.keepDiagram ? s.diagramMimeType : undefined,
     figureDescription: part.keepDiagram ? s.figureDescription : "",
@@ -120,8 +123,9 @@ export function slidesFromWorksheetQuestions(
     marks: q.marks,
     difficulty: q.difficulty,
     questionType: q.questionType,
-    diagramDataUrl: q.diagramDataUrl,
-    diagramMimeType: q.diagramMimeType,
+    figureSvg: q.figureSvg?.trim() || undefined,
+    diagramDataUrl: resolveQuestionFigureUrl(q),
+    diagramMimeType: q.figureSvg?.trim() ? "image/svg+xml" : q.diagramMimeType,
   }));
 
   const slides = splitSlideList(rawSlides);

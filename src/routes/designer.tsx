@@ -41,8 +41,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MathText } from "@/components/MathText";
+import { QuestionFigure } from "@/components/QuestionFigure";
 import { SlideWatermarkLayer } from "@/components/SlideWatermark";
-import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import { defaultWatermarkStyleForPosition, type SlideWatermarkPosition } from "@/lib/slide-themes";
 
 const AutoSelectDialog = lazy(() =>
@@ -65,6 +66,7 @@ import {
   cleanQuestionContent,
   dominantClass,
   formatMcqOption,
+  formatStaffQuestionId,
   hasQuestionTag,
   isPlaceholderQuestion,
   matchesPaperFilters,
@@ -758,11 +760,12 @@ function DesignerPage() {
           for (let i = 0; i < options.length; i += per) optLines.push(options.slice(i, i + per).join("\t\t"));
           const withYear =
             worksheet.config.showYearTag && q.year ? [q.content, ...optLines, `[${q.year}]`] : [q.content, ...optLines];
+          const resolvedFigure = resolveQuestionFigureUrl(q);
           return {
             number,
             content: withYear.join("\n"),
             marks: q.marks,
-            diagramDataUrl: q.diagramDataUrl,
+            diagramDataUrl: resolvedFigure,
             answer: q.answer ?? "",
             solution: q.solution ?? "",
           };
@@ -838,7 +841,8 @@ function DesignerPage() {
       for (const section of payload.sections) {
         for (const q of section.questions) {
           const orig = flatQs[flatIdx++];
-          const latestDiagram = orig ? latestById.get(orig.id)?.diagramDataUrl : q.diagramDataUrl;
+          const latestQuestion = orig ? (latestById.get(orig.id) ?? orig) : undefined;
+          const latestDiagram = latestQuestion ? resolveQuestionFigureUrl(latestQuestion) : q.diagramDataUrl;
           if (latestDiagram) q.diagramDataUrl = await toPngDataUrl(latestDiagram);
         }
       }
@@ -1505,7 +1509,21 @@ function DesignerPage() {
                             {formatMcqOption(o, i)}
                           </MathText>
                         ))}
+                        {(q.figureSvg?.trim() || q.diagramDataUrl) && (
+                          <QuestionFigure
+                            figureSvg={q.figureSvg}
+                            diagramDataUrl={q.diagramDataUrl}
+                            alt={q.figureDescription || "Question diagram"}
+                            className="mt-2 max-h-32 max-w-full rounded border border-border bg-white object-contain p-1.5"
+                          />
+                        )}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            title="Staff-only Question ID (hidden from printouts, exports, and slides)"
+                            className="rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-tight text-muted-foreground"
+                          >
+                            {formatStaffQuestionId(q)}
+                          </span>
                           {canTagQuestions && (
                             <>
                               <button
@@ -1945,9 +1963,10 @@ function PaperSheet({
                         </div>
                       );
                     })()}
-                    {q.diagramDataUrl ? (
-                      <img
-                        src={q.diagramDataUrl}
+                    {q.figureSvg?.trim() || q.diagramDataUrl ? (
+                      <QuestionFigure
+                        figureSvg={q.figureSvg}
+                        diagramDataUrl={q.diagramDataUrl}
                         alt={q.figureDescription || "Question diagram"}
                         className="mx-auto mt-1 max-h-48 max-w-full object-contain"
                       />
