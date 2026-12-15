@@ -50,8 +50,24 @@ import { useUsedQuestionIds } from "@/lib/used-questions";
 const MARKS_FOR: Record<SectionKey, number[]> = { A: [1], B: [2], C: [3], D: [5], E: [4] };
 const sel = "rounded-md border border-input bg-card px-2 py-1.5 text-sm";
 
+export interface BankSwapTarget {
+  section: SectionKey;
+  questionId: string;
+  willLockOnSave?: boolean | undefined;
+  onSwapped: (newQuestionId: string) => void;
+}
+
 /** Lets teachers browse the question bank from inside the Paper Designer. */
-export function BankBrowserDialog({ section, onClose }: { section?: SectionKey | undefined; onClose: () => void }) {
+export function BankBrowserDialog({
+  section,
+  swapTarget,
+  onClose,
+}: {
+  section?: SectionKey | undefined;
+  swapTarget?: BankSwapTarget | undefined;
+  onClose: () => void;
+}) {
+  const effectiveSection = swapTarget?.section ?? section;
   const all = useQuestions();
   const worksheet = useWorksheet();
   const favorites = useFavorites();
@@ -67,7 +83,7 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
   const [subject, setSubject] = useState(worksheet.config.subject || "");
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
-  const [marks, setMarks] = useState(section ? String(MARKS_FOR[section][0]) : "");
+  const [marks, setMarks] = useState(effectiveSection ? String(MARKS_FOR[effectiveSection][0]) : "");
   const [diff, setDiff] = useState("");
   const [year, setYear] = useState("");
   const [source, setSource] = useState("");
@@ -196,9 +212,20 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h2 className="font-display text-lg font-bold">
-            Add from Question Bank{section ? ` → Section ${section}` : ""}
-          </h2>
+          <div>
+            <h2 className="font-display text-lg font-bold">
+              {swapTarget
+                ? `Swap question in Section ${swapTarget.section}`
+                : `Add from Question Bank${effectiveSection ? ` → Section ${effectiveSection}` : ""}`}
+            </h2>
+            {swapTarget && (
+              <p className="text-xs text-muted-foreground">
+                {swapTarget.willLockOnSave
+                  ? "Pick 1 replacement question. Saving this swap uses your final Teacher post-save edit session."
+                  : "Pick 1 replacement question from the bank."}
+              </p>
+            )}
+          </div>
           <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-muted">
             <X className="size-4" />
           </button>
@@ -325,16 +352,18 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
               Include used ({usedIds.size})
             </label>
           </div>
-          <button
-            className="underline"
-            onClick={() =>
-              setPicked(
-                new Set(visible.filter((q) => !inPaper.has(q.id) && !inPaperTexts.has(dupKey(q))).map((q) => q.id)),
-              )
-            }
-          >
-            Select all shown
-          </button>
+          {!swapTarget && (
+            <button
+              className="underline"
+              onClick={() =>
+                setPicked(
+                  new Set(visible.filter((q) => !inPaper.has(q.id) && !inPaperTexts.has(dupKey(q))).map((q) => q.id)),
+                )
+              }
+            >
+              Select all shown
+            </button>
+          )}
         </div>
         <ul className="flex-1 divide-y divide-border overflow-y-auto px-4">
           {visible.map((q) => {
@@ -345,18 +374,20 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
             const isUnique = hasQuestionTag(q, UNIQUE_QUESTION_TAG);
             return (
               <li key={q.id} className="flex gap-3 py-3 [content-visibility:auto] [contain-intrinsic-size:auto_140px]">
-                <input
-                  type="checkbox"
-                  disabled={added}
-                  checked={picked.has(q.id)}
-                  aria-label="Pick question"
-                  onChange={(e) => {
-                    const s = new Set(picked);
-                    if (e.target.checked) s.add(q.id);
-                    else s.delete(q.id);
-                    setPicked(s);
-                  }}
-                />
+                {!swapTarget && (
+                  <input
+                    type="checkbox"
+                    disabled={added}
+                    checked={picked.has(q.id)}
+                    aria-label="Pick question"
+                    onChange={(e) => {
+                      const s = new Set(picked);
+                      if (e.target.checked) s.add(q.id);
+                      else s.delete(q.id);
+                      setPicked(s);
+                    }}
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <MathText className="text-sm">{q.content}</MathText>
                   {q.options.length > 0 && (
@@ -435,10 +466,21 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
                   </button>
                   <button
                     disabled={added}
-                    onClick={() => add([q.id])}
-                    className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                    onClick={() => {
+                      if (swapTarget) {
+                        swapTarget.onSwapped(q.id);
+                        onClose();
+                      } else {
+                        add([q.id]);
+                      }
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+                      swapTarget
+                        ? "bg-primary text-primary-foreground hover:opacity-90"
+                        : "border border-input hover:bg-muted"
+                    }`}
                   >
-                    {added ? "Added" : "Add"}
+                    {added ? "In paper" : swapTarget ? "Swap in" : "Add"}
                   </button>
                 </div>
               </li>
@@ -461,15 +503,17 @@ export function BankBrowserDialog({ section, onClose }: { section?: SectionKey |
         </ul>
         <footer className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
           <button onClick={onClose} className="rounded-md border border-input px-3 py-2 text-sm hover:bg-muted">
-            Done
+            {swapTarget ? "Cancel" : "Done"}
           </button>
-          <button
-            disabled={picked.size === 0}
-            onClick={() => add([...picked])}
-            className="rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-          >
-            Add {picked.size} selected
-          </button>
+          {!swapTarget && (
+            <button
+              disabled={picked.size === 0}
+              onClick={() => add([...picked])}
+              className="rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              Add {picked.size} selected
+            </button>
+          )}
         </footer>
       </div>
     </div>

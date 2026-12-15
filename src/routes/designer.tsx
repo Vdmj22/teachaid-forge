@@ -1,8 +1,33 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
-import { ChevronDown, Code2, FilePlus, ArrowDown, ArrowUp, Gem, Library, Plus, Download, FileDown, FolderOpen, Loader2, Printer, Save, Sparkles, Star, Wand2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Code2,
+  Copy,
+  Download,
+  FileDown,
+  FilePlus,
+  FolderOpen,
+  Gem,
+  Library,
+  Loader2,
+  Lock,
+  Pencil,
+  Plus,
+  Presentation,
+  Printer,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Star,
+  Unlock,
+  Wand2,
+  X,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SectionErrorBoundary } from "@/components/ErrorBoundary";
@@ -16,6 +41,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MathText } from "@/components/MathText";
+import { SlideWatermarkLayer } from "@/components/SlideWatermark";
+import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { defaultWatermarkStyleForPosition, type SlideWatermarkPosition } from "@/lib/slide-themes";
 
 const AutoSelectDialog = lazy(() =>
   import("@/components/AutoSelectDialog").then((m) => ({ default: m.AutoSelectDialog })),
@@ -31,6 +59,7 @@ const ParentWorksheetBuilder = lazy(() =>
 );
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
+import { nextCopyTitle, resolveWorksheetEditPolicy } from "@/lib/paper-versioning";
 import {
   buildInstructions,
   cleanQuestionContent,
@@ -47,6 +76,7 @@ import {
   UNIQUE_QUESTION_TAG,
   worksheetSummary,
 } from "@/lib/qbank";
+import { saveTransferredSlides, slidesFromWorksheetQuestions } from "@/lib/slide-transfer";
 import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile } from "@/lib/markdown";
 import {
@@ -56,6 +86,8 @@ import {
   moveInSection,
   moveToSection,
   removeFromWorksheet,
+  replaceInWorksheet,
+  setActiveWorksheetPaperId,
   setPaperConfig,
   setWorksheetSections,
   toggleFavorite,
@@ -67,7 +99,6 @@ import {
 import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type Difficulty, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
-import { paperSaveTarget } from "@/lib/paper-save-target";
 import { supabase } from "@/integrations/supabase/client";
 import { scanPaperDuplicates } from "@/lib/similarity-scan";
 
@@ -110,6 +141,7 @@ const fieldClass =
   "w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40";
 
 function DesignerPage() {
+  const navigate = useNavigate();
   const { paper: requestedPaper } = Route.useSearch();
   const loadedRequestedPaper = useRef<string | null>(null);
   const { perms } = useSchool();
@@ -124,12 +156,15 @@ function DesignerPage() {
   }, []);
   const [tab, setTab] = useState<"build" | "preview" | "sheet" | "key">("build");
   const [exporting, setExporting] = useState(false);
+  const [convertingSlides, setConvertingSlides] = useState(false);
   const runDiagram = useServerFn(generateQuestionDiagram);
   const runSolve = useServerFn(solveQuestionFree);
   const [solving, setSolving] = useState<Set<string>>(new Set());
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [browse, setBrowse] = useState<{ section?: SectionKey | undefined } | null>(null);
+  const [swapState, setSwapState] = useState<{ section: SectionKey; questionId: string } | null>(null);
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const school = useSchool();
   const [savedPapers, setSavedPapers] = useState<SavedPaper[]>([]);
   const [papersOpen, setPapersOpen] = useState(false);
@@ -199,23 +234,45 @@ function DesignerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [school.school?.id, school.ready]);
 
-  const [activePaperId, setActivePaperId] = useState<string | null>(null);
-  const activePaperIdRef = useRef<string | null>(null);
-  const paperSessionRef = useRef(0);
+  const [activePaperId, setActivePaperId] = useState<string | null>(() => worksheet.activePaperId ?? null);
+  const activePaperIdRef = useRef<string | null>(worksheet.activePaperId ?? null);
+  const suppressAutoSaveRef = useRef(false);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isTeacher = school.role === "teacher";
-  const lockedPaper = isTeacher && Boolean(activePaperId);
+  // Track whether this worksheet has already been saved once or reopened (starts true if an existing saved ID is already loaded)
+  const [isPostSavePhase, setIsPostSavePhase] = useState<boolean>(() => Boolean(worksheet.activePaperId));
+  const [usedPostSaveMutation, setUsedPostSaveMutation] = useState(false);
+
+  const postSaveEditUsed = Boolean(worksheet.config.postSaveEditUsed);
+  const editPolicy = resolveWorksheetEditPolicy({
+    role: school.role,
+    isPostSavePhase,
+    postSaveEditUsed,
+  });
+  const isTeacherLocked = editPolicy.isLocked;
+  const isTeacherFinalSession = editPolicy.mode === "teacher_final_session";
 
   function setActivePaper(id: string | null) {
-    paperSessionRef.current += 1;
     activePaperIdRef.current = id;
     setActivePaperId(id);
+    setActiveWorksheetPaperId(id);
   }
+
+  // Hydrate activePaperId from persisted worksheet draft so page refresh never creates a duplicate file
+  useEffect(() => {
+    if (worksheet.activePaperId && !activePaperIdRef.current) {
+      activePaperIdRef.current = worksheet.activePaperId;
+      setActivePaperId(worksheet.activePaperId);
+      setIsPostSavePhase(true);
+    }
+  }, [worksheet.activePaperId]);
 
   useEffect(() => {
     const reset = () => {
       setActivePaper(null);
+      setIsPostSavePhase(false);
+      setUsedPostSaveMutation(false);
       setAutoState("idle");
     };
     window.addEventListener("examforge:new-paper", reset);
@@ -225,7 +282,14 @@ function DesignerPage() {
   function newPaper() {
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
-    setPaperConfig({ examTitle: "New Paper", time: "", maxMarks: "" });
+    setPaperConfig({
+      examTitle: "New Paper",
+      time: "",
+      maxMarks: "",
+      isGenerated: false,
+      postSaveEditUsed: false,
+      hasUsedSingleEdit: false,
+    });
     setTab("build");
     toast.success("Started a new blank paper. Your previous paper is saved.");
   }
@@ -250,35 +314,65 @@ function DesignerPage() {
     }));
   }
 
-  function writePaper(silent: boolean): Promise<void> {
-    const session = paperSessionRef.current;
+  function writePaper(
+    silent: boolean,
+    opts?: {
+      saveAsCopy?: boolean;
+      configOverride?: Partial<PaperConfig>;
+      sectionsOverride?: Record<SectionKey, string[]>;
+    },
+  ): Promise<void> {
     const run = async () => {
-      if (session !== paperSessionRef.current) return;
       if (school.role === "parent") return;
-      const title = worksheet.config.examTitle || "Untitled paper";
+      const saveAsCopy = Boolean(opts?.saveAsCopy);
+      const effectiveSections = opts?.sectionsOverride ?? worksheet.sections;
+      const baseConfig: PaperConfig = { ...worksheet.config, ...opts?.configOverride };
+      const rawTitle = baseConfig.examTitle || "Untitled paper";
+      const title = saveAsCopy
+        ? nextCopyTitle(
+            rawTitle,
+            savedPapers.map((p) => p.title),
+          )
+        : rawTitle;
+      const orderedQuestions = SECTION_KEYS.flatMap((key) =>
+        (effectiveSections[key] ?? [])
+          .map((id) => byId.get(id))
+          .filter((q): q is Question => Boolean(q)),
+      );
       const summary = worksheetSummary(
-        SECTION_KEYS.flatMap((key) => sectionQuestions[key]),
-        worksheet.config.subject,
-        Number(worksheet.config.maxMarks) || 0,
+        orderedQuestions,
+        baseConfig.subject,
+        Number(baseConfig.maxMarks) || 0,
       );
       const nextConfig: PaperConfig = {
-        ...worksheet.config,
+        ...baseConfig,
+        examTitle: title,
         subject: summary.subject,
         maxMarks: String(summary.maxMarks),
+        postSaveEditUsed: Boolean(baseConfig.postSaveEditUsed),
       };
+
+      if (saveAsCopy) {
+        setPaperConfig({ examTitle: title });
+      }
 
       // Guest localStorage persistence (per AGENTS.md)
       if (!school.school || !school.user) {
-        const { id: currentId } = paperSaveTarget(activePaperIdRef.current, () => crypto.randomUUID());
+        let currentId = saveAsCopy ? null : activePaperIdRef.current;
+        if (!currentId && !saveAsCopy) {
+          const existing = savedPapers.find((p) => p.title.trim().toLowerCase() === title.trim().toLowerCase());
+          if (existing) currentId = existing.id;
+        }
+        const finalId = currentId ?? crypto.randomUUID();
         const entry: SavedPaper = {
-          id: currentId,
+          id: finalId,
           title,
           createdAt: new Date().toISOString(),
           config: nextConfig,
-          sections: worksheet.sections,
+          sections: effectiveSections,
         };
         setSavedPapers((prev) => {
-          const next = [entry, ...prev.filter((p) => p.id !== currentId)];
+          const next = [entry, ...prev.filter((p) => p.id !== finalId)];
           try {
             localStorage.setItem(PAPERS_KEY, JSON.stringify(next));
           } catch {
@@ -286,23 +380,36 @@ function DesignerPage() {
           }
           return next;
         });
-        activePaperIdRef.current = currentId;
-        setActivePaperId(currentId);
+        setActivePaper(finalId);
         notifySavedPapersChanged();
-        if (!silent) toast.success(`"${title}" saved on this device.`);
+        if (!silent) {
+          toast.success(saveAsCopy ? `Saved copy as "${title}".` : `"${title}" saved on this device.`);
+        }
         return;
       }
 
-      const { id: currentId, isNew } = paperSaveTarget(activePaperIdRef.current, () => crypto.randomUUID());
+      let currentId = saveAsCopy ? null : activePaperIdRef.current;
+      if (!currentId && !saveAsCopy && school.school) {
+        const { data: found } = await supabase
+          .from("saved_papers")
+          .select("id")
+          .eq("school_id", school.school.id)
+          .eq("created_by", school.user.id)
+          .ilike("title", title)
+          .limit(1);
+        if (found && found.length > 0 && found[0]) {
+          currentId = found[0].id;
+        }
+      }
 
       const payload = {
         title,
         kind: "paper",
         config: nextConfig,
-        sections: worksheet.sections,
+        sections: effectiveSections,
       };
       let savedEntry: SavedPaper | undefined;
-      if (!isNew) {
+      if (currentId) {
         const { data, error } = await supabase
           .from("saved_papers")
           .update(payload as never)
@@ -314,21 +421,20 @@ function DesignerPage() {
       } else {
         const { data, error } = await supabase
           .from("saved_papers")
-          .insert({ ...payload, id: currentId, school_id: school.school.id, created_by: school.user.id } as never)
+          .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
           .select("id, title, config, sections, created_by, created_at")
           .single();
         if (error) throw error;
         savedEntry = mapRows([data])[0];
       }
       if (savedEntry) {
-        if (session === paperSessionRef.current) {
-          activePaperIdRef.current = savedEntry.id;
-          setActivePaperId(savedEntry.id);
-        }
+        setActivePaper(savedEntry.id);
         setSavedPapers((prev) => [savedEntry, ...prev.filter((p) => p.id !== savedEntry.id)]);
       }
       notifySavedPapersChanged();
-      if (!silent) toast.success(`"${title}" saved to your account.`);
+      if (!silent) {
+        toast.success(saveAsCopy ? `Saved copy as "${title}".` : `"${title}" saved to your account.`);
+      }
     };
 
     const next = writeChainRef.current.then(run, run);
@@ -339,11 +445,96 @@ function DesignerPage() {
   async function savePaper() {
     setSavingPaper(true);
     try {
-      await writePaper(false);
+      const shouldFinalizeTeacherPostSave =
+        isTeacher && isPostSavePhase && usedPostSaveMutation && !postSaveEditUsed;
+      if (shouldFinalizeTeacherPostSave) {
+        setPaperConfig({ postSaveEditUsed: true });
+      }
+      await writePaper(
+        false,
+        shouldFinalizeTeacherPostSave ? { configOverride: { postSaveEditUsed: true } } : undefined,
+      );
+      if (isTeacher) {
+        setIsPostSavePhase(true);
+        if (shouldFinalizeTeacherPostSave) {
+          setUsedPostSaveMutation(false);
+          toast.info("Final post-save edit saved. Worksheet is now locked for Teacher (Admin access only).");
+        }
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save the paper.");
     } finally {
       setSavingPaper(false);
+    }
+  }
+
+  async function saveAsCopy() {
+    setSavingPaper(true);
+    try {
+      await writePaper(false, { saveAsCopy: true });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save a copy.");
+    } finally {
+      setSavingPaper(false);
+    }
+  }
+
+  async function handleConvertToSlides() {
+    const ordered = SECTION_KEYS.flatMap((k) => sectionQuestions[k]);
+    if (!ordered.length) {
+      toast.error("Add some questions to the worksheet first.");
+      return;
+    }
+    setConvertingSlides(true);
+    try {
+      await ensureDiagramsLoaded(ordered.map((q) => q.id));
+      const latestMap = new Map(getQuestions().map((q) => [q.id, q]));
+      const hydrated = ordered.map((q) => latestMap.get(q.id) ?? q);
+      const { slides, meta } = slidesFromWorksheetQuestions(hydrated, paperConfig);
+      saveTransferredSlides(slides, meta);
+      toast.success(
+        `Converted ${hydrated.length} question${hydrated.length === 1 ? "" : "s"} into ${slides.length} slide${slides.length === 1 ? "" : "s"}.`,
+      );
+      void navigate({ to: "/slides" });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not convert worksheet to slides.");
+    } finally {
+      setConvertingSlides(false);
+    }
+  }
+
+  /**
+   * Handles question edit/swap/delete completion according to role policy:
+   * - Admin: unlimited editing, never locks.
+   * - Teacher (initial draft): normal editing, never locks prematurely.
+   * - Teacher (post-save final session): marks postSaveEditUsed = true and persists in-place.
+   */
+  function handleQuestionModification(
+    actionLabel: string,
+    opts?: {
+      sectionsOverride?: Record<SectionKey, string[]>;
+      lockImmediatelyForTeacher?: boolean;
+    },
+  ) {
+    if (!isTeacher || !isPostSavePhase) {
+      toast.success(`${actionLabel}.`);
+      return;
+    }
+    if (opts?.lockImmediatelyForTeacher) {
+      setPaperConfig({ isGenerated: true, postSaveEditUsed: true });
+      setUsedPostSaveMutation(false);
+      void writePaper(true, {
+        configOverride: { isGenerated: true, postSaveEditUsed: true },
+        ...(opts.sectionsOverride ? { sectionsOverride: opts.sectionsOverride } : {}),
+      });
+      toast.success(`${actionLabel}. Worksheet is now locked for Teacher (Admin access only).`);
+    } else {
+      setUsedPostSaveMutation(true);
+      // Persist postSaveEditUsed = true on the saved record so closing & reopening after modifying locks it
+      void writePaper(true, {
+        configOverride: { isGenerated: true, postSaveEditUsed: true },
+        ...(opts?.sectionsOverride ? { sectionsOverride: opts.sectionsOverride } : {}),
+      });
     }
   }
 
@@ -355,12 +546,21 @@ function DesignerPage() {
       firstAuto.current = false;
       return;
     }
+    if (suppressAutoSaveRef.current) {
+      suppressAutoSaveRef.current = false;
+      return;
+    }
     if (!school.school || !school.user || school.role === "parent") return;
     const hasQs = SECTION_KEYS.some((k) => worksheet.sections[k].length > 0);
     if (!hasQs && !activePaperIdRef.current) return;
     const t = setTimeout(() => {
       setAutoState("saving");
-      writePaper(true).then(
+      writePaper(
+        true,
+        isTeacher && isPostSavePhase && usedPostSaveMutation
+          ? { configOverride: { postSaveEditUsed: true } }
+          : undefined,
+      ).then(
         () => setAutoState("saved"),
         () => setAutoState("error"),
       );
@@ -370,6 +570,11 @@ function DesignerPage() {
   }, [autoKey, schoolId]);
 
   function loadPaper(p: SavedPaper) {
+    // Bind existing paper ID BEFORE mutating config/sections so reopen always updates in-place
+    suppressAutoSaveRef.current = true;
+    setActivePaper(p.id);
+    setIsPostSavePhase(true);
+    setUsedPostSaveMutation(false);
     setPaperConfig({
       ...p.config,
       board: paperBoards(
@@ -383,12 +588,14 @@ function DesignerPage() {
       showSections: p.config.showSections ?? true,
       showMarks: p.config.showMarks ?? true,
       showTime: p.config.showTime ?? true,
+      isGenerated: p.config.isGenerated ?? true,
+      postSaveEditUsed: Boolean(p.config.postSaveEditUsed),
     });
     setWorksheetSections(p.sections);
-    setActivePaper(p.id);
     setPapersOpen(false);
     setTab("build");
-    toast.success(`Loaded "${p.title}".`);
+    setAutoState("saved");
+    toast.success(`Loaded "${p.title}" (editing in-place).`);
   }
 
   useEffect(() => {
@@ -698,10 +905,21 @@ function DesignerPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {totalQuestions > 0 && perms.canSlides && (
+            <button
+              type="button"
+              onClick={() => void handleConvertToSlides()}
+              disabled={convertingSlides}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3.5 text-sm font-semibold text-accent-foreground shadow-paper hover:opacity-90 disabled:opacity-60"
+            >
+              {convertingSlides ? <Loader2 className="size-4 animate-spin" /> : <Presentation className="size-4" />}
+              Convert to Slides
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setPapersOpen(true)}
-            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted tabular-nums"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted tabular-nums"
           >
             <FolderOpen className="size-4" />
             Saved{savedPapers.length > 0 ? ` (${savedPapers.length})` : ""}
@@ -710,16 +928,25 @@ function DesignerPage() {
             type="button"
             onClick={() => void savePaper()}
             disabled={savingPaper}
-            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted disabled:opacity-60"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted disabled:opacity-60"
           >
             {savingPaper ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
+          </button>
+          <button
+            type="button"
+            onClick={() => void saveAsCopy()}
+            disabled={savingPaper || totalQuestions === 0}
+            title="Save a separate versioned copy (e.g. v2)"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          >
+            <Copy className="size-4" /> Save as Copy
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 disabled={exporting}
-                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-sm font-semibold text-primary-foreground shadow-paper hover:opacity-90 disabled:opacity-60"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-sm font-semibold text-primary-foreground shadow-paper hover:opacity-90 disabled:opacity-60"
               >
                 {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                 Export
@@ -770,6 +997,9 @@ function DesignerPage() {
                 <Code2 className="size-4" /> Answer key LaTeX (.tex)
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={savingPaper || totalQuestions === 0} onSelect={() => void saveAsCopy()}>
+                <Copy className="size-4" /> Save as copy (new version)
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={newPaper}>
                 <FilePlus className="size-4" /> Start new blank paper
               </DropdownMenuItem>
@@ -777,6 +1007,29 @@ function DesignerPage() {
           </DropdownMenu>
         </div>
       </div>
+
+      {totalQuestions > 0 && editPolicy.badgeLabel && (
+        <div
+          data-testid="worksheet-edit-lock-bar"
+          className={`no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-sm shadow-paper ${
+            isTeacherLocked
+              ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+              : "border-border bg-card text-foreground"
+          }`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            {isTeacherLocked ? (
+              <Lock className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+            ) : (
+              <Unlock className="size-4 shrink-0 text-primary" />
+            )}
+            <span>{editPolicy.badgeLabel}</span>
+          </div>
+          {editPolicy.helperText && (
+            <span className="text-xs text-muted-foreground">{editPolicy.helperText}</span>
+          )}
+        </div>
+      )}
 
       {(missingFigures > 0 || (missingSolutions.length > 0 && totalQuestions > 0)) && (
         <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm shadow-paper">
@@ -859,11 +1112,114 @@ function DesignerPage() {
               readOnly={totalQuestions > 0}
             />
             {totalQuestions > 0 && <p className="-mt-2 text-xs text-muted-foreground">Subject and maximum marks are filled from the questions in this paper.</p>}
-            <Field
-              label="Watermark (optional)"
-              value={worksheet.config.watermark}
-              onChange={(v) => setPaperConfig({ watermark: v })}
-            />
+            <div className="space-y-2 rounded-lg border border-border/70 bg-background/60 p-2.5">
+              <Field
+                label="Watermark text (optional)"
+                value={worksheet.config.watermark}
+                onChange={(v) => setPaperConfig({ watermark: v })}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-card px-2.5 py-1 text-xs font-medium hover:bg-muted">
+                  <span>{worksheet.config.watermarkLogoDataUrl ? "Change watermark logo" : "Upload logo (PNG/SVG/JPG)"}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/svg+xml,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      if (!file.type.startsWith("image/") || file.size > 3 * 1024 * 1024) {
+                        toast.error("Please pick an image under 3 MB.");
+                        return;
+                      }
+                      const r = new FileReader();
+                      r.onload = () => {
+                        const safe = sanitizeImageDataUrl(String(r.result));
+                        if (!safe) {
+                          toast.error("Unsupported logo image.");
+                          return;
+                        }
+                        setPaperConfig({ watermarkLogoDataUrl: safe.dataUrl });
+                        toast.success("Worksheet watermark logo added.");
+                      };
+                      r.readAsDataURL(file);
+                    }}
+                  />
+                </label>
+                {worksheet.config.watermarkLogoDataUrl && (
+                  <>
+                    <img
+                      src={worksheet.config.watermarkLogoDataUrl}
+                      alt="Worksheet watermark logo"
+                      referrerPolicy="no-referrer"
+                      className="h-6 max-w-14 rounded border border-border bg-white object-contain p-0.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPaperConfig({ watermarkLogoDataUrl: undefined })}
+                      className="rounded border border-input px-2 py-0.5 text-[11px] text-destructive hover:bg-muted"
+                    >
+                      Remove
+                    </button>
+                  </>
+                )}
+              </div>
+              {(worksheet.config.watermark.trim() || worksheet.config.watermarkLogoDataUrl) && (
+                <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-muted-foreground">
+                  <label className="col-span-2 block">
+                    Position
+                    <select
+                      className={`${fieldClass} mt-1 text-xs`}
+                      value={worksheet.config.watermarkPosition ?? "center_diagonal"}
+                      onChange={(e) => {
+                        const pos = e.target.value as SlideWatermarkPosition;
+                        const def = defaultWatermarkStyleForPosition(pos);
+                        setPaperConfig({
+                          watermarkPosition: pos,
+                          watermarkOpacity: def.opacity,
+                          watermarkRotation: def.rotation,
+                        });
+                      }}
+                    >
+                      <option value="center_diagonal">Center Diagonal</option>
+                      <option value="bottom_right">Bottom-Right Corner</option>
+                      <option value="top_right">Top-Right Corner</option>
+                      <option value="tiled">Tiled Pattern</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <div className="flex justify-between">
+                      <span>Opacity</span>
+                      <span className="font-mono tabular-nums">{worksheet.config.watermarkOpacity ?? 12}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={50}
+                      value={worksheet.config.watermarkOpacity ?? 12}
+                      onChange={(e) => setPaperConfig({ watermarkOpacity: Number(e.target.value) })}
+                      className="w-full"
+                    />
+                  </label>
+                  <label className="block">
+                    <div className="flex justify-between">
+                      <span>Rotation</span>
+                      <span className="font-mono tabular-nums">{worksheet.config.watermarkRotation ?? -30}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-45}
+                      max={45}
+                      step={5}
+                      value={worksheet.config.watermarkRotation ?? -30}
+                      onChange={(e) => setPaperConfig({ watermarkRotation: Number(e.target.value) })}
+                      className="w-full"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -949,13 +1305,17 @@ function DesignerPage() {
               />
             </div>
             <button
-              hidden={lockedPaper}
+              type="button"
+              disabled={isTeacherLocked}
               onClick={() => {
                 clearWorksheet();
                 setActivePaper(null);
+                setIsPostSavePhase(false);
+                setUsedPostSaveMutation(false);
+                setPaperConfig({ isGenerated: false, postSaveEditUsed: false, hasUsedSingleEdit: false });
                 toast.success("Paper cleared.");
               }}
-              className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted"
+              className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
             >
               Clear all sections
             </button>
@@ -998,8 +1358,9 @@ function DesignerPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={isTeacherLocked}
                       onClick={() => setBrowse({})}
-                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-paper hover:opacity-90"
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-paper hover:opacity-90 disabled:opacity-50"
                     >
                       <Library className="size-3.5" /> Add from Bank
                     </button>
@@ -1080,7 +1441,12 @@ function DesignerPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     {perms.canBank && (
-                      <button onClick={() => setBrowse({ section: key })} className="inline-flex items-center gap-1 rounded-md border border-input px-2 py-1 text-xs hover:bg-muted">
+                      <button
+                        type="button"
+                        disabled={isTeacherLocked}
+                        onClick={() => setBrowse({ section: key })}
+                        className="inline-flex items-center gap-1 rounded-md border border-input px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                      >
                         <Plus className="size-3" /> Add to this section
                       </button>
                     )}
@@ -1100,19 +1466,33 @@ function DesignerPage() {
                     <li key={q.id} className="flex gap-3 p-4">
                       <div className="flex flex-col gap-1">
                         <button
+                          type="button"
+                          disabled={isTeacherLocked}
                           onClick={() => {
-                            if (realIdx >= 0) moveInSection(key, realIdx, -1);
+                            if (realIdx >= 0) {
+                              moveInSection(key, realIdx, -1);
+                              if (isTeacherFinalSession) {
+                                handleQuestionModification("Question moved", { lockImmediatelyForTeacher: false });
+                              }
+                            }
                           }}
-                          className="rounded border border-input p-1 hover:bg-muted"
+                          className="rounded border border-input p-1 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
                           aria-label="Move up"
                         >
                           <ArrowUp className="size-3.5" />
                         </button>
                         <button
+                          type="button"
+                          disabled={isTeacherLocked}
                           onClick={() => {
-                            if (realIdx >= 0) moveInSection(key, realIdx, 1);
+                            if (realIdx >= 0) {
+                              moveInSection(key, realIdx, 1);
+                              if (isTeacherFinalSession) {
+                                handleQuestionModification("Question moved", { lockImmediatelyForTeacher: false });
+                              }
+                            }
                           }}
-                          className="rounded border border-input p-1 hover:bg-muted"
+                          className="rounded border border-input p-1 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
                           aria-label="Move down"
                         >
                           <ArrowDown className="size-3.5" />
@@ -1190,14 +1570,20 @@ function DesignerPage() {
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 flex-col items-end gap-2">
+                      <div className="flex shrink-0 flex-col items-end gap-1.5">
                         <span className="text-xs font-medium text-muted-foreground tabular-nums">
                           {q.marks} m
                         </span>
                         <select
                           value={key}
-                          onChange={(e) => moveToSection(q.id, e.target.value as SectionKey)}
-                          className="rounded border border-input bg-card px-1.5 py-1 text-xs"
+                          disabled={isTeacherLocked}
+                          onChange={(e) => {
+                            moveToSection(q.id, e.target.value as SectionKey);
+                            if (isTeacherFinalSession) {
+                              handleQuestionModification("Question moved to section", { lockImmediatelyForTeacher: false });
+                            }
+                          }}
+                          className="rounded border border-input bg-card px-1.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {SECTION_KEYS.map((s) => (
                             <option key={s} value={s}>
@@ -1205,14 +1591,68 @@ function DesignerPage() {
                             </option>
                           ))}
                         </select>
-                        <button
-                          hidden={lockedPaper}
-                          onClick={() => removeFromWorksheet(q.id)}
-                          className="text-muted-foreground hover:text-destructive"
-                          aria-label="Remove question"
-                        >
-                          <X className="size-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isTeacherLocked}
+                            onClick={() => setEditingQuestion(q)}
+                            title={
+                              isTeacherLocked
+                                ? "Locked for Teacher · Admin access only"
+                                : isTeacherFinalSession
+                                  ? "Edit this question (uses final post-save edit session)"
+                                  : "Edit this question"
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-input px-2 py-1 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                            aria-label="Edit question"
+                          >
+                            <Pencil className="size-3" /> Edit
+                          </button>
+                          {perms.canBank && (
+                            <button
+                              type="button"
+                              disabled={isTeacherLocked}
+                              onClick={() => setSwapState({ section: key, questionId: q.id })}
+                              title={
+                                isTeacherLocked
+                                  ? "Locked for Teacher · Admin access only"
+                                  : isTeacherFinalSession
+                                    ? "Swap with another bank question (uses final post-save edit session)"
+                                    : "Swap with another bank question"
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-input px-2 py-1 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                              aria-label="Swap question"
+                            >
+                              <RefreshCw className="size-3" /> Swap
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isTeacherLocked}
+                            onClick={() => {
+                              const nextSections = { ...worksheet.sections };
+                              SECTION_KEYS.forEach((s) => {
+                                nextSections[s] = nextSections[s].filter((qid) => qid !== q.id);
+                              });
+                              removeFromWorksheet(q.id);
+                              handleQuestionModification("Question removed", {
+                                sectionsOverride: nextSections,
+                                lockImmediatelyForTeacher: isTeacherFinalSession,
+                              });
+                            }}
+                            title={
+                              isTeacherLocked
+                                ? "Locked for Teacher · Admin access only"
+                                : isTeacherFinalSession
+                                  ? "Remove question (uses final post-save edit session)"
+                                  : "Remove question"
+                            }
+                            className="rounded border border-input p-1 text-muted-foreground hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
+                            aria-label="Remove question"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </li>
                     );
@@ -1268,10 +1708,55 @@ function DesignerPage() {
           />
         </Suspense>
       )}
-      {browse && (
+      {(browse || swapState) && (
         <Suspense fallback={null}>
-          <BankBrowserDialog section={browse.section} onClose={() => setBrowse(null)} />
+          <BankBrowserDialog
+            section={swapState?.section ?? browse?.section}
+            swapTarget={
+              swapState
+                ? {
+                    section: swapState.section,
+                    questionId: swapState.questionId,
+                    willLockOnSave: isTeacherFinalSession,
+                    onSwapped: (newQuestionId) => {
+                      const nextSections = { ...worksheet.sections };
+                      const list = [...nextSections[swapState.section]];
+                      const idx = list.indexOf(swapState.questionId);
+                      if (idx >= 0) {
+                        list[idx] = newQuestionId;
+                        nextSections[swapState.section] = list;
+                      }
+                      const ok = replaceInWorksheet(swapState.section, swapState.questionId, newQuestionId);
+                      if (ok) {
+                        handleQuestionModification("Question swapped", {
+                          sectionsOverride: nextSections,
+                          lockImmediatelyForTeacher: isTeacherFinalSession,
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+            onClose={() => {
+              setBrowse(null);
+              setSwapState(null);
+            }}
+          />
         </Suspense>
+      )}
+      {editingQuestion && (
+        <EditWorksheetQuestionDialog
+          question={editingQuestion}
+          willLockOnSave={isTeacherFinalSession}
+          onClose={() => setEditingQuestion(null)}
+          onSave={(patch) => {
+            updateQuestion(editingQuestion.id, patch);
+            setEditingQuestion(null);
+            handleQuestionModification("Question updated", {
+              lockImmediatelyForTeacher: isTeacherFinalSession,
+            });
+          }}
+        />
       )}
       {papersOpen && (
         <SavedPapersDialog
@@ -1343,18 +1828,31 @@ function PaperSheet({
     <div
       style={
         a4
-          ? { fontFamily, fontSize: fontPx, lineHeight: 1.35, width: "210mm", minHeight: "297mm", padding: `${marginMm}mm`, zoom, backgroundImage: "repeating-linear-gradient(to bottom, transparent 0, transparent calc(297mm - 1px), hsl(0 70% 50% / 0.35) calc(297mm - 1px), hsl(0 70% 50% / 0.35) 297mm)" }
-          : { fontFamily, fontSize: fontPx, lineHeight: 1.35 }
+          ? { containerType: "inline-size", fontFamily, fontSize: fontPx, lineHeight: 1.35, width: "210mm", minHeight: "297mm", padding: `${marginMm}mm`, zoom, backgroundImage: "repeating-linear-gradient(to bottom, transparent 0, transparent calc(297mm - 1px), hsl(0 70% 50% / 0.35) calc(297mm - 1px), hsl(0 70% 50% / 0.35) 297mm)" }
+          : { containerType: "inline-size", fontFamily, fontSize: fontPx, lineHeight: 1.35 }
       }
-      className={a4 ? "print-sheet relative mx-auto bg-card text-card-foreground shadow-paper" : "print-sheet relative mx-auto max-w-[820px] rounded-xl border border-border bg-card p-10 shadow-paper"}
+      className={a4 ? "print-sheet relative isolate mx-auto overflow-hidden bg-card text-card-foreground shadow-paper" : "print-sheet relative isolate mx-auto max-w-[820px] overflow-hidden rounded-xl border border-border bg-card p-10 shadow-paper"}
     >
       <style>{`@media print { @page { size: A4; margin: ${marginMm}mm; } }`}</style>
-      {config.watermark && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="rotate-[-30deg] font-display text-6xl font-bold text-foreground/5">
-            {config.watermark}
-          </span>
-        </div>
+      {(config.watermark?.trim() || config.watermarkLogoDataUrl) && (
+        <SlideWatermarkLayer
+          fgHex="0F172A"
+          watermark={{
+            enabled: true,
+            type:
+              config.watermark?.trim() && config.watermarkLogoDataUrl
+                ? "both"
+                : config.watermarkLogoDataUrl
+                  ? "logo"
+                  : "text",
+            text: config.watermark || "",
+            logoDataUrl: config.watermarkLogoDataUrl,
+            position: config.watermarkPosition ?? "center_diagonal",
+            opacity: config.watermarkOpacity ?? 12,
+            scale: config.watermarkScale ?? 100,
+            rotation: config.watermarkRotation ?? -30,
+          }}
+        />
       )}
       {(config.template ?? "cbse") === "cbse" && (
         <div className="mb-2 flex items-start justify-between text-xs">
@@ -1651,6 +2149,137 @@ function SavedPapersDialog({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function EditWorksheetQuestionDialog({
+  question,
+  willLockOnSave = false,
+  onSave,
+  onClose,
+}: {
+  question: Question;
+  willLockOnSave?: boolean;
+  onSave: (patch: Partial<Question>) => void;
+  onClose: () => void;
+}) {
+  const [content, setContent] = useState(question.content);
+  const [optionsText, setOptionsText] = useState(question.options.join("\n"));
+  const [marks, setMarks] = useState(String(question.marks));
+  const [answer, setAnswer] = useState(question.answer ?? "");
+  const [solution, setSolution] = useState(question.solution ?? "");
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = content.trim();
+    if (!cleaned) {
+      toast.error("Question text cannot be empty.");
+      return;
+    }
+    const nextOptions = optionsText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    onSave({
+      content: cleaned,
+      options: nextOptions,
+      marks: Math.max(1, Number(marks) || question.marks),
+      answer: answer.trim() || undefined,
+      solution: solution.trim() || undefined,
+    });
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit worksheet question"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card shadow-paper"
+      >
+        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Edit question</h2>
+            <p className="text-xs text-muted-foreground">
+              {willLockOnSave
+                ? "Saving this edit uses your final Teacher post-save edit session and locks this worksheet for Teachers."
+                : "Update the question text, options, marks, or solution."}
+            </p>
+          </div>
+          <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Close">
+            <X className="size-4" />
+          </Button>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto p-5 text-sm">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              Question text (supports $...$ LaTeX)
+            </label>
+            <textarea
+              rows={4}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              className={`${fieldClass} font-mono`}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              MCQ options (one per line, optional)
+            </label>
+            <textarea
+              rows={3}
+              value={optionsText}
+              onChange={(e) => setOptionsText(e.target.value)}
+              className={`${fieldClass} font-mono`}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Marks</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={marks}
+                onChange={(e) => setMarks(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Answer key</label>
+              <input
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                placeholder="e.g. (b) or 42"
+                className={fieldClass}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              Step-by-step solution (optional)
+            </label>
+            <textarea
+              rows={3}
+              value={solution}
+              onChange={(e) => setSolution(e.target.value)}
+              className={`${fieldClass} font-mono`}
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit">{willLockOnSave ? "Save final edit & lock" : "Save changes"}</Button>
+        </div>
+      </form>
     </div>
   );
 }

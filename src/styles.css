@@ -121,9 +121,51 @@
 }
 
 .math-body .katex-display {
-  margin: 0.5em 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  margin: 0.45em 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.math-body .katex-display > .katex {
+  max-width: 100%;
+  white-space: normal;
+  display: inline-block;
+}
+
+.math-body .math-key-term {
+  font-weight: 700;
+}
+
+.slide-dark .math-body .math-key-term {
+  color: #fde68a;
+}
+
+.math-body .math-bullet-list {
+  margin: 0.3em 0;
+  padding-left: 1.25em;
+  list-style-type: disc;
+}
+
+.math-body .math-bullet-list li {
+  margin: 0.24em 0;
+}
+
+.math-body .math-para + .math-para {
+  margin-top: 0.45em;
+}
+
+.math-body .math-subq {
+  margin-top: 0.55em;
+}
+
+.math-body .math-subq:first-child {
+  margin-top: 0;
+}
+
+.math-body .math-or-line {
+  margin: 0.45em 0;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .math-body {
@@ -152,6 +194,15 @@
 .math-body .math-table th {
   background-color: var(--color-muted);
   font-weight: 600;
+}
+
+.slide-dark .math-body .math-table th,
+.slide-dark .math-body .math-table td {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.slide-dark .math-body .math-table th {
+  background-color: rgba(255, 255, 255, 0.12);
 }
 
 @media print {

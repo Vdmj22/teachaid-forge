@@ -1,11 +1,14 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { memo, useMemo } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { wrapLongDisplayLatex } from "@/lib/math-format";
+import { formatSubQuestionsOnNewLines } from "@/lib/slide-split";
 import { cn } from "@/lib/utils";
 
 function renderSegment(tex: string, display: boolean) {
+  const prepared = display ? wrapLongDisplayLatex(tex) : tex;
   try {
-    return katex.renderToString(tex, {
+    return katex.renderToString(prepared, {
       displayMode: display,
       throwOnError: false,
       output: "html",
@@ -24,6 +27,16 @@ function escapeHtml(text: string) {
     .replace(/"/g, "&quot;");
 }
 
+function renderPlainWithHighlights(text: string): string {
+  const escaped = escapeHtml(text);
+  // Highlight **key terms** safely without raw HTML injection
+  const highlighted = escaped.replace(
+    /\*\*([^*\n]+?)\*\*/g,
+    '<strong class="math-key-term">$1</strong>',
+  );
+  return highlighted.replace(/\n/g, "<br/>");
+}
+
 function renderInlineMath(source: string): string {
   const parts = source.split(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]*?\$)/g);
   return parts
@@ -36,9 +49,75 @@ function renderInlineMath(source: string): string {
         return renderSegment(part.slice(2, -2), false);
       if (part.startsWith("$") && part.endsWith("$") && part.length > 2)
         return renderSegment(part.slice(1, -1), false);
-      return escapeHtml(part).replace(/\n/g, "<br/>");
+      return renderPlainWithHighlights(part);
     })
     .join("");
+}
+
+const BULLET_LINE_RE = /^\s*(?:[-•])\s+(.+)$/;
+const SUBQ_START_RE = /^\s*(?:\((?:i{1,3}|iv|v|vi{0,3}|ix|x|[a-h])\)|[a-h]\))\s+/i;
+const OR_ONLY_RE = /^\s*(?:\*{0,2})OR(?:\*{0,2})\s*$/;
+
+function renderParagraphs(text: string): string {
+  const paras = text
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paras.length <= 1) {
+    const only = paras[0] ?? "";
+    if (!only) return "";
+    if (OR_ONLY_RE.test(only)) return `<div class="math-or-line">${renderInlineMath(only)}</div>`;
+    if (SUBQ_START_RE.test(only)) return `<div class="math-subq">${renderInlineMath(only)}</div>`;
+    return renderInlineMath(text);
+  }
+  return paras
+    .map((p) => {
+      if (OR_ONLY_RE.test(p)) return `<div class="math-or-line">${renderInlineMath(p)}</div>`;
+      if (SUBQ_START_RE.test(p)) return `<div class="math-subq">${renderInlineMath(p)}</div>`;
+      return `<div class="math-para">${renderInlineMath(p)}</div>`;
+    })
+    .join("");
+}
+
+function renderBlocksWithBullets(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const hasBullet = lines.some((l) => BULLET_LINE_RE.test(l));
+  if (!hasBullet) return renderParagraphs(text);
+
+  const blocks: string[] = [];
+  let textBuf: string[] = [];
+  let bulletBuf: string[] = [];
+
+  const flushText = () => {
+    if (!textBuf.length) return;
+    blocks.push(renderParagraphs(textBuf.join("\n")));
+    textBuf = [];
+  };
+  const flushBullets = () => {
+    if (!bulletBuf.length) return;
+    blocks.push(
+      `<ul class="math-bullet-list">${bulletBuf
+        .map((item) => `<li>${renderInlineMath(item)}</li>`)
+        .join("")}</ul>`,
+    );
+    bulletBuf = [];
+  };
+
+  for (const line of lines) {
+    const m = line.match(BULLET_LINE_RE);
+    if (m) {
+      flushText();
+      bulletBuf.push(m[1]!.trim());
+    } else if (!line.trim() && bulletBuf.length) {
+      flushBullets();
+    } else {
+      flushBullets();
+      textBuf.push(line);
+    }
+  }
+  flushBullets();
+  flushText();
+  return blocks.join("");
 }
 
 const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
@@ -101,13 +180,13 @@ const MATH_CACHE_LIMIT = 2500;
 const mathHtmlCache = new Map<string, string>();
 
 function computeMathHtml(source: string): string {
-  if (!source.includes("|")) return renderInlineMath(source);
+  if (!source.includes("|")) return renderBlocksWithBullets(source);
   const lines = source.split(/\r?\n/);
   const blocks: string[] = [];
   let textBuf: string[] = [];
   const flushText = () => {
     if (!textBuf.length) return;
-    blocks.push(renderInlineMath(textBuf.join("\n")));
+    blocks.push(renderBlocksWithBullets(textBuf.join("\n")));
     textBuf = [];
   };
   let i = 0;
@@ -154,16 +233,68 @@ export function mathToHtml(source: string): string {
   return html;
 }
 
+/**
+ * Scales down any wide display equation that still exceeds its container width
+ * (e.g. wide matrices or nested fractions) so it stays fully visible with zero
+ * horizontal scrollbars.
+ */
+function fitDisplayEquations(container: HTMLElement) {
+  const displays = container.querySelectorAll<HTMLElement>(".katex-display");
+  if (!displays.length) return;
+  const maxWidth = container.clientWidth;
+  if (!maxWidth) return;
+
+  for (const displayEl of displays) {
+    const katexEl = displayEl.querySelector<HTMLElement>(":scope > .katex");
+    if (!katexEl) continue;
+
+    katexEl.style.transform = "";
+    katexEl.style.transformOrigin = "";
+    displayEl.style.height = "";
+
+    const naturalW = katexEl.scrollWidth;
+    const naturalH = katexEl.offsetHeight;
+    if (naturalW > maxWidth + 2 && naturalW > 0) {
+      const ratio = Math.max(0.5, (maxWidth - 2) / naturalW);
+      katexEl.style.transformOrigin = "left top";
+      katexEl.style.transform = `scale(${ratio.toFixed(4)})`;
+      if (naturalH > 0) {
+        displayEl.style.height = `${Math.ceil(naturalH * ratio)}px`;
+      }
+    }
+  }
+}
+
 export const MathText = memo(function MathText({
   children,
   className,
+  breakSubQuestions = false,
 }: {
   children: string;
   className?: string;
+  breakSubQuestions?: boolean;
 }) {
-  const html = useMemo(() => mathToHtml(children ?? ""), [children]);
+  const ref = useRef<HTMLDivElement>(null);
+  const preparedSource = useMemo(
+    () => (breakSubQuestions ? formatSubQuestionsOnNewLines(children ?? "") : (children ?? "")),
+    [children, breakSubQuestions],
+  );
+  const html = useMemo(() => mathToHtml(preparedSource), [preparedSource]);
+  const hasDisplayMath = html.includes("katex-display");
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !hasDisplayMath) return;
+    fitDisplayEquations(el);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => fitDisplayEquations(el));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [html, hasDisplayMath]);
+
   return (
     <div
+      ref={ref}
       className={cn("math-body leading-relaxed", className)}
       dangerouslySetInnerHTML={{ __html: html }}
     />

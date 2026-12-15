@@ -1,14 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   Eye,
   EyeOff,
   FileDown,
+  FileText,
   Gem,
   ImageIcon,
   Library,
@@ -28,6 +30,8 @@ import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { MathText } from "@/components/MathText";
 import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
+import { SlideStudioBar } from "@/components/SlideStudioBar";
+import { SlideWatermarkLayer } from "@/components/SlideWatermark";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
 import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import {
@@ -38,16 +42,31 @@ import {
   hasQuestionTag,
   matchesBoardFilter,
   matchesSourceFilter,
+  matchesSubjectFilter,
   matchesYear,
   mcqAnswerIndex,
   mergeYearLists,
   NO_SOURCE,
   NO_YEAR,
-  splitForSlides,
   UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
-import { questionLayout, type QuestionLayout } from "@/lib/slide-layout";
+import { useSchool } from "@/lib/school";
+import { questionLayout } from "@/lib/slide-layout";
+import {
+  DEFAULT_STUDIO_STYLE,
+  normalizeStudioStyle,
+  resolveSlideAppearance,
+  type SlideStudioStyle,
+} from "@/lib/slide-themes";
+import {
+  clearPendingSlideTransfer,
+  readInitialSlidesState,
+  SLIDES_STORAGE_KEY,
+  splitSlideItem,
+  splitSlideList,
+  type Slide,
+} from "@/lib/slide-transfer";
 import {
   addQuestions,
   bulkPatchQuestions,
@@ -55,17 +74,23 @@ import {
   getQuestions,
   useFavorites,
   useQuestions,
+  useWorksheet,
 } from "@/lib/store";
+import { supabase } from "@/integrations/supabase/client";
 import { chaptersFor, classList, matchChapter, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
 import {
   BOARDS,
   BOOK_SOURCES,
   CLASS_LEVELS,
   DIFFICULTIES,
+  SECTION_KEYS,
   sourceList,
+  subjectList,
   SUBJECTS,
   type Difficulty,
+  type PaperConfig,
   type QuestionType,
+  type SectionKey,
 } from "@/lib/types";
 
 export const Route = createFileRoute("/slides")({
@@ -93,45 +118,12 @@ export const Route = createFileRoute("/slides")({
   ),
 });
 
-interface Slide {
-  id: string;
-  board?: string;
-  subject?: string;
-  classLevel?: string;
-  year?: string;
-  answer?: string;
-  solution?: string;
-  content: string;
-  options: string[];
-  figureDescription: string;
-  chapter: string;
-  marks: number;
-  difficulty: Difficulty;
-  questionType: QuestionType;
-  diagramDataUrl?: string | undefined;
-  diagramMimeType?: string | undefined;
-  inkDataUrl?: string | undefined;
-  questionLayout?: Partial<QuestionLayout> | undefined;
-}
-
-const KEY = "examforge.slides.v1";
-
-/** Breaks one slide into consecutive slides; options and figure stay on the last/first parts. */
-function splitOne(s: Slide, parts: string[]): Slide[] {
-  return parts.map((content, i) => ({
-    ...s,
-    id: i === 0 ? s.id : crypto.randomUUID(),
-    content,
-    options: i === parts.length - 1 ? s.options : [],
-    inkDataUrl: i === 0 ? s.inkDataUrl : undefined,
-  }));
-}
+const KEY = SLIDES_STORAGE_KEY;
+const STUDIO_STYLE_KEY = "examforge.slideStyle.v1";
+const PAPERS_KEY = "examforge.papers.v1";
 
 function splitSlides(list: Slide[]): Slide[] {
-  return list.flatMap((s) => {
-    const parts = splitForSlides(s.content);
-    return parts.length > 1 ? splitOne(s, parts) : [s];
-  });
+  return splitSlideList(list);
 }
 
 const fieldClass =
@@ -143,7 +135,7 @@ function SlidesPage() {
   const bank = useQuestions();
   const custom = useCustomChapters();
   const [slides, setSlides] = useState<Slide[]>([]);
-  const loadedRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const [current, setCurrent] = useState(0);
   const [files, setFiles] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
   const [board, setBoard] = useState("CBSE");
@@ -160,6 +152,8 @@ function SlidesPage() {
   const [exportingPpt, setExportingPpt] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmMode, setConfirmMode] = useState<"selected" | "all" | null>(null);
+  const [studioStyle, setStudioStyle] = useState<SlideStudioStyle>(DEFAULT_STUDIO_STYLE);
+  const [studioHydrated, setStudioHydrated] = useState(false);
 
   function toggleSelect(id: string) {
     setSelected((p) => {
@@ -190,11 +184,30 @@ function SlidesPage() {
     setSlides((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   }
 
-  async function addFromBank(ids: string[]) {
+  async function addFromBank(
+    ids: string[],
+    opts?: {
+      replaceDeck?: boolean;
+      meta?: { board?: string | undefined; subject?: string | undefined; classLevel?: string | undefined };
+      sourceLabel?: string;
+    },
+  ) {
+    if (!ids.length) return;
     await ensureDiagramsLoaded(ids);
     const latest = getQuestions();
-    const idSet = new Set(ids);
-    const chosen = latest.filter((q) => idSet.has(q.id));
+    const byId = new Map(latest.map((q) => [q.id, q]));
+    // Preserve caller order (important for worksheet sections A -> B -> C -> D -> E)
+    const seen = new Set<string>();
+    const chosen = ids.flatMap((id) => {
+      if (seen.has(id)) return [];
+      seen.add(id);
+      const q = byId.get(id);
+      return q ? [q] : [];
+    });
+    if (!chosen.length) {
+      toast.error("Selected questions could not be found in the question bank.");
+      return;
+    }
     const made: Slide[] = splitSlides(
       chosen.map((q) => ({
         id: crypto.randomUUID(),
@@ -215,16 +228,28 @@ function SlidesPage() {
         diagramMimeType: q.diagramMimeType,
       })),
     );
-    setSlides((p) => [...p, ...made]);
+    if (opts?.meta?.board) setBoard(opts.meta.board);
+    if (opts?.meta?.subject) setSubject(opts.meta.subject);
+    if (opts?.meta?.classLevel) setClassLevel(opts.meta.classLevel);
+    if (opts?.replaceDeck) {
+      setSlides(made);
+      setCurrent(0);
+    } else {
+      const startIndex = slides.length;
+      setSlides((p) => [...p, ...made]);
+      setCurrent(startIndex);
+    }
     setPicker(false);
-    toast.success(`${made.length} slides added from the question bank`);
+    toast.success(
+      `${made.length} smartboard slide${made.length === 1 ? "" : "s"} generated${opts?.sourceLabel ? ` from ${opts.sourceLabel}` : ""}`,
+    );
   }
 
   async function exportPpt() {
     setExportingPpt(true);
     try {
       const { exportSlidesToPptx } = await import("@/lib/pptx-export");
-      await exportSlidesToPptx(slides, `${subject} ${classLevel} slides`);
+      await exportSlidesToPptx(slides, `${subject} ${classLevel} slides`, studioStyle);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "PowerPoint export failed");
     } finally {
@@ -274,23 +299,62 @@ function SlidesPage() {
   }
 
   useEffect(() => {
+    const { slides: initialSlides, meta } = readInitialSlidesState();
+    if (initialSlides.length > 0) {
+      setSlides(initialSlides);
+      setCurrent(0);
+    }
+    if (meta) {
+      if (meta.board) setBoard(meta.board);
+      if (meta.subject) setSubject(meta.subject);
+      if (meta.classLevel) setClassLevel(meta.classLevel);
+      if (meta.year !== undefined) setYear(meta.year);
+      setCurrent(0);
+    }
+    setHydrated(true);
+
+    // Clear in-memory transfer buffer after mount settles so React StrictMode double-mount
+    // still sees the transferred deck and immediately renders Slide 1.
+    const clearTimer = window.setTimeout(() => {
+      clearPendingSlideTransfer();
+    }, 500);
+
     try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) setSlides(JSON.parse(raw) as Slide[]);
+      const rawStyle = localStorage.getItem(STUDIO_STYLE_KEY);
+      if (rawStyle) setStudioStyle(normalizeStudioStyle(JSON.parse(rawStyle) as Partial<SlideStudioStyle>));
     } catch {
       /* ignore */
     }
-    loadedRef.current = true;
+    setStudioHydrated(true);
+    return () => window.clearTimeout(clearTimer);
   }, []);
 
   useEffect(() => {
-    if (!loadedRef.current) return;
+    if (!hydrated) return;
     try {
       localStorage.setItem(KEY, JSON.stringify(slides));
     } catch {
-      toast.error("Slides are too large to save on this device.");
+      try {
+        const compact = slides.map((s) => ({
+          ...s,
+          diagramDataUrl: undefined,
+          diagramMimeType: undefined,
+        }));
+        localStorage.setItem(KEY, JSON.stringify(compact));
+      } catch {
+        toast.error("Slides are too large to save on this device.");
+      }
     }
-  }, [slides]);
+  }, [slides, hydrated]);
+
+  useEffect(() => {
+    if (!studioHydrated) return;
+    try {
+      localStorage.setItem(STUDIO_STYLE_KEY, JSON.stringify(studioStyle));
+    } catch {
+      toast.error("Slide background is too large to save on this device.");
+    }
+  }, [studioStyle, studioHydrated]);
 
   async function onFiles(list: FileList | null) {
     if (!list) return;
@@ -507,6 +571,10 @@ function SlidesPage() {
 
   const slide = slides[current];
   const slideId = slide?.id;
+  const activeSlideLayout = slide
+    ? questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription))
+    : undefined;
+  const activeAppearance = resolveSlideAppearance(activeSlideLayout?.theme, studioStyle);
   const inkChange = useCallback(
     (url: string | undefined) => {
       if (!slideId) return;
@@ -527,9 +595,9 @@ function SlidesPage() {
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setPicker(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground"
           >
-            <Library className="size-4" /> Add from question bank
+            <Library className="size-4" /> Worksheets &amp; Question Bank
           </button>
           {slides.length > 0 && (
             <>
@@ -669,35 +737,88 @@ function SlidesPage() {
 
       {slides.length > 0 && slide && (
         <div className="no-print grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <aside className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
-            {slides.map((s, i) => (
-              <div
-                key={s.id}
-                className={`flex items-start gap-1 rounded-lg border p-1.5 ${
-                  i === current ? "border-primary ring-2 ring-primary/30" : "border-border"
-                } bg-card`}
-              >
-                <input
-                  type="checkbox"
-                  aria-label={`Select slide ${i + 1}`}
-                  checked={selected.has(s.id)}
-                  onChange={() => toggleSelect(s.id)}
-                  className="mt-1.5 size-3.5 shrink-0"
-                />
-                <button onClick={() => setCurrent(i)} className="min-w-0 flex-1 text-left text-xs">
-                  <span className="mb-1 flex justify-between font-semibold text-muted-foreground">
-                    {i + 1}
-                    {drawing === s.id && <Loader2 className="size-3 animate-spin" />}
-                    {s.diagramDataUrl && <ImageIcon className="size-3" />}
-                  </span>
-                  <div className="line-clamp-3">
-                    <MathText>{s.content}</MathText>
+          <aside className="max-h-[70vh] space-y-2.5 overflow-y-auto pr-1">
+            {slides.map((s, i) => {
+              const isCurrent = i === current;
+              return (
+                <div
+                  key={s.id}
+                  className="relative flex items-start gap-1.5 overflow-hidden rounded-xl border p-2 transition-all"
+                  style={{
+                    backgroundColor: `#${activeAppearance.bgHex}`,
+                    color: `#${activeAppearance.fgHex}`,
+                    borderColor: isCurrent
+                      ? activeAppearance.outerBorderCss
+                      : activeAppearance.isDark
+                        ? "rgba(255,255,255,0.12)"
+                        : "rgba(15,23,42,0.12)",
+                    boxShadow:
+                      isCurrent && activeAppearance.glowEnabled
+                        ? activeAppearance.outerShadowCss
+                        : undefined,
+                  }}
+                >
+                  <img
+                    src={activeAppearance.customBgDataUrl || activeAppearance.bgSvgDataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80 select-none"
+                  />
+                  <div
+                    className="relative z-10 flex min-w-0 flex-1 items-start gap-1.5 rounded-lg p-1.5"
+                    style={
+                      activeAppearance.glassEnabled
+                        ? {
+                            backgroundColor: activeAppearance.glassBgRgba,
+                            backdropFilter: `blur(${Math.min(10, activeAppearance.glassBlur)}px)`,
+                            WebkitBackdropFilter: `blur(${Math.min(10, activeAppearance.glassBlur)}px)`,
+                            border: `1px solid ${activeAppearance.cardBorderCss}`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select slide ${i + 1}`}
+                      checked={selected.has(s.id)}
+                      onChange={() => toggleSelect(s.id)}
+                      className="mt-0.5 size-3.5 shrink-0 accent-[oklch(0.42_0.082_196)]"
+                    />
+                    <button onClick={() => setCurrent(i)} className="min-w-0 flex-1 text-left text-xs">
+                      <span
+                        className="mb-1 flex items-center justify-between font-semibold tabular-nums"
+                        style={{ color: `#${activeAppearance.accentHex}` }}
+                      >
+                        <span>Q.{i + 1}</span>
+                        <span className="inline-flex items-center gap-1">
+                          {drawing === s.id && <Loader2 className="size-3 animate-spin" />}
+                          {s.diagramDataUrl && <ImageIcon className="size-3" />}
+                        </span>
+                      </span>
+                      <div className="line-clamp-3 leading-snug" style={{ color: `#${activeAppearance.fgHex}` }}>
+                        <MathText>{s.content}</MathText>
+                      </div>
+                    </button>
                   </div>
-                </button>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </aside>
           <div>
+            <SlideStudioBar
+              value={studioStyle}
+              onChange={(next) => {
+                setStudioStyle(next);
+                setSlides((prev) =>
+                  prev.map((s) =>
+                    s.questionLayout?.theme
+                      ? { ...s, questionLayout: { ...s.questionLayout, theme: undefined } }
+                      : s,
+                  ),
+                );
+              }}
+            />
             <QuestionLayoutToolbar
               value={questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription))}
               onChange={(patch) =>
@@ -718,19 +839,27 @@ function SlidesPage() {
                 toast.success("Question layout applied to all slides");
               }}
             />
-            <div className="mb-2">
+            <div className="mb-3">
               <InkToolbar tool={tool} setTool={setTool} />
             </div>
             <div
               tabIndex={0}
               onPaste={(e) => onPasteImage(e, slide.id)}
-              className="relative outline-none"
+              className="mb-6 pb-2 outline-none"
               title="Click here and press Ctrl+V to paste a diagram"
             >
               <SectionErrorBoundary name="slides_stage" title="Slide could not render" resetKey={slide.id}>
-                <SlideView slide={slide} index={current} total={slides.length} />
-                <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
-                {showAnswer && <SlideAnswerOverlay slide={slide} onClose={() => setShowAnswer(false)} />}
+                <div className="relative">
+                  <SlideView slide={slide} index={current} total={slides.length} studio={studioStyle} />
+                  <InkLayer slideKey={slide.id} value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+                  {showAnswer && (
+                    <SlideAnswerOverlay
+                      slide={slide}
+                      isDark={activeAppearance.isDark}
+                      onClose={() => setShowAnswer(false)}
+                    />
+                  )}
+                </div>
               </SectionErrorBoundary>
             </div>
             {editing && (
@@ -785,7 +914,7 @@ function SlidesPage() {
                 </div>
               </div>
             )}
-            <div className="mt-3 flex items-center justify-between">
+            <div className="mt-4 flex items-center justify-between gap-2">
               <button onClick={() => go(-1)} className="rounded-md border border-input p-2">
                 <ChevronLeft className="size-4" />
               </button>
@@ -849,15 +978,14 @@ function SlidesPage() {
                 )}
                 <button
                   onClick={() => {
-                    const parts = splitForSlides(
-                      slide.content,
+                    const made = splitSlideItem(
+                      slide,
                       Math.max(200, Math.floor(slide.content.length / 2) + 1),
                     );
-                    if (parts.length < 2) {
+                    if (made.length < 2) {
                       toast.info("This slide is already short enough.");
                       return;
                     }
-                    const made = splitOne(slide, parts);
                     setSlides((p) => p.flatMap((x) => (x.id === slide.id ? made : [x])));
                     toast.success(`Split into ${made.length} slides`);
                   }}
@@ -884,7 +1012,7 @@ function SlidesPage() {
       <div className="hidden print:block">
         {slides.map((s, i) => (
           <div key={s.id} style={{ breakAfter: "page" }}>
-            <SlideView slide={s} index={i} total={slides.length} />
+            <SlideView slide={s} index={i} total={slides.length} studio={studioStyle} />
           </div>
         ))}
       </div>
@@ -892,11 +1020,12 @@ function SlidesPage() {
       {picker && (
         <BankPicker
           bank={bank}
+          hasExistingSlides={slides.length > 0}
           defaultBoard={board}
           defaultClass={classLevel}
           defaultSubject={subject}
           onClose={() => setPicker(false)}
-          onAdd={(ids) => void addFromBank(ids)}
+          onAdd={(ids, opts) => void addFromBank(ids, opts)}
         />
       )}
 
@@ -916,7 +1045,7 @@ function SlidesPage() {
 
       {presenting && slide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-card"
+          className="fixed inset-0 z-50 flex flex-col bg-neutral-950"
           onClick={() => {
             if (tool === "none") go(1);
           }}
@@ -928,34 +1057,50 @@ function SlidesPage() {
             if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
           }}
         >
-          <div
-            className="relative"
-            style={{ width: "min(100vw, calc(100vh * 16 / 9))", height: "min(100vh, calc(100vw * 9 / 16))" }}
-          >
-            <SlideView slide={slide} index={current} total={slides.length} big />
-            <InkLayer value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
-            {showAnswer && <SlideAnswerOverlay slide={slide} big onClose={() => setShowAnswer(false)} />}
-          </div>
           <button
             onClick={(e) => {
               e.stopPropagation();
               exitPresent();
             }}
             aria-label="Exit presentation"
-            className="absolute right-3 top-3 z-20 rounded-md border border-input bg-card/80 p-2 opacity-50 transition-opacity hover:opacity-100"
+            className="absolute right-3 top-3 z-40 rounded-md border border-input bg-card/85 p-2 opacity-75 transition-opacity hover:opacity-100"
           >
             <X className="size-5" />
           </button>
+
+          {/* Main 16:9 stage kept cleanly above the bottom annotation dock */}
+          <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-3 pb-2">
+            <div
+              className="relative"
+              style={{
+                width: "min(calc(100vw - 2rem), calc((100vh - 108px) * 16 / 9))",
+                height: "min(calc(100vh - 108px), calc((100vw - 2rem) * 9 / 16))",
+              }}
+            >
+              <SlideView slide={slide} index={current} total={slides.length} studio={studioStyle} big />
+              <InkLayer slideKey={slide.id} value={slide.inkDataUrl} onChange={inkChange} tool={tool} />
+              {showAnswer && (
+                <SlideAnswerOverlay
+                  slide={slide}
+                  isDark={activeAppearance.isDark}
+                  big
+                  onClose={() => setShowAnswer(false)}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Dedicated bottom annotation dock — zero overlap with slide card or glowing border */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5 opacity-60 transition-opacity hover:opacity-100"
+            className="z-40 flex shrink-0 flex-col items-center gap-1.5 border-t border-white/10 bg-neutral-950/95 px-4 pt-2 pb-3"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <InkToolbar tool={tool} setTool={setTool} />
               <button
                 type="button"
                 onClick={() => setShowAnswer((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
                   showAnswer
                     ? "border-emerald-600 bg-emerald-600 text-white"
                     : "border-border bg-card text-foreground hover:bg-muted"
@@ -965,7 +1110,7 @@ function SlidesPage() {
                 {showAnswer ? "Hide answer" : "Answer"}
               </button>
             </div>
-            <div className="rounded-md border border-border/70 bg-card/90 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
+            <div className="rounded-md border border-border/60 bg-card/90 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
               ←/→ Slide · A Answer · P Pen · E Eraser · Esc Exit
             </div>
           </div>
@@ -975,67 +1120,270 @@ function SlidesPage() {
   );
 }
 
-function SlideView({ slide, index, total, big }: { slide: Slide; index: number; total: number; big?: boolean }) {
+const MIN_FIT_SCALE = 0.42;
+
+function SlideView({
+  slide,
+  index,
+  total,
+  studio,
+  big,
+}: {
+  slide: Slide;
+  index: number;
+  total: number;
+  studio: SlideStudioStyle;
+  big?: boolean;
+}) {
   const layout = questionLayout(slide.questionLayout, Boolean(slide.diagramDataUrl || slide.figureDescription));
+  const appearance = resolveSlideAppearance(layout.theme, studio);
+  const bgSrc = appearance.customBgDataUrl || appearance.bgSvgDataUrl;
+
+  // Reserve ~22–24% open rough-work/annotation breathing room below the question card
+  const safeMaxHeightPct = Math.max(40, 77 - layout.y);
+
+  const boxRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [fitScale, setFitScale] = useState(1);
+
+  const optionsKey = slide.options.join("\n");
+
+  // Reset scale whenever slide content or explicit typography settings change
+  useLayoutEffect(() => {
+    setFitScale(1);
+  }, [slide.id, slide.content, optionsKey, layout.fontSize, layout.width, layout.y, layout.x, appearance.glassEnabled, big]);
+
+  // Dynamically scale down body font & option spacing when tall Assertion–Reason / MCQ content
+  // would otherwise clip option (d) at the bottom border of the glass card.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const inner = innerRef.current;
+    if (!box || !inner) return;
+
+    const checkFit = () => {
+      const style = window.getComputedStyle(box);
+      const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const innerAvailH = box.clientHeight - padY - 4;
+      const innerAvailW = box.clientWidth - padX - 4;
+      if (innerAvailH <= 16 || innerAvailW <= 16) return;
+
+      const contentH = inner.scrollHeight;
+      const contentW = inner.scrollWidth;
+      const boxClippedV = box.scrollHeight > box.clientHeight + 1;
+      const overH = boxClippedV || contentH > innerAvailH;
+      const overW = contentW > innerAvailW + 2;
+
+      if ((overH || overW) && fitScale > MIN_FIT_SCALE) {
+        const hRatio = overH ? Math.min((innerAvailH - 2) / Math.max(contentH, 1), (box.clientHeight - 2) / Math.max(box.scrollHeight, 1)) : 1;
+        const wRatio = overW ? (innerAvailW - 2) / Math.max(contentW, 1) : 1;
+        const stepRatio = Math.max(0.55, Math.min(hRatio, wRatio));
+        const target = Math.max(MIN_FIT_SCALE, Math.min(fitScale - 0.035, fitScale * Math.sqrt(stepRatio)));
+        if (target < fitScale - 0.004) {
+          setFitScale(Number(target.toFixed(3)));
+        }
+      }
+    };
+
+    checkFit();
+    const rafId = window.requestAnimationFrame(checkFit);
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    const observer = new ResizeObserver(checkFit);
+    observer.observe(box);
+    observer.observe(inner);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [fitScale, slide.id, slide.content, optionsKey, layout.fontSize, layout.width, layout.y, big]);
+
+  const effectiveFontCqw = ((layout.fontSize * fitScale * 4) / 3) / 12.8;
+
   return (
     <div
-      className={`relative flex w-full flex-col overflow-hidden bg-card ${
-        big ? "h-full p-[4%]" : "aspect-video rounded-xl border border-border p-[5%] text-xl shadow-paper"
+      className={`relative isolate flex w-full flex-col overflow-hidden transition-shadow duration-200 ${
+        appearance.isDark ? "slide-dark" : ""
+      } ${
+        big ? "h-full rounded-xl border p-[4%]" : "aspect-video rounded-2xl border p-[5%] text-xl"
       }`}
-      style={{ containerType: "inline-size" }}
+      style={{
+        containerType: "inline-size",
+        backgroundColor: `#${appearance.bgHex}`,
+        color: `#${appearance.fgHex}`,
+        borderColor: appearance.outerBorderCss,
+        boxShadow: appearance.outerShadowCss,
+      }}
     >
-      <div className="mb-3 flex justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        <span>
-          {slide.questionType} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}
-        </span>
-        <span>
-          {index + 1} / {total}
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1 gap-6">
+      <img
+        src={bgSrc}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover select-none"
+      />
+      {appearance.scrimRgba && (
         <div
-          data-testid="slide-question"
-          className="absolute min-w-0 overflow-hidden leading-snug"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[1]"
+          style={{ backgroundColor: appearance.scrimRgba }}
+        />
+      )}
+      <SlideWatermarkLayer watermark={studio.watermark} fgHex={appearance.fgHex} />
+      {appearance.glowEnabled && appearance.glowIntensity > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[1.2%] z-[3] rounded-xl border"
           style={{
-            left: `${layout.x}%`,
-            top: `${layout.y}%`,
-            width: `${layout.width}%`,
-            maxHeight: `${96 - layout.y}%`,
-            fontFamily: layout.font,
-            fontSize: `${(layout.fontSize * 4) / 3 / 12.8}cqw`,
-            textAlign: layout.align,
+            borderColor: appearance.outerBorderCss,
+            boxShadow: `inset 0 0 ${Math.round(14 + (appearance.glowIntensity / 100) * 24)}px ${appearance.glassBorderRgba}`,
           }}
+        />
+      )}
+
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+        <div
+          className="mb-3 flex items-center justify-between gap-4 text-xs font-semibold tracking-wider uppercase"
+          style={{ color: `#${appearance.mutedHex}` }}
         >
-          <div style={{ fontWeight: layout.bold ? 600 : 400 }}>
-            <MathText>{slide.content}</MathText>
-          </div>
-          {slide.options.length > 0 && (
-            <ol className="mt-4 space-y-2 text-[0.846em]">
-              {slide.options.map((o, i) => (
-                <li key={i}>
-                  <MathText>{formatMcqOption(o, i)}</MathText>
-                </li>
-              ))}
-            </ol>
+          {studio.showHeaderMeta ? (
+            <div className="flex min-w-0 items-center gap-2 truncate">
+              <span className="font-bold tabular-nums" style={{ color: `#${appearance.accentHex}` }}>
+                Q.{index + 1}
+              </span>
+              {slide.partLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="whitespace-nowrap font-bold" style={{ color: `#${appearance.accentHex}` }}>
+                    {slide.partLabel}
+                  </span>
+                </>
+              )}
+              {slide.chapter?.trim() && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{slide.chapter.trim()}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">
+                {slide.questionType} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}
+              </span>
+            </div>
+          ) : (
+            <span />
           )}
+          <span className="shrink-0 tabular-nums" style={{ color: `#${appearance.accentHex}` }}>
+            {index + 1} / {total}
+          </span>
         </div>
-        {slide.diagramDataUrl ? (
-          <img
-            src={slide.diagramDataUrl}
-            alt="Diagram"
-            className="ml-auto max-h-full w-2/5 self-center rounded-md bg-card object-contain p-2"
-          />
-        ) : slide.figureDescription ? (
-          <div className="ml-auto w-2/5 self-center rounded-md border border-dashed border-input p-3 text-sm italic text-muted-foreground">
-            Figure: {slide.figureDescription}
+
+        <div className="flex min-h-0 flex-1 gap-6">
+          <div
+            ref={boxRef}
+            data-testid="slide-question"
+            className={`absolute min-w-0 overflow-hidden leading-snug transition-colors duration-200 ${
+              appearance.glassEnabled ? "rounded-2xl px-[2.4%] py-[1.6%]" : ""
+            }`}
+            style={{
+              left: `${layout.x}%`,
+              top: `${layout.y}%`,
+              width: `${layout.width}%`,
+              maxHeight: `${safeMaxHeightPct}%`,
+              fontFamily: layout.font,
+              fontSize: `${effectiveFontCqw}cqw`,
+              textAlign: layout.align,
+              color: `#${appearance.fgHex}`,
+              ...(appearance.glassEnabled
+                ? {
+                    backgroundColor: appearance.glassBgRgba,
+                    backdropFilter: `blur(${appearance.glassBlur}px)`,
+                    WebkitBackdropFilter: `blur(${appearance.glassBlur}px)`,
+                    border: `1px solid ${appearance.cardBorderCss}`,
+                    boxShadow: appearance.cardShadowCss,
+                  }
+                : {}),
+            }}
+          >
+            <div ref={innerRef} className="min-w-0 pb-[0.2em]">
+              <div style={{ fontWeight: layout.bold ? 600 : 400 }}>
+                <MathText breakSubQuestions>{slide.content}</MathText>
+              </div>
+              {slide.options.length > 0 && (
+                <ol className="mt-[0.55em] space-y-[0.3em] text-[0.86em] leading-[1.3]">
+                  {slide.options.map((o, i) => (
+                    <li key={i}>
+                      <MathText>{formatMcqOption(o, i)}</MathText>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
           </div>
-        ) : null}
+          {slide.diagramDataUrl ? (
+            <div
+              className={`ml-auto flex max-h-[72%] w-2/5 self-start items-center justify-center rounded-2xl p-3 transition-all ${
+                appearance.isDark
+                  ? "bg-white/95 shadow-lg"
+                  : "border border-black/10 bg-white/92 shadow-sm"
+              }`}
+              style={
+                appearance.glowEnabled
+                  ? {
+                      border: `1px solid ${appearance.glassBorderRgba}`,
+                      boxShadow: appearance.cardShadowCss,
+                    }
+                  : undefined
+              }
+            >
+              <img
+                src={slide.diagramDataUrl}
+                alt={slide.figureDescription || "Question diagram"}
+                referrerPolicy="no-referrer"
+                className="max-h-full w-full object-contain"
+              />
+            </div>
+          ) : slide.figureDescription ? (
+            <div
+              className="ml-auto max-h-[72%] w-2/5 self-start rounded-2xl border border-dashed p-3 text-sm italic"
+              style={{
+                borderColor: appearance.glassEnabled ? appearance.cardBorderCss : `#${appearance.mutedHex}55`,
+                backgroundColor: appearance.glassEnabled ? appearance.glassBgRgba : undefined,
+                backdropFilter: appearance.glassEnabled ? `blur(${appearance.glassBlur}px)` : undefined,
+                WebkitBackdropFilter: appearance.glassEnabled ? `blur(${appearance.glassBlur}px)` : undefined,
+                color: `#${appearance.mutedHex}`,
+              }}
+            >
+              Figure: {slide.figureDescription}
+            </div>
+          ) : null}
+        </div>
+
+        {studio.brandText.trim() && (
+          <div
+            className="mt-auto pt-2 text-[11px] font-semibold tracking-wide"
+            style={{ color: `#${appearance.mutedHex}` }}
+          >
+            {studio.brandText.trim()}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function SlideAnswerOverlay({ slide, big, onClose }: { slide: Slide; big?: boolean; onClose: () => void }) {
+function SlideAnswerOverlay({
+  slide,
+  big,
+  isDark,
+  onClose,
+}: {
+  slide: Slide;
+  big?: boolean;
+  isDark?: boolean;
+  onClose: () => void;
+}) {
   const hasAnswer = Boolean(slide.answer?.trim());
   const hasSolution = Boolean(slide.solution?.trim());
   const matchedIdx = hasAnswer && slide.options.length > 0 ? mcqAnswerIndex(slide.answer, slide.options) : -1;
@@ -1045,37 +1393,53 @@ function SlideAnswerOverlay({ slide, big, onClose }: { slide: Slide; big?: boole
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute inset-x-4 z-20 max-h-[46%] overflow-y-auto rounded-lg border border-emerald-600/35 bg-card/95 p-4 text-left shadow-lg backdrop-blur-sm ${
-        big ? "bottom-20 text-base" : "bottom-3 text-sm"
-      }`}
+      className={`absolute inset-x-4 z-40 max-h-[46%] overflow-y-auto rounded-lg border p-4 text-left shadow-lg backdrop-blur-md ${
+        isDark
+          ? "border-emerald-400/40 bg-slate-950/92 text-slate-100"
+          : "border-emerald-600/35 bg-card/95 text-foreground"
+      } ${big ? "bottom-20 text-base" : "bottom-3 text-sm"}`}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+        <span
+          className={`text-[11px] font-semibold uppercase tracking-wider ${
+            isDark ? "text-emerald-300" : "text-emerald-700 dark:text-emerald-400"
+          }`}
+        >
           Answer &amp; Solution
         </span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Hide answer"
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className={`rounded p-1 ${
+            isDark
+              ? "text-slate-300 hover:bg-slate-800 hover:text-white"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
         >
           <X className="size-3.5" />
         </button>
       </div>
       {!hasAnswer && !hasSolution ? (
-        <p className="text-xs text-muted-foreground">
+        <p className={`text-xs ${isDark ? "text-slate-300" : "text-muted-foreground"}`}>
           No answer or solution is saved for this slide yet. Solve it in Paper Designer or add it in the Question Bank.
         </p>
       ) : (
         <div className="space-y-2">
           {hasAnswer && (
-            <div className="font-semibold text-foreground">
-              <span className="mr-1.5 text-emerald-700 dark:text-emerald-400">Ans:</span>
+            <div className="font-semibold">
+              <span className={`mr-1.5 ${isDark ? "text-emerald-300" : "text-emerald-700 dark:text-emerald-400"}`}>
+                Ans:
+              </span>
               <MathText>{displayAnswer}</MathText>
             </div>
           )}
           {hasSolution && (
-            <div className="border-t border-border/60 pt-2 text-muted-foreground">
+            <div
+              className={`border-t pt-2 ${
+                isDark ? "border-slate-700 text-slate-200" : "border-border/60 text-muted-foreground"
+              }`}
+            >
               <MathText>{slide.solution!}</MathText>
             </div>
           )}
@@ -1085,8 +1449,18 @@ function SlideAnswerOverlay({ slide, big, onClose }: { slide: Slide; big?: boole
   );
 }
 
+interface PickerSavedWorksheet {
+  id: string;
+  title: string;
+  createdAt: string;
+  config: PaperConfig;
+  sections: Record<SectionKey, string[]>;
+  isDraft?: boolean;
+}
+
 function BankPicker({
   bank,
+  hasExistingSlides,
   onClose,
   onAdd,
   defaultBoard,
@@ -1094,20 +1468,135 @@ function BankPicker({
   defaultSubject,
 }: {
   bank: ReturnType<typeof useQuestions>;
+  hasExistingSlides: boolean;
   onClose: () => void;
-  onAdd: (ids: string[]) => void;
+  onAdd: (
+    ids: string[],
+    opts?: {
+      replaceDeck?: boolean;
+      meta?: { board?: string | undefined; subject?: string | undefined; classLevel?: string | undefined };
+      sourceLabel?: string;
+    },
+  ) => void;
   defaultBoard: string;
   defaultClass: string;
   defaultSubject: string;
 }) {
   const favorites = useFavorites();
+  const school = useSchool();
+  const activeDraft = useWorksheet();
+
+  const [sourceTab, setSourceTab] = useState<"worksheets" | "questions">("worksheets");
+  const [savedPapers, setSavedPapers] = useState<PickerSavedWorksheet[]>([]);
+  const [loadingPapers, setLoadingPapers] = useState(false);
+  const [collapsedPaperIds, setCollapsedPaperIds] = useState<Set<string>>(new Set());
+  const [replaceDeck, setReplaceDeck] = useState(hasExistingSlides);
+
+  const byId = useMemo(() => new Map(bank.map((b) => [b.id, b])), [bank]);
+
+  // Load saved worksheets from Supabase (for school accounts) or localStorage (for guests)
+  useEffect(() => {
+    let cancelled = false;
+    async function loadPapers() {
+      if (school.ready && school.school && school.role !== "parent") {
+        setLoadingPapers(true);
+        try {
+          const { data, error } = await supabase
+            .from("saved_papers")
+            .select("id, title, config, sections, created_at")
+            .eq("school_id", school.school.id)
+            .order("created_at", { ascending: false })
+            .limit(200);
+          if (cancelled) return;
+          if (!error && Array.isArray(data)) {
+            const rows: PickerSavedWorksheet[] = (
+              data as unknown as {
+                id: string;
+                title: string;
+                config: PaperConfig;
+                sections: Record<SectionKey, string[]>;
+                created_at: string;
+              }[]
+            ).map((r) => ({
+              id: r.id,
+              title: r.title,
+              createdAt: r.created_at,
+              config: r.config,
+              sections: r.sections,
+            }));
+            setSavedPapers(rows);
+            return;
+          }
+        } finally {
+          if (!cancelled) setLoadingPapers(false);
+        }
+      }
+      try {
+        const raw = localStorage.getItem(PAPERS_KEY);
+        const parsed = raw ? (JSON.parse(raw) as PickerSavedWorksheet[]) : [];
+        if (!cancelled) setSavedPapers(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        if (!cancelled) setSavedPapers([]);
+      }
+    }
+    void loadPapers();
+    return () => {
+      cancelled = true;
+    };
+  }, [school.ready, school.school, school.role]);
+
+  // Combine saved worksheets + current Paper Designer draft (if it contains questions)
+  const worksheets = useMemo<PickerSavedWorksheet[]>(() => {
+    const draftTotal = SECTION_KEYS.reduce((n, k) => n + (activeDraft.sections[k]?.length ?? 0), 0);
+    const list = [...savedPapers];
+    if (draftTotal > 0) {
+      const existingIdx = activeDraft.activePaperId
+        ? list.findIndex((p) => p.id === activeDraft.activePaperId)
+        : -1;
+      if (existingIdx >= 0) {
+        list[existingIdx] = {
+          ...list[existingIdx]!,
+          title: activeDraft.config.examTitle?.trim() || list[existingIdx]!.title,
+          config: activeDraft.config,
+          sections: activeDraft.sections,
+          isDraft: true,
+        };
+      } else {
+        list.unshift({
+          id: "__current_draft__",
+          title: activeDraft.config.examTitle?.trim() || "Current Paper Designer Draft",
+          createdAt: new Date().toISOString(),
+          config: activeDraft.config,
+          sections: activeDraft.sections,
+          isDraft: true,
+        });
+      }
+    }
+    return list;
+  }, [savedPapers, activeDraft]);
+
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
-  const classes = useMemo(() => uniq(bank.flatMap((b) => classList(b.classLevel))), [bank]);
-  const subjects = useMemo(() => uniq(bank.map((b) => b.subject)), [bank]);
-  const [board, setBoard] = useState(defaultBoard);
+  const classes = useMemo(
+    () =>
+      uniq([
+        ...bank.flatMap((b) => classList(b.classLevel)),
+        ...worksheets.flatMap((w) => classList(w.config.classLevel)),
+      ]),
+    [bank, worksheets],
+  );
+  const subjects = useMemo(
+    () =>
+      uniq([
+        ...bank.flatMap((b) => subjectList(b.subject)),
+        ...worksheets.flatMap((w) => subjectList(w.config.subject)),
+      ]),
+    [bank, worksheets],
+  );
+
+  const [board, setBoard] = useState("");
   const [q, setQ] = useState("");
-  const [cls, setCls] = useState(() => (bank.some((b) => matchesClassFilter(b.classLevel, defaultClass)) ? defaultClass : ""));
-  const [subject, setSubject] = useState(() => (bank.some((b) => b.subject === defaultSubject) ? defaultSubject : ""));
+  const [cls, setCls] = useState("");
+  const [subject, setSubject] = useState("");
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
   const [marks, setMarks] = useState("");
@@ -1118,15 +1607,106 @@ function BankPicker({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
   const [limit, setLimit] = useState(50);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [pickedBank, setPickedBank] = useState<Set<string>>(new Set());
+  const [pickedWorksheetQ, setPickedWorksheetQ] = useState<string[]>([]);
 
+  const deferredQ = useDeferredValue(q);
+
+  // Filtered worksheets with resolved question items underneath each worksheet
+  const filteredWorksheets = useMemo(() => {
+    const needle = deferredQ.trim().toLowerCase();
+    return worksheets
+      .map((paper) => {
+        const items = SECTION_KEYS.flatMap((sec) =>
+          (paper.sections[sec] ?? []).flatMap((id) => {
+            const question = byId.get(id);
+            return question ? [{ section: sec, question }] : [];
+          }),
+        );
+        return { paper, items };
+      })
+      .filter(({ paper, items }) => {
+        if (items.length === 0) return false;
+        const paperClasses = [paper.config.classLevel, ...items.map((i) => i.question.classLevel)].join(", ");
+        const paperSubjects = [paper.config.subject, ...items.map((i) => i.question.subject)].join(", ");
+        if (cls && !matchesClassFilter(paperClasses, cls)) return false;
+        if (subject && !matchesSubjectFilter(paperSubjects, subject)) return false;
+        if (!needle) return true;
+        return (
+          paper.title.toLowerCase().includes(needle) ||
+          (paper.config.subject ?? "").toLowerCase().includes(needle) ||
+          (paper.config.classLevel ?? "").toLowerCase().includes(needle) ||
+          items.some(
+            (i) =>
+              i.question.content.toLowerCase().includes(needle) ||
+              (i.question.chapter ?? "").toLowerCase().includes(needle),
+          )
+        );
+      });
+  }, [worksheets, byId, cls, subject, deferredQ]);
+
+  const allShownWorksheetQIds = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const w of filteredWorksheets) {
+      for (const item of w.items) {
+        if (!seen.has(item.question.id)) {
+          seen.add(item.question.id);
+          out.push(item.question.id);
+        }
+      }
+    }
+    return out;
+  }, [filteredWorksheets]);
+
+  const pickedWorksheetSet = useMemo(() => new Set(pickedWorksheetQ), [pickedWorksheetQ]);
+
+  function toggleWorksheetQuestion(id: string) {
+    setPickedWorksheetQ((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  function toggleWholeWorksheet(ids: string[]) {
+    const allSelected = ids.length > 0 && ids.every((id) => pickedWorksheetSet.has(id));
+    setPickedWorksheetQ((prev) => {
+      if (allSelected) {
+        const drop = new Set(ids);
+        return prev.filter((id) => !drop.has(id));
+      }
+      const next = [...prev];
+      const has = new Set(prev);
+      for (const id of ids) {
+        if (!has.has(id)) {
+          has.add(id);
+          next.push(id);
+        }
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAllWorksheets() {
+    const allSelected =
+      allShownWorksheetQIds.length > 0 && allShownWorksheetQIds.every((id) => pickedWorksheetSet.has(id));
+    setPickedWorksheetQ(allSelected ? [] : allShownWorksheetQIds);
+  }
+
+  function toggleExpandPaper(paperId: string) {
+    setCollapsedPaperIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(paperId)) next.delete(paperId);
+      else next.add(paperId);
+      return next;
+    });
+  }
+
+  // Individual Question Bank tab filtering
   const base = useMemo(
     () =>
       bank.filter(
         (b) =>
           (!board || matchesBoardFilter(b.board, board)) &&
           (!cls || matchesClassFilter(b.classLevel, cls)) &&
-          (!subject || b.subject === subject),
+          (!subject || matchesSubjectFilter(b.subject, subject)),
       ),
     [bank, board, cls, subject],
   );
@@ -1144,9 +1724,8 @@ function BankPicker({
     () => bank.filter((b) => hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
     [bank],
   );
-  const deferredQ = useDeferredValue(q);
   const shown = useMemo(() => {
-    const needle = deferredQ.toLowerCase();
+    const needle = deferredQ.trim().toLowerCase();
     const list = base.filter(
       (b) =>
         (!chapter || b.chapter === chapter) &&
@@ -1159,6 +1738,7 @@ function BankPicker({
         (!uniqueTaggedOnly || hasQuestionTag(b, UNIQUE_QUESTION_TAG)) &&
         (!needle ||
           b.content.toLowerCase().includes(needle) ||
+          (b.chapter ?? "").toLowerCase().includes(needle) ||
           (b.source ?? "").toLowerCase().includes(needle)),
     );
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
@@ -1167,9 +1747,9 @@ function BankPicker({
   useEffect(() => setLimit(50), [shown]);
   const visible = useMemo(() => shown.slice(0, limit), [shown, limit]);
 
-  const toggle = useCallback(
+  const toggleBank = useCallback(
     (id: string) =>
-      setPicked((p) => {
+      setPickedBank((p) => {
         const n = new Set(p);
         if (n.has(id)) n.delete(id);
         else n.add(id);
@@ -1178,8 +1758,27 @@ function BankPicker({
     [],
   );
 
-  const sel = (label: string, value: string, set: (v: string) => void, opts: string[], all: string, w = "w-36") => (
-    <select className={fieldClass + " " + w} value={value} onChange={(e) => set(e.target.value)} aria-label={label}>
+  const activeSelectedIds = sourceTab === "worksheets" ? pickedWorksheetQ : Array.from(pickedBank);
+
+  function handleGenerateSlides() {
+    if (!activeSelectedIds.length) return;
+    const matchedPaper =
+      sourceTab === "worksheets"
+        ? filteredWorksheets.find((w) => w.items.some((i) => pickedWorksheetSet.has(i.question.id)))?.paper
+        : undefined;
+    onAdd(activeSelectedIds, {
+      replaceDeck,
+      meta: {
+        board: matchedPaper?.config.board || board || defaultBoard,
+        subject: matchedPaper?.config.subject || subject || defaultSubject,
+        classLevel: matchedPaper?.config.classLevel || cls || defaultClass,
+      },
+      sourceLabel: sourceTab === "worksheets" ? "selected worksheet questions" : "the question bank",
+    });
+  }
+
+  const sel = (label: string, value: string, set: (v: string) => void, opts: string[], all: string, w = "w-full") => (
+    <select className={`${fieldClass} ${w}`} value={value} onChange={(e) => set(e.target.value)} aria-label={label}>
       <option value="">{all}</option>
       {opts.map((o) => (
         <option key={o} value={o}>
@@ -1189,130 +1788,351 @@ function BankPicker({
     </select>
   );
 
+  const allWorksheetsSelected =
+    allShownWorksheetQIds.length > 0 && allShownWorksheetQIds.every((id) => pickedWorksheetSet.has(id));
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-2 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pick worksheets or questions for slides"
       onClick={onClose}
     >
       <div
         className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-paper"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-border p-4">
-          <h2 className="font-display text-lg font-bold">Pick questions for slides</h2>
-          <button onClick={onClose} aria-label="Close">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold">Worksheets &amp; Question Bank</h2>
+            <p className="text-xs text-muted-foreground">
+              Choose questions from saved worksheets or individual bank items to generate smartboard slides immediately.
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-muted">
             <X className="size-5" />
           </button>
         </div>
-        <div className="grid max-h-[45vh] shrink-0 grid-cols-2 gap-2 overflow-y-auto border-b border-border p-3 sm:grid-cols-3">
-          <input
-            className={fieldClass + " col-span-2 min-w-0 sm:col-span-3"}
-            placeholder="Search questions…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          {sel(
-            "Board / exam filter",
-            board,
-            (v) => {
-              setBoard(v);
-              setChapter("");
-              setTopic("");
-            },
-            uniq([...BOARDS, ...bank.map((b) => b.board)]),
-            "All boards / exams",
+
+        {/* Source Switcher + Top Class & Subject Filters */}
+        <div className="shrink-0 space-y-2.5 border-b border-border p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSourceTab("worksheets")}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  sourceTab === "worksheets"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileText className="size-3.5" />
+                Generated Worksheets ({filteredWorksheets.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceTab("questions")}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  sourceTab === "questions"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Library className="size-3.5" />
+                Individual Questions ({shown.length})
+              </button>
+            </div>
+            <input
+              className={`${fieldClass} min-w-48 flex-1`}
+              placeholder={
+                sourceTab === "worksheets" ? "Search worksheets or questions…" : "Search questions…"
+              }
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+            {sel(
+              "Class filter",
+              cls,
+              (v) => {
+                setCls(v);
+                setChapter("");
+                setTopic("");
+              },
+              classes,
+              "All classes",
+            )}
+            {sel(
+              "Subject filter",
+              subject,
+              (v) => {
+                setSubject(v);
+                setChapter("");
+                setTopic("");
+              },
+              subjects,
+              "All subjects",
+            )}
+            {sourceTab === "questions" ? (
+              sel(
+                "Board / exam filter",
+                board,
+                (v) => {
+                  setBoard(v);
+                  setChapter("");
+                  setTopic("");
+                },
+                uniq([...BOARDS, ...bank.map((b) => b.board)]),
+                "All boards / exams",
+              )
+            ) : (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs">
+                <span className="text-muted-foreground">
+                  {filteredWorksheets.length} worksheet{filteredWorksheets.length === 1 ? "" : "s"} ·{" "}
+                  {allShownWorksheetQIds.length} Qs
+                </span>
+                <button
+                  type="button"
+                  disabled={!allShownWorksheetQIds.length}
+                  onClick={toggleSelectAllWorksheets}
+                  className="font-semibold text-primary hover:underline disabled:opacity-50"
+                >
+                  {allWorksheetsSelected ? "Clear all" : "Select all"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {sourceTab === "questions" && (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
+                {sel(
+                  "Chapter filter",
+                  chapter,
+                  (v) => {
+                    setChapter(v);
+                    setTopic("");
+                  },
+                  chapters,
+                  "All chapters",
+                )}
+                {sel("Topic filter", topic, setTopic, topics, "All topics")}
+                {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5+"], "Any marks")}
+                {sel("Difficulty filter", difficulty, setDifficulty, DIFFICULTIES, "Any level")}
+                {sel("Year filter", year, setYear, years, "Any year")}
+                {sel("Book / Source filter", source, setSource, sources, "All sources")}
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="text-muted-foreground">{shown.length} found</span>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" checked={uniqueOnly} onChange={(e) => setUniqueOnly(e.target.checked)} />
+                  Hide duplicates
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={favoritesOnly}
+                    onChange={(e) => setFavoritesOnly(e.target.checked)}
+                  />
+                  <Star className="size-3.5 text-amber-500" /> Favorites ({favorites.size})
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={uniqueTaggedOnly}
+                    onChange={(e) => setUniqueTaggedOnly(e.target.checked)}
+                  />
+                  <Gem className="size-3.5 text-primary" /> Unique tagged ({uniqueTaggedCount})
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPickedBank(
+                      pickedBank.size === shown.length && shown.length > 0
+                        ? new Set()
+                        : new Set(shown.map((s) => s.id)),
+                    )
+                  }
+                  className="ml-auto rounded-md border border-input px-3 py-1 text-xs hover:bg-muted"
+                >
+                  {pickedBank.size === shown.length && shown.length > 0 ? "Clear selection" : "Select all"}
+                </button>
+              </div>
+            </>
           )}
-          {sel(
-            "Class filter",
-            cls,
-            (v) => {
-              setCls(v);
-              setChapter("");
-              setTopic("");
-            },
-            classes,
-            "All classes",
-            "w-32",
-          )}
-          {sel(
-            "Subject filter",
-            subject,
-            (v) => {
-              setSubject(v);
-              setChapter("");
-              setTopic("");
-            },
-            subjects,
-            "All subjects",
-          )}
-          {sel(
-            "Chapter filter",
-            chapter,
-            (v) => {
-              setChapter(v);
-              setTopic("");
-            },
-            chapters,
-            "All chapters",
-            "w-44",
-          )}
-          {sel("Topic filter", topic, setTopic, topics, "All topics", "w-44")}
-          {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5+"], "Any marks", "w-28")}
-          {sel("Difficulty filter", difficulty, setDifficulty, DIFFICULTIES, "Any level", "w-28")}
-          {sel("Year filter", year, setYear, years, "Any year", "w-28")}
-          {sel("Book / Source filter", source, setSource, sources, "All books / sources", "w-44")}
-          <div className="col-span-2 flex flex-wrap items-center gap-3 text-xs sm:col-span-3">
-            <span className="text-muted-foreground">{shown.length} found</span>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input type="checkbox" checked={uniqueOnly} onChange={(e) => setUniqueOnly(e.target.checked)} />
-              Hide duplicates
+        </div>
+
+        {/* Body */}
+        {sourceTab === "worksheets" ? (
+          <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            {loadingPapers ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> Loading saved worksheets…
+              </div>
+            ) : filteredWorksheets.length === 0 ? (
+              <div className="py-10 text-center text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">
+                  {worksheets.length === 0
+                    ? "No generated worksheets found yet."
+                    : "No saved worksheets match the selected Class and Subject."}
+                </p>
+                <p className="mt-1 text-xs">
+                  {worksheets.length === 0
+                    ? "Build and save a worksheet in Paper Designer, or switch to Individual Questions above."
+                    : "Try clearing the Class/Subject filters or switch to Individual Questions."}
+                </p>
+              </div>
+            ) : (
+              filteredWorksheets.map(({ paper, items }) => {
+                const paperQIds = items.map((i) => i.question.id);
+                const selectedInPaper = paperQIds.filter((id) => pickedWorksheetSet.has(id)).length;
+                const allInPaperSelected = paperQIds.length > 0 && selectedInPaper === paperQIds.length;
+                const isExpanded = !collapsedPaperIds.has(paper.id);
+                return (
+                  <div key={paper.id} className="overflow-hidden rounded-lg border border-border bg-background/60">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-muted/40 px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        checked={allInPaperSelected}
+                        onChange={() => toggleWholeWorksheet(paperQIds)}
+                        aria-label={`Select all questions in ${paper.title}`}
+                        className="size-4 cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandPaper(paper.id)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <ChevronDown
+                          className={`size-4 shrink-0 text-muted-foreground transition-transform ${
+                            isExpanded ? "" : "-rotate-90"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-semibold text-sm">{paper.title}</span>
+                            {paper.isDraft && (
+                              <span className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                Active draft
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {[paper.config.classLevel, paper.config.subject, paper.config.board]
+                              .filter(Boolean)
+                              .join(" · ")}{" "}
+                            · {items.length} question{items.length === 1 ? "" : "s"}
+                            {selectedInPaper > 0 ? ` · ${selectedInPaper} selected` : ""}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleWholeWorksheet(paperQIds)}
+                        className="shrink-0 rounded-md border border-input bg-card px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                      >
+                        {allInPaperSelected ? "Unselect worksheet" : "Select all"}
+                      </button>
+                    </div>
+                    {isExpanded && (
+                      <div className="divide-y divide-border/60 p-2">
+                        {items.map(({ section, question }, idx) => {
+                          const checked = pickedWorksheetSet.has(question.id);
+                          return (
+                            <label
+                              key={`${paper.id}-${section}-${question.id}-${idx}`}
+                              className={`flex cursor-pointer items-start gap-2.5 rounded-md p-2 text-sm transition-colors ${
+                                checked ? "bg-secondary/80" : "hover:bg-muted/40"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleWorksheetQuestion(question.id)}
+                                className="mt-1 shrink-0"
+                              />
+                              <span className="mt-0.5 shrink-0 font-mono text-xs font-semibold text-muted-foreground">
+                                Q{idx + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="line-clamp-2">
+                                  <MathText>{question.content}</MathText>
+                                </div>
+                                <div className="mt-0.5 text-xs text-muted-foreground">
+                                  Section {section} · {question.marks} mark{question.marks === 1 ? "" : "s"}
+                                  {question.chapter ? ` · ${question.chapter}` : ""}
+                                  {question.diagramDataUrl || question.hasDiagram ? " · has diagram" : ""}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div
+            className="flex-1 space-y-2 overflow-y-auto p-3"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && limit < shown.length)
+                setLimit((l) => l + 50);
+            }}
+          >
+            {shown.length === 0 && (
+              <p className="p-6 text-center text-sm text-muted-foreground">No questions in your bank match.</p>
+            )}
+            {visible.map((b) => (
+              <PickerRow key={b.id} b={b} checked={pickedBank.has(b.id)} onToggle={toggleBank} />
+            ))}
+            {limit < shown.length && (
+              <button
+                onClick={() => setLimit((l) => l + 50)}
+                className="w-full rounded-md border border-input py-2 text-sm"
+              >
+                Show more ({shown.length - limit} left)
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border p-3">
+          {hasExistingSlides ? (
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={replaceDeck}
+                onChange={(e) => setReplaceDeck(e.target.checked)}
+              />
+              Replace existing slides in deck
             </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
-              <Star className="size-3.5 text-amber-500" /> Favorites ({favorites.size})
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input type="checkbox" checked={uniqueTaggedOnly} onChange={(e) => setUniqueTaggedOnly(e.target.checked)} />
-              <Gem className="size-3.5 text-primary" /> Unique tagged ({uniqueTaggedCount})
-            </label>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              Smartboard formatting &amp; case-study splitting apply automatically.
+            </span>
+          )}
+          <div className="flex items-center gap-2">
+            <button onClick={onClose} className="rounded-md border border-input px-3 py-2 text-sm">
+              Cancel
+            </button>
             <button
-              onClick={() => setPicked(new Set(shown.map((s) => s.id)))}
-              className="ml-auto rounded-md border border-input px-3 py-1 text-xs hover:bg-muted"
+              type="button"
+              disabled={!activeSelectedIds.length}
+              onClick={handleGenerateSlides}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
             >
-              Select all found
+              <Sparkles className="size-4" />
+              Generate Slides{activeSelectedIds.length ? ` (${activeSelectedIds.length})` : ""}
             </button>
           </div>
-        </div>
-        <div
-          className="flex-1 space-y-2 overflow-y-auto p-3"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && limit < shown.length) setLimit((l) => l + 50);
-          }}
-        >
-          {shown.length === 0 && (
-            <p className="p-6 text-center text-sm text-muted-foreground">No questions in your bank match.</p>
-          )}
-          {visible.map((b) => (
-            <PickerRow key={b.id} b={b} checked={picked.has(b.id)} onToggle={toggle} />
-          ))}
-          {limit < shown.length && (
-            <button onClick={() => setLimit((l) => l + 50)} className="w-full rounded-md border border-input py-2 text-sm">
-              Show more ({shown.length - limit} left)
-            </button>
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border p-3">
-          <button onClick={onClose} className="rounded-md border border-input px-3 py-2 text-sm">
-            Cancel
-          </button>
-          <button
-            disabled={!picked.size}
-            onClick={() => onAdd(Array.from(picked))}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-          >
-            Add {picked.size} as slides
-          </button>
         </div>
       </div>
     </div>

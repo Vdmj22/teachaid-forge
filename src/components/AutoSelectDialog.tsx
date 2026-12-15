@@ -274,6 +274,9 @@ export function AutoSelectDialog({
       examTitle: titleFromChapters(chapters, marks),
       time: timeForMarks(marks),
       maxMarks: String(marks),
+      isGenerated: true,
+      postSaveEditUsed: false,
+      hasUsedSingleEdit: false,
     });
     picked.forEach((q) => addToWorksheet(q));
     toast.success(`New paper created with ${picked.length} questions (${marks} marks).`);

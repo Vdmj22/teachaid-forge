@@ -78,6 +78,11 @@ export interface PaperConfig {
   maxMarks: string;
   instructions: string;
   watermark: string;
+  watermarkLogoDataUrl?: string | undefined;
+  watermarkPosition?: "center_diagonal" | "bottom_right" | "top_right" | "tiled" | undefined;
+  watermarkOpacity?: number | undefined;
+  watermarkScale?: number | undefined;
+  watermarkRotation?: number | undefined;
   showYearTag: boolean;
   showSections: boolean;
   showMarks: boolean;
@@ -91,11 +96,18 @@ export interface PaperConfig {
   showRollNo?: boolean;
   showPageNumbers?: boolean;
   footerText?: string;
+  /** True once a worksheet has been generated. */
+  isGenerated?: boolean | undefined;
+  /** Persistent Teacher lock flag: true once the teacher has used their 1 post-save edit session. */
+  postSaveEditUsed?: boolean | undefined;
+  /** Legacy flag retained for backwards compatibility with older saved records. */
+  hasUsedSingleEdit?: boolean | undefined;
 }
 
 export interface WorksheetState {
   config: PaperConfig;
   sections: Record<SectionKey, string[]>;
+  activePaperId?: string | null | undefined;
 }
 
 export const SECTION_META: Record<SectionKey, { title: string; hint: string; marks: number[] }> = {

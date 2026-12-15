@@ -38,8 +38,12 @@ const emptyWorksheet: WorksheetState = {
     showRollNo: true,
     showPageNumbers: true,
     footerText: "",
+    isGenerated: false,
+    postSaveEditUsed: false,
+    hasUsedSingleEdit: false,
   },
   sections: { A: [], B: [], C: [], D: [], E: [] },
+  activePaperId: null,
 };
 
 let questions: Question[] = [];
@@ -76,6 +80,7 @@ function readLocalWorksheet(userId: string | null): WorksheetState {
     return {
       config: { ...emptyWorksheet.config, ...parsed.config },
       sections: { ...emptyWorksheet.sections, ...parsed.sections },
+      activePaperId: parsed.activePaperId ?? null,
     };
   } catch {
     return emptyWorksheet;
@@ -1183,8 +1188,31 @@ export function moveToSection(id: string, section: SectionKey) {
   persistWorksheet();
 }
 
+export function setActiveWorksheetPaperId(id: string | null) {
+  if (worksheet.activePaperId === id) return;
+  worksheet = { ...worksheet, activePaperId: id };
+  persistWorksheet();
+}
+
+export function replaceInWorksheet(section: SectionKey, oldId: string, newId: string): boolean {
+  if (!oldId || !newId || oldId === newId) return false;
+  const currentIds = new Set(SECTION_KEYS.flatMap((s) => worksheet.sections[s]));
+  if (currentIds.has(newId)) return false;
+  const list = [...worksheet.sections[section]];
+  const idx = list.indexOf(oldId);
+  if (idx < 0) return false;
+  list[idx] = newId;
+  worksheet = { ...worksheet, sections: { ...worksheet.sections, [section]: list } };
+  persistWorksheet();
+  return true;
+}
+
 export function clearWorksheet() {
-  worksheet = { ...worksheet, sections: { A: [], B: [], C: [], D: [], E: [] } };
+  worksheet = {
+    ...worksheet,
+    sections: { A: [], B: [], C: [], D: [], E: [] },
+    activePaperId: null,
+  };
   persistWorksheet();
 }
 
