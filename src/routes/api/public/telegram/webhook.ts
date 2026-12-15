@@ -7,6 +7,7 @@ import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
 import { normaliseClass, syllabusPromptBlock, type Chapter } from "@/lib/syllabus";
 import { resolveChapterCanonical } from "@/lib/taxonomy";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
+import { createTelegramLinkGuard, parseTelegramLinkCommand } from "@/lib/telegram-link-code";
 import { resolveTelegramTransport, webhookSecretFor, type TelegramTransport } from "@/lib/telegram-transport.server";
 import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
 import {
@@ -45,23 +46,11 @@ interface TelegramSessionRow {
   error_message: string | null;
 }
 
-const linkAttempts = new Map<number, { count: number; resetAt: number }>();
-function checkLinkRateLimit(chatId: number): boolean {
-  const now = Date.now();
-  if (linkAttempts.size > 200) {
-    for (const [k, v] of linkAttempts) {
-      if (v.resetAt <= now) linkAttempts.delete(k);
-    }
-  }
-  const cur = linkAttempts.get(chatId);
-  if (!cur || cur.resetAt <= now) {
-    linkAttempts.set(chatId, { count: 1, resetAt: now + 10 * 60_000 });
-    return true;
-  }
-  if (cur.count >= 8) return false;
-  cur.count += 1;
-  return true;
-}
+const linkGuard = createTelegramLinkGuard({
+  perChatMax: 5,
+  globalFailedMax: 20,
+  windowMs: 15 * 60_000,
+});
 
 function safeEqual(a: string, b: string) {
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -601,15 +590,24 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           await reply(transport, chatId, HELP);
           return Response.json({ ok: true });
         }
-        const link = text.match(/^\/(?:link|start)\s+([A-Za-z0-9]{4,12})/);
-        const linkCode = link?.[1];
+        const linkCode = parseTelegramLinkCommand(text);
         if (linkCode) {
-          if (!checkLinkRateLimit(chatId)) {
-            await reply(transport, chatId, "⏳ Too many link attempts. Please wait 10 minutes and try again.");
+          if (!linkGuard.canAttempt(chatId)) {
+            await reply(transport, chatId, "⏳ Too many link attempts. Please wait 15 minutes and try again.");
             return Response.json({ ok: true });
           }
-          const { data: school } = await supabaseAdmin.from("schools").select("id, name").eq("telegram_code", linkCode.toUpperCase()).maybeSingle();
-          if (!school) { await reply(transport, chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot."); return Response.json({ ok: true }); }
+          const normalisedCode = linkCode.toUpperCase();
+          const { data: school } = await supabaseAdmin
+            .from("schools")
+            .select("id, name, telegram_code")
+            .eq("telegram_code", normalisedCode)
+            .maybeSingle();
+          const matchedCode = String((school as { telegram_code?: string } | null)?.telegram_code ?? "").toUpperCase();
+          if (!school || !matchedCode || !safeEqual(matchedCode, normalisedCode)) {
+            linkGuard.recordFailure(chatId);
+            await reply(transport, chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot.");
+            return Response.json({ ok: true });
+          }
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
           await reply(transport, chatId, `✅ Linked to ${school.name}. Send /new (or a photo/PDF) — I'll ask Course, Class, Subject, Semester, and then Upload or Generate by Topic.`);
           return Response.json({ ok: true });

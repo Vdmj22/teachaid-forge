@@ -12,7 +12,12 @@ import { createParentAccount } from "@/lib/parent-accounts.functions";
 import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
-import { connectTelegramWebhook, getTelegramBotStatus, type TelegramBotStatus } from "@/lib/telegram-admin.functions";
+import {
+  connectTelegramWebhook,
+  getTelegramBotStatus,
+  rotateTelegramLinkCode,
+  type TelegramBotStatus,
+} from "@/lib/telegram-admin.functions";
 import { classList, formatClassList } from "@/lib/syllabus";
 import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
@@ -694,10 +699,12 @@ function TeacherActivity({ schoolId, members }: { schoolId: string; members: Mem
 function TelegramCard({ schoolId }: { schoolId: string }) {
   const fetchBotStatus = useServerFn(getTelegramBotStatus);
   const runConnectWebhook = useServerFn(connectTelegramWebhook);
+  const runRotateCode = useServerFn(rotateTelegramLinkCode);
   const [code, setCode] = useState("");
   const [links, setLinks] = useState<{ chat_id: number; telegram_username: string; created_at: string }[]>([]);
   const [botStatus, setBotStatus] = useState<TelegramBotStatus | null>(null);
   const [switching, setSwitching] = useState(false);
+  const [rotating, setRotating] = useState(false);
 
   const load = useCallback(async () => {
     const rpc = await supabase.rpc("get_school_telegram_code", { _school: schoolId });
@@ -741,7 +748,21 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
     }
   }
 
+  async function rotateCode() {
+    setRotating(true);
+    try {
+      const res = await runRotateCode({ data: { schoolId } });
+      setCode(res.code);
+      toast.success("Generated a new 24-character Telegram link code.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not rotate Telegram link code.");
+    } finally {
+      setRotating(false);
+    }
+  }
+
   const botUsername = botStatus?.botUsername || "VedSirExamBot";
+  const isShortCode = code.trim().length > 0 && code.trim().length < 16;
 
   return (
     <div className="rounded-lg border border-border bg-card p-5">
@@ -809,7 +830,20 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
         <span className="rounded bg-muted px-2 py-1 font-mono font-bold">/link {code}</span>
         <button className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" onClick={() => { void navigator.clipboard.writeText(`/link ${code}`); toast.success("Copied"); }}>Copy</button>
         <a className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" href={`https://t.me/${botUsername}?start=${code}`} target="_blank" rel="noreferrer">Open in Telegram</a>
+        <button
+          type="button"
+          disabled={rotating}
+          onClick={() => void rotateCode()}
+          className="rounded-md border border-input px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+        >
+          {rotating ? "Rotating…" : "Rotate code"}
+        </button>
       </div>
+      {isShortCode && (
+        <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-foreground">
+          This legacy link code is short ({code.trim().length} characters). Click <strong>Rotate code</strong> to upgrade to a 24-character unguessable code.
+        </p>
+      )}
       <p className="mt-2 text-xs text-muted-foreground">Keep this code private — anyone with it can add questions to your bank.</p>
       {links.length > 0 && (
         <ul className="mt-3 divide-y divide-border text-sm">

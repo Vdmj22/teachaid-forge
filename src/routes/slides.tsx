@@ -1501,10 +1501,14 @@ function BankPicker({
       if (school.ready && school.school && school.role !== "parent") {
         setLoadingPapers(true);
         try {
-          const { data, error } = await supabase
+          let query = supabase
             .from("saved_papers")
             .select("id, title, config, sections, created_at")
-            .eq("school_id", school.school.id)
+            .eq("school_id", school.school.id);
+          if (school.role !== "admin" && school.user?.id) {
+            query = query.eq("created_by", school.user.id);
+          }
+          const { data, error } = await query
             .order("created_at", { ascending: false })
             .limit(200);
           if (cancelled) return;
@@ -1543,7 +1547,7 @@ function BankPicker({
     return () => {
       cancelled = true;
     };
-  }, [school.ready, school.school, school.role]);
+  }, [school.ready, school.school, school.role, school.user?.id]);
 
   // Combine saved worksheets + current Paper Designer draft (if it contains questions)
   const worksheets = useMemo<PickerSavedWorksheet[]>(() => {
@@ -1831,18 +1835,20 @@ function BankPicker({
                 <FileText className="size-3.5" />
                 Generated Worksheets ({filteredWorksheets.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setSourceTab("questions")}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  sourceTab === "questions"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Library className="size-3.5" />
-                Individual Questions ({shown.length})
-              </button>
+              {(!school.school || school.perms.canBank) && (
+                <button
+                  type="button"
+                  onClick={() => setSourceTab("questions")}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    sourceTab === "questions"
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Library className="size-3.5" />
+                  Individual Questions ({shown.length})
+                </button>
+              )}
             </div>
             <input
               className={`${fieldClass} min-w-48 flex-1`}

@@ -152,3 +152,38 @@ export const connectTelegramWebhook = createServerFn({ method: "POST" })
     const refreshed = await fetchTelegramStatus(data.schoolId, context.userId, true);
     return refreshed.status;
   });
+
+export const rotateTelegramLinkCode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => SchoolInput.parse(input))
+  .handler(async ({ data, context }) => {
+    const [{ supabaseAdmin }, { generateStrongTelegramCode }, { enforceRateLimit }] = await Promise.all([
+      import("@/integrations/supabase/client.server"),
+      import("./telegram-link-code"),
+      import("./rate-limit.server"),
+    ]);
+
+    const { data: membership, error: memberErr } = await supabaseAdmin
+      .from("school_members")
+      .select("role, status")
+      .eq("school_id", data.schoolId)
+      .eq("user_id", context.userId)
+      .eq("status", "active")
+      .maybeSingle();
+
+    if (memberErr || !membership || membership.role !== "admin") {
+      throw new Error("Only active school admins can rotate the Telegram linking code.");
+    }
+
+    enforceRateLimit("telegram:rotate-code", 10, 10 * 60_000, context.userId);
+    const nextCode = generateStrongTelegramCode();
+    const { error: updateErr } = await supabaseAdmin
+      .from("schools")
+      .update({ telegram_code: nextCode })
+      .eq("id", data.schoolId);
+
+    if (updateErr) {
+      throw new Error("Could not rotate Telegram link code. Please try again.");
+    }
+    return { code: nextCode };
+  });

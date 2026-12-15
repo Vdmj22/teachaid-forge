@@ -148,7 +148,8 @@ async function runRefreshSchool() {
         parentProfile: cached.parentProfile,
         request: cached.request,
       });
-      void setCloudSchool(cached.school?.id ?? null, user.id);
+      const cachedCanReadBank = cached.role !== "teacher" || cached.perms.canBank;
+      void setCloudSchool(cached.school?.id ?? null, user.id, false, cachedCanReadBank);
       void setChapterSchool(cached.school?.id ?? null);
     }
 
@@ -209,7 +210,8 @@ async function runRefreshSchool() {
     const changed = !cached || snapshotKey(cached) !== snapshotKey(nextState);
     if (changed) {
       set({ ready: true, user, ...nextState });
-      void setCloudSchool(school?.id ?? null, user.id);
+      const allowReadBank = role !== "teacher" || perms.canBank;
+      void setCloudSchool(school?.id ?? null, user.id, false, allowReadBank);
       void setChapterSchool(school?.id ?? null);
     }
 

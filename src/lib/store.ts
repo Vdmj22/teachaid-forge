@@ -1,4 +1,4 @@
-import { readCachedBank, writeCachedBank } from "./bank-cache";
+import { clearCachedBank, readCachedBank, writeCachedBank } from "./bank-cache";
 import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
 import { svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
@@ -344,12 +344,24 @@ function scheduleLegacyDiagramCheck(schoolId: string, seq: number) {
   }, 1500);
 }
 
+let cloudCanReadBank = true;
+
 /** Switches the bank between this device (null) and a school's shared bank. */
-export async function setCloudSchool(schoolId: string | null, userId?: string | null, force = false) {
+export async function setCloudSchool(
+  schoolId: string | null,
+  userId?: string | null,
+  force = false,
+  allowReadBank = true,
+) {
   if (typeof window === "undefined") return;
   hydrate();
   const nextUserId = userId ?? null;
-  if (!force && schoolId === cloudSchoolId && (schoolId === null ? true : questions.length > 0 || questionsLoading)) {
+  if (
+    !force &&
+    schoolId === cloudSchoolId &&
+    allowReadBank === cloudCanReadBank &&
+    (schoolId === null ? true : !allowReadBank || questions.length > 0 || questionsLoading)
+  ) {
     if (nextUserId !== currentUserId) {
       currentUserId = nextUserId;
       worksheet = readLocalWorksheet(currentUserId);
@@ -362,6 +374,7 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
   const seq = ++loadSeq;
   const userChanged = nextUserId !== currentUserId;
   cloudSchoolId = schoolId;
+  cloudCanReadBank = allowReadBank;
   currentUserId = nextUserId;
   if (userChanged) worksheet = readLocalWorksheet(currentUserId);
   diagramFetchInFlight.clear();
@@ -375,6 +388,17 @@ export async function setCloudSchool(schoolId: string | null, userId?: string | 
     lastServerCount = null;
     setSyncStatus(SERVER_SYNC_STATUS);
     questions = readLocal();
+    emit();
+    return;
+  }
+
+  if (!allowReadBank) {
+    questionsLoading = false;
+    lastSyncedAt = null;
+    lastServerCount = 0;
+    questions = [];
+    setSyncStatus({ syncing: false, fromCache: false, serverTotalCount: 0 });
+    void clearCachedBank(schoolId, nextUserId);
     emit();
     return;
   }

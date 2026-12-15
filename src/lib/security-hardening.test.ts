@@ -7,6 +7,12 @@ import {
   SOLUTION_SYSTEM_INSTRUCTION,
 } from "./ai-prompt-safety";
 import { requireActiveStaff, StaffAuthorizationError, type StaffMemberLookupClient } from "./staff-auth.server";
+import {
+  createTelegramLinkGuard,
+  generateStrongTelegramCode,
+  isWeakTelegramCode,
+  parseTelegramLinkCommand,
+} from "./telegram-link-code";
 import { resolveTrustedAppOrigin } from "./telegram-origin";
 
 function mockMemberClient(row: {
@@ -176,5 +182,43 @@ describe("resolveTrustedAppOrigin", () => {
     expect(resolveTrustedAppOrigin({ APP_URL: "https://192.168.1.5" })).toBe("");
     expect(resolveTrustedAppOrigin({ APP_URL: "https://10.0.0.2" })).toBe("");
     expect(resolveTrustedAppOrigin({ APP_URL: "https://user:pass@examforge.example.com" })).toBe("");
+  });
+});
+
+describe("Telegram link code hardening", () => {
+  it("generates unique 24-character high-entropy codes and flags legacy short codes", () => {
+    const a = generateStrongTelegramCode();
+    const b = generateStrongTelegramCode();
+    expect(a).toHaveLength(24);
+    expect(b).toHaveLength(24);
+    expect(a).not.toBe(b);
+    expect(/^[A-Z2-9]{24}$/.test(a)).toBe(true);
+    expect(isWeakTelegramCode(a)).toBe(false);
+    expect(isWeakTelegramCode("4F9A21BC")).toBe(true);
+  });
+
+  it("parses strong 24+ character link codes while rejecting very short guesses", () => {
+    const strong = generateStrongTelegramCode();
+    expect(parseTelegramLinkCommand(`/link ${strong}`)).toBe(strong);
+    expect(parseTelegramLinkCommand(`/start ${strong}`)).toBe(strong);
+    expect(parseTelegramLinkCommand("/link 1234")).toBeNull();
+    expect(parseTelegramLinkCommand("/link ABCD1234")).toBe("ABCD1234");
+  });
+
+  it("throttles both per-chat and distributed multi-chat brute-force attempts", () => {
+    const guard = createTelegramLinkGuard({ perChatMax: 2, globalFailedMax: 3, windowMs: 60_000 });
+    expect(guard.canAttempt(101, 1000)).toBe(true);
+    guard.recordFailure(101, 1000);
+    expect(guard.canAttempt(101, 1001)).toBe(true);
+    guard.recordFailure(101, 1001);
+    // Per-chat cap reached
+    expect(guard.canAttempt(101, 1002)).toBe(false);
+    // Different chat can try until global failed cap is hit
+    expect(guard.canAttempt(202, 1003)).toBe(true);
+    guard.recordFailure(202, 1003);
+    // Global failed cap (3) now blocks even brand-new chat IDs
+    expect(guard.canAttempt(303, 1004)).toBe(false);
+    // After window expires, attempts are allowed again
+    expect(guard.canAttempt(303, 70_000)).toBe(true);
   });
 });
