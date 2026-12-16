@@ -10,16 +10,18 @@ import {
   dedupeUniqueQuestions,
   defaultQuestionPickerBoard,
   dupKey,
+  filterChaptersForStrictSubject,
   formatMcqOption,
   formatStaffQuestionId,
   hasQuestionTag,
-  matchesBoardFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
   matchesTopicFilter,
   matchesYear,
   mcqAnswerIndex,
   normaliseText,
+  questionChaptersInScope,
+  questionMatchesScope,
   toggleQuestionTag,
   yearList,
 } from "@/lib/qbank";
@@ -35,7 +37,7 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { classList, matchesClassFilter } from "@/lib/syllabus";
+import { classList, matchesClassFilter, useCustomChapters } from "@/lib/syllabus";
 import {
   boardList,
   BOARDS,
@@ -73,8 +75,8 @@ export function BankBrowserDialog({
   const all = useQuestions();
   const worksheet = useWorksheet();
   const favorites = useFavorites();
+  const custom = useCustomChapters();
   const { perms } = useSchool();
-  const { usedIds } = useUsedQuestionIds();
   const bank = useMemo(
     () => (perms.subjects.length ? all.filter((q) => matchesSubjectFilter(q.subject, perms.subjects)) : all),
     [all, perms.subjects],
@@ -83,6 +85,10 @@ export function BankBrowserDialog({
   const [text, setText] = useState("");
   const [cls, setCls] = useState(worksheet.config.classLevel || "");
   const [subject, setSubject] = useState(worksheet.config.subject || "");
+  const { usedIds } = useUsedQuestionIds({
+    classLevel: cls || undefined,
+    subject: subject || undefined,
+  });
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
   const [marks, setMarks] = useState(effectiveSection ? String(MARKS_FOR[effectiveSection][0]) : "");
@@ -113,11 +119,12 @@ export function BankBrowserDialog({
   const classes = useMemo(() => uniq(bank.flatMap((q) => classList(q.classLevel))), [bank]);
   const scoped = useMemo(
     () =>
-      bank.filter(
-        (q) =>
-          matchesBoardFilter(q.board, board) &&
-          (!cls || matchesClassFilter(q.classLevel, cls)) &&
-          (!subject || matchesSubjectFilter(q.subject, subject)),
+      bank.filter((q) =>
+        questionMatchesScope(q, {
+          board,
+          classLevel: cls || undefined,
+          subject: subject || undefined,
+        }),
       ),
     [bank, board, cls, subject],
   );
@@ -125,10 +132,38 @@ export function BankBrowserDialog({
     () => uniq(bank.filter((q) => !cls || matchesClassFilter(q.classLevel, cls)).flatMap((q) => subjectList(q.subject))),
     [bank, cls],
   );
-  const chapters = useMemo(() => uniq(scoped.map((q) => q.chapter)), [scoped]);
+  const chapters = useMemo(() => {
+    const raw = uniq(
+      scoped.flatMap((q) =>
+        questionChaptersInScope(q, {
+          classLevel: cls || undefined,
+          subject: subject || undefined,
+        }),
+      ),
+    );
+    return filterChaptersForStrictSubject(raw, {
+      board,
+      classLevels: cls ? [cls] : [],
+      subjects: subject ? [subject] : [],
+      custom,
+    });
+  }, [scoped, board, cls, subject, custom]);
   const topics = useMemo(
-    () => uniq(scoped.filter((q) => !chapter || q.chapter === chapter).flatMap((q) => topicList(q.topic))),
-    [scoped, chapter],
+    () =>
+      uniq(
+        scoped
+          .filter(
+            (q) =>
+              !chapter ||
+              questionMatchesScope(q, {
+                classLevel: cls || undefined,
+                subject: subject || undefined,
+                chapter,
+              }),
+          )
+          .flatMap((q) => topicList(q.topic)),
+      ),
+    [scoped, cls, subject, chapter],
   );
   const years = useMemo(() => [...uniq(scoped.flatMap((q) => yearList(q.year))).reverse(), NO_YEAR], [scoped]);
   const sources = useMemo(
@@ -152,7 +187,12 @@ export function BankBrowserDialog({
       if (uniqueTaggedOnly && !hasQuestionTag(q, UNIQUE_QUESTION_TAG)) return false;
       const marksOk = !marks || (marks === "5+" ? q.marks >= 5 : q.marks === Number(marks));
       return (
-        (!chapter || q.chapter === chapter) &&
+        (!chapter ||
+          questionMatchesScope(q, {
+            classLevel: cls || undefined,
+            subject: subject || undefined,
+            chapter,
+          })) &&
         (!topic || matchesTopicFilter(q.topic, topic)) &&
         marksOk &&
         (!diff || q.difficulty === diff) &&
@@ -165,7 +205,7 @@ export function BankBrowserDialog({
       );
     });
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [scoped, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
+  }, [scoped, cls, subject, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
 
   useEffect(() => {
     setDisplayLimit(200);

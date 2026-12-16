@@ -500,20 +500,22 @@ describe("bank-wide duplicate scanning and metadata-preserving merge", () => {
     });
   });
 
-  it("detects cross-scope duplicates across CBSE/CUET and Class 11/12 while never grouping distinct MCQ options", () => {
+  it("detects cross-board duplicates within the same Class + Subject while never grouping cross-class, cross-subject, or distinct MCQ options", () => {
     const cbse11: Question = {
       ...q("cbse-11", "Probability", 1),
       board: "CBSE",
       classLevel: "Class 11",
+      subject: "Mathematics",
       year: "2023",
       questionType: "MCQ",
       content: "Find $P(A \\cup B)$ when $A$ and $B$ are mutually exclusive.",
       options: ["(a) $P(A)+P(B)$", "(b) $P(A)P(B)$"],
     };
-    const cuet12: Question = {
-      ...q("cuet-12", "Probability", 1),
+    const cuet11SameScope: Question = {
+      ...q("cuet-11", "Probability", 1),
       board: "CUET",
-      classLevel: "Class 12",
+      classLevel: "Class 11",
+      subject: "Mathematics",
       year: "2026",
       questionType: "MCQ",
       content: "Find $P(A \\cup B)$ when $A$ and $B$ are mutually exclusive.",
@@ -522,20 +524,30 @@ describe("bank-wide duplicate scanning and metadata-preserving merge", () => {
       diagramMimeType: "image/png",
       hasDiagram: true,
     };
+    const cuet12DiffClass: Question = {
+      ...cuet11SameScope,
+      id: "cuet-12",
+      classLevel: "Class 12",
+    };
+    const applied11DiffSubject: Question = {
+      ...cbse11,
+      id: "applied-11",
+      subject: "Applied Mathematics",
+    };
     const differentOptions: Question = {
       ...cbse11,
       id: "distinct-opt",
       options: ["(a) $0$", "(b) $1$"],
     };
 
-    const scan = findDuplicateGroups([cbse11, cuet12, differentOptions]);
+    const scan = findDuplicateGroups([cbse11, cuet11SameScope, cuet12DiffClass, applied11DiffSubject, differentOptions]);
     expect(scan.exactGroups).toHaveLength(0);
     expect(scan.crossScopeGroups).toHaveLength(1);
-    expect(scan.crossScopeGroups[0]!.questions.map((x) => x.id).sort()).toEqual(["cbse-11", "cuet-12"]);
+    expect(scan.crossScopeGroups[0]!.questions.map((x) => x.id).sort()).toEqual(["cbse-11", "cuet-11"]);
 
-    const patch = buildMergedQuestionPatch(cbse11, [cuet12], { mergeScope: true });
+    const patch = buildMergedQuestionPatch(cbse11, [cuet11SameScope], { mergeScope: true });
     expect(patch.board).toBe("CBSE, CUET");
-    expect(patch.classLevel).toBe("Class 11, Class 12");
+    expect(patch.classLevel).toBeUndefined();
     expect(patch.year).toBe("2023, 2026");
     expect(patch.diagramDataUrl).toBe("data:image/png;base64,AAAA");
     expect(patch.hasDiagram).toBe(true);

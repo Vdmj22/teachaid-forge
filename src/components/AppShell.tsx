@@ -3,7 +3,7 @@ import { JoinSchoolGate } from "@/components/JoinSchoolGate";
 import { ReportIssueButton } from "@/components/ReportIssueDialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useSchool } from "@/lib/school";
-import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, LayoutDashboard, Moon, Sun, LogOut, School, Presentation, KeyRound, Keyboard, X } from "lucide-react";
+import { BookOpenCheck, FileStack, ScanLine, LayoutTemplate, LayoutDashboard, Moon, Sun, LogOut, School, Presentation, KeyRound, Keyboard, TableProperties, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTheme } from "@/lib/theme";
@@ -11,8 +11,9 @@ import { useTheme } from "@/lib/theme";
 const NAV = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/", label: "Question Bank", icon: FileStack },
-  { to: "/ingest", label: "Ingestion Terminal", icon: ScanLine },
+  { to: "/blueprint", label: "Blueprint", icon: TableProperties },
   { to: "/designer", label: "Paper Designer", icon: LayoutTemplate },
+  { to: "/ingest", label: "Ingestion Terminal", icon: ScanLine },
   { to: "/slides", label: "Slides", icon: Presentation },
   { to: "/school", label: "My School", icon: School },
 ] as const;
@@ -45,6 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     (n) =>
       (n.to !== "/dashboard" || role === "teacher") &&
       (n.to !== "/" || perms.canDirectBank) &&
+      (n.to !== "/blueprint" || role !== "parent") &&
       (n.to !== "/ingest" || perms.canIngest) &&
       (n.to !== "/slides" || perms.canSlides) &&
       (n.to !== "/school" || role === "admin" || (!!user && !school)),

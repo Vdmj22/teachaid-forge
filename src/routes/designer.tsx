@@ -62,7 +62,7 @@ import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import { nextCopyTitle, resolveWorksheetEditPolicy } from "@/lib/paper-versioning";
 import {
-  buildInstructions,
+  buildInstructionsFromSections,
   cleanQuestionContent,
   dominantClass,
   formatMcqOption,
@@ -74,10 +74,12 @@ import {
   needsFigureImage,
   orderSectionA,
   paperBoards,
+  resolvePaperSubject,
   toggleQuestionTag,
   UNIQUE_QUESTION_TAG,
   worksheetSummary,
 } from "@/lib/qbank";
+import { classList } from "@/lib/syllabus";
 import { saveTransferredSlides, slidesFromWorksheetQuestions } from "@/lib/slide-transfer";
 import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile } from "@/lib/markdown";
@@ -98,7 +100,20 @@ import {
   useQuestions,
   useWorksheet,
 } from "@/lib/store";
-import { BOARDS, DIFFICULTIES, SECTION_BANNER, SECTION_KEYS, SECTION_META, type Difficulty, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
+import {
+  BOARDS,
+  CLASS_LEVELS,
+  DIFFICULTIES,
+  SECTION_BANNER,
+  SECTION_KEYS,
+  SECTION_META,
+  SUBJECTS,
+  subjectList,
+  type Difficulty,
+  type PaperConfig,
+  type Question,
+  type SectionKey,
+} from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import { notifySavedPapersChanged } from "@/lib/used-questions";
 import { supabase } from "@/integrations/supabase/client";
@@ -336,21 +351,45 @@ function DesignerPage() {
             savedPapers.map((p) => p.title),
           )
         : rawTitle;
-      const orderedQuestions = SECTION_KEYS.flatMap((key) =>
-        (effectiveSections[key] ?? [])
+      const liveSectionsObj: Record<SectionKey, Question[]> = {
+        A: [],
+        B: [],
+        C: [],
+        D: [],
+        E: [],
+      };
+      for (const key of SECTION_KEYS) {
+        liveSectionsObj[key] = (effectiveSections[key] ?? [])
           .map((id) => byId.get(id))
-          .filter((q): q is Question => Boolean(q)),
-      );
+          .filter((q): q is Question => Boolean(q));
+      }
+      const orderedQuestions = SECTION_KEYS.flatMap((key) => liveSectionsObj[key]);
       const summary = worksheetSummary(
         orderedQuestions,
         baseConfig.subject,
         Number(baseConfig.maxMarks) || 0,
       );
+      const saveInstructionsMode: "board" | "worksheet" =
+        baseConfig.paperMode === "worksheet" || baseConfig.template === "clean"
+          ? "worksheet"
+          : "board";
+      const syncedInstructions =
+        baseConfig.instructionsLocked || !orderedQuestions.length
+          ? baseConfig.instructions
+          : buildInstructionsFromSections(liveSectionsObj, { mode: saveInstructionsMode });
       const nextConfig: PaperConfig = {
         ...baseConfig,
         examTitle: title,
-        subject: summary.subject,
+        classLevel: baseConfig.classLevel?.trim() || dominantClass(orderedQuestions) || "",
+        subject: resolvePaperSubject(
+          orderedQuestions,
+          baseConfig.subject,
+          Boolean(baseConfig.allowMultiScope),
+        ),
         maxMarks: String(summary.maxMarks),
+        instructions: syncedInstructions,
+        allowMultiScope: Boolean(baseConfig.allowMultiScope),
+        instructionsLocked: Boolean(baseConfig.instructionsLocked),
         postSaveEditUsed: Boolean(baseConfig.postSaveEditUsed),
       };
 
@@ -590,6 +629,8 @@ function DesignerPage() {
       showSections: p.config.showSections ?? true,
       showMarks: p.config.showMarks ?? true,
       showTime: p.config.showTime ?? true,
+      allowMultiScope: Boolean(p.config.allowMultiScope),
+      instructionsLocked: Boolean(p.config.instructionsLocked),
       isGenerated: p.config.isGenerated ?? true,
       postSaveEditUsed: Boolean(p.config.postSaveEditUsed),
     });
@@ -665,16 +706,42 @@ function DesignerPage() {
     }
   }, [sectionQuestions]);
 
+  const orderedPaperQuestions = useMemo(
+    () => SECTION_KEYS.flatMap((key) => sectionQuestions[key]),
+    [sectionQuestions],
+  );
   const paperSummary = useMemo(
     () =>
       worksheetSummary(
-        SECTION_KEYS.flatMap((key) => sectionQuestions[key]),
+        orderedPaperQuestions,
         worksheet.config.subject,
         Number(worksheet.config.maxMarks) || 0,
       ),
-    [sectionQuestions, worksheet.config.subject, worksheet.config.maxMarks],
+    [orderedPaperQuestions, worksheet.config.subject, worksheet.config.maxMarks],
   );
-  // Auto-fill the paper's class from its questions whenever the question set changes; teachers can still edit it afterwards.
+  const effectiveInstructionsMode: "board" | "worksheet" =
+    worksheet.config.paperMode === "worksheet" || worksheet.config.template === "clean"
+      ? "worksheet"
+      : "board";
+  const liveInstructions = useMemo(
+    () =>
+      buildInstructionsFromSections(sectionQuestions, {
+        mode: effectiveInstructionsMode,
+      }),
+    [sectionQuestions, effectiveInstructionsMode],
+  );
+  const subjectQuickOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...SUBJECTS,
+          ...questions.flatMap((q) => subjectList(q.subject)),
+          ...(worksheet.config.subject.trim() ? [worksheet.config.subject.trim()] : []),
+        ]),
+      ),
+    [questions, worksheet.config.subject],
+  );
+  // Load diagrams and only fill Class when empty; never overwrite teacher's explicit Class selection.
   const questionSetKey = useMemo(
     () => SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id)).join(","),
     [sectionQuestions],
@@ -682,9 +749,26 @@ function DesignerPage() {
   useEffect(() => {
     const ids = SECTION_KEYS.flatMap((k) => sectionQuestions[k].map((q) => q.id));
     if (ids.length) void ensureDiagramsLoaded(ids);
-    const cls = dominantClass(SECTION_KEYS.flatMap((k) => sectionQuestions[k]));
-    if (cls && cls !== worksheet.config.classLevel) setPaperConfig({ classLevel: cls });
+    if (!worksheet.config.classLevel?.trim()) {
+      const cls = dominantClass(SECTION_KEYS.flatMap((k) => sectionQuestions[k]));
+      if (cls) setPaperConfig({ classLevel: cls });
+    }
   }, [questionSetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-sync General Instructions with live sections, question counts, marks, and paper mode
+  // unless the teacher has manually edited and locked custom instructions.
+  useEffect(() => {
+    if (totalQuestions === 0) return;
+    if (worksheet.config.instructionsLocked) return;
+    if (worksheet.config.instructions !== liveInstructions) {
+      setPaperConfig({ instructions: liveInstructions });
+    }
+  }, [
+    totalQuestions,
+    liveInstructions,
+    worksheet.config.instructions,
+    worksheet.config.instructionsLocked,
+  ]);
   async function solveOne(q: Question) {
     setSolving((s) => new Set(s).add(q.id));
     try {
@@ -718,7 +802,28 @@ function DesignerPage() {
     }, 300);
   }
 
-  const paperConfig = { ...worksheet.config, subject: paperSummary.subject, maxMarks: String(paperSummary.maxMarks) };
+  const paperConfig = useMemo(
+    () => ({
+      ...worksheet.config,
+      subject: resolvePaperSubject(
+        orderedPaperQuestions,
+        worksheet.config.subject,
+        Boolean(worksheet.config.allowMultiScope),
+      ),
+      maxMarks: String(paperSummary.maxMarks),
+      instructions:
+        totalQuestions > 0 && !worksheet.config.instructionsLocked
+          ? liveInstructions
+          : worksheet.config.instructions,
+    }),
+    [
+      worksheet.config,
+      orderedPaperQuestions,
+      paperSummary.maxMarks,
+      totalQuestions,
+      liveInstructions,
+    ],
+  );
 
   function buildExportPayload(answerKey = false) {
     let number = 0;
@@ -748,7 +853,7 @@ function DesignerPage() {
       showRollNo: paperConfig.showRollNo ?? true,
       showPageNumbers: paperConfig.showPageNumbers ?? true,
       footerText: paperConfig.footerText ?? "",
-      instructions: worksheet.config.instructions,
+      instructions: paperConfig.instructions,
       sections: SECTION_KEYS.filter((k) => sectionQuestions[k].length > 0).map((k) => ({
         heading: `${SECTION_META[k].title.toUpperCase()}${paperConfig.showMarks ? ` (${SECTION_BANNER[k]})` : ""}`,
         questions: sectionQuestions[k].map((q) => {
@@ -1093,17 +1198,71 @@ function DesignerPage() {
                 {[...new Set([...BOARDS, ...(worksheet.config.board ? [worksheet.config.board] : [])])].map((b) => <option key={b}>{b}</option>)}
               </select>
             </label>
-            <Field
-              label="Subject"
-              value={paperConfig.subject}
-              onChange={(v) => setPaperConfig({ subject: v })}
-              readOnly={totalQuestions > 0}
-            />
-            <Field
-              label="Class"
-              value={worksheet.config.classLevel}
-              onChange={(v) => setPaperConfig({ classLevel: v })}
-            />
+            <label className="block text-xs font-medium text-muted-foreground">
+              Subject
+              <input
+                list="designer-subject-options"
+                value={worksheet.config.subject}
+                onChange={(e) => setPaperConfig({ subject: e.target.value })}
+                placeholder="e.g. Applied Mathematics"
+                className={`${fieldClass} mt-1`}
+              />
+              <datalist id="designer-subject-options">
+                {subjectQuickOptions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block text-xs font-medium text-muted-foreground">
+              Class
+              <input
+                list="designer-class-options"
+                value={worksheet.config.classLevel}
+                onChange={(e) => setPaperConfig({ classLevel: e.target.value })}
+                placeholder="e.g. Class 12"
+                className={`${fieldClass} mt-1`}
+              />
+              <datalist id="designer-class-options">
+                {CLASS_LEVELS.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={Boolean(worksheet.config.allowMultiScope)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  if (enabled) {
+                    const combinedSubjects = Array.from(
+                      new Set(orderedPaperQuestions.flatMap((q) => subjectList(q.subject))),
+                    ).join(", ");
+                    const combinedClasses = Array.from(
+                      new Set(orderedPaperQuestions.flatMap((q) => classList(q.classLevel))),
+                    ).join(", ");
+                    setPaperConfig({
+                      allowMultiScope: true,
+                      ...(combinedSubjects ? { subject: combinedSubjects } : {}),
+                      ...(combinedClasses ? { classLevel: combinedClasses } : {}),
+                    });
+                  } else {
+                    const firstSubject = subjectList(worksheet.config.subject)[0];
+                    const firstClass = classList(worksheet.config.classLevel)[0];
+                    setPaperConfig({
+                      allowMultiScope: false,
+                      ...(firstSubject && worksheet.config.subject.includes(",")
+                        ? { subject: firstSubject }
+                        : {}),
+                      ...(firstClass && worksheet.config.classLevel.includes(",")
+                        ? { classLevel: firstClass }
+                        : {}),
+                    });
+                  }
+                }}
+              />
+              Allow multiple subjects / classes
+            </label>
             <Field
               label="Time allowed"
               value={worksheet.config.time}
@@ -1115,7 +1274,7 @@ function DesignerPage() {
               onChange={(v) => setPaperConfig({ maxMarks: v })}
               readOnly={totalQuestions > 0}
             />
-            {totalQuestions > 0 && <p className="-mt-2 text-xs text-muted-foreground">Subject and maximum marks are filled from the questions in this paper.</p>}
+            {totalQuestions > 0 && <p className="-mt-2 text-xs text-muted-foreground">Maximum marks are calculated from the questions in this paper.</p>}
             <div className="space-y-2 rounded-lg border border-border/70 bg-background/60 p-2.5">
               <Field
                 label="Watermark text (optional)"
@@ -1282,29 +1441,49 @@ function DesignerPage() {
               </label>
             </div>
             <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-medium text-muted-foreground">General instructions (editable)</label>
-                <button
-                  type="button"
-                  className="text-xs text-primary underline"
-                  onClick={() => {
-                    setPaperConfig({
-                      instructions: buildInstructions(
-                        SECTION_KEYS.map((k) => ({ key: k, count: sectionQuestions[k].length, marks: sectionQuestions[k].map((q) => q.marks) })),
-                        totalMarks,
-                        totalQuestions,
-                      ),
-                    });
-                    toast.success("Instructions updated to match sections and marks.");
-                  }}
-                >
-                  Auto-write from paper
-                </button>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-muted-foreground">
+                  General instructions{" "}
+                  <span className="font-normal">
+                    ({worksheet.config.instructionsLocked ? "custom locked" : "auto-synced"})
+                  </span>
+                </label>
+                {worksheet.config.instructionsLocked ? (
+                  <button
+                    type="button"
+                    className="text-xs text-primary underline"
+                    onClick={() => {
+                      setPaperConfig({
+                        instructions: liveInstructions,
+                        instructionsLocked: false,
+                      });
+                      toast.success("Instructions synced with paper sections and marks.");
+                    }}
+                  >
+                    Auto-sync from paper
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground underline hover:text-foreground"
+                    onClick={() => {
+                      setPaperConfig({ instructionsLocked: true });
+                      toast.success("Custom instructions locked.");
+                    }}
+                  >
+                    Lock custom
+                  </button>
+                )}
               </div>
               <textarea
                 rows={7}
-                value={worksheet.config.instructions}
-                onChange={(e) => setPaperConfig({ instructions: e.target.value })}
+                value={paperConfig.instructions}
+                onChange={(e) =>
+                  setPaperConfig({
+                    instructions: e.target.value,
+                    instructionsLocked: true,
+                  })
+                }
                 className={fieldClass}
               />
             </div>
@@ -1316,7 +1495,13 @@ function DesignerPage() {
                 setActivePaper(null);
                 setIsPostSavePhase(false);
                 setUsedPostSaveMutation(false);
-                setPaperConfig({ isGenerated: false, postSaveEditUsed: false, hasUsedSingleEdit: false });
+                setPaperConfig({
+                  isGenerated: false,
+                  postSaveEditUsed: false,
+                  hasUsedSingleEdit: false,
+                  allowMultiScope: false,
+                  instructionsLocked: false,
+                });
                 toast.success("Paper cleared.");
               }}
               className="w-full rounded-md border border-input px-3 py-2 text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
@@ -1872,38 +2057,81 @@ function PaperSheet({
           }}
         />
       )}
-      {(config.template ?? "cbse") === "cbse" && (
-        <div className="mb-2 flex items-start justify-between text-xs">
-          <span>{config.qpCode ? `Q.P. Code: ${config.qpCode}` : ""}</span>
-          {(config.showRollNo ?? true) && (
-            <span className="flex items-center gap-1">
-              Roll No.
-              {Array.from({ length: 8 }).map((_, i) => (
-                <span key={i} className="inline-block size-5 border border-foreground/60" />
-              ))}
-            </span>
-          )}
-        </div>
-      )}
-      <header className={`pb-4 text-center ${(config.template ?? "cbse") === "cbse" ? "border-b-2 border-double border-foreground/60" : "border-b border-foreground/20"}`}>
-        {config.school && (
-          <h1 className="font-display text-xl font-bold uppercase">{config.school}</h1>
-        )}
-        <h2 className="font-display text-lg font-bold">
-          {config.examTitle}
-          {answerKey ? " — Marking Scheme" : ""}
-        </h2>
-        <p className="mt-1 text-sm">
-          {config.subject} · {config.classLevel}
-          {config.academicYear ? ` · Session ${config.academicYear}` : ""}
-        </p>
-        {(config.showTime || config.showMarks) && (
-          <div className="mt-2 flex justify-between text-sm font-semibold">
-            {config.showTime && <span>Time Allowed: {config.time}</span>}
-            {config.showMarks && <span>Maximum Marks: {config.maxMarks}</span>}
+      {config.paperMode === "worksheet" ? (
+        <header className="border-b border-foreground/40 pb-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="min-w-0">
+              {config.school && (
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {config.school}
+                </p>
+              )}
+              <h2 className="font-display text-lg font-bold">
+                {config.examTitle}
+                {config.setLabel ? ` (${config.setLabel})` : ""}
+                {answerKey ? " — Answer Key" : ""}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {[config.subject, config.classLevel, config.academicYear ? `Session ${config.academicYear}` : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+            {(config.showTime || config.showMarks) && (
+              <div className="shrink-0 text-right text-xs font-semibold tabular-nums">
+                {config.showMarks && <div>Marks: {config.maxMarks}</div>}
+                {config.showTime && <div>Time: {config.time}</div>}
+              </div>
+            )}
           </div>
-        )}
-      </header>
+          {!answerKey && (
+            <div className="mt-2.5 grid grid-cols-3 gap-3 border-t border-foreground/20 pt-2 text-xs">
+              <div className="border-b border-dotted border-foreground/50 pb-0.5">Name:</div>
+              <div className="border-b border-dotted border-foreground/50 pb-0.5">Class / Sec:</div>
+              <div className="border-b border-dotted border-foreground/50 pb-0.5">Date:</div>
+            </div>
+          )}
+        </header>
+      ) : (
+        <>
+          {(config.template ?? "cbse") === "cbse" && (
+            <div className="mb-2 flex items-start justify-between text-xs">
+              <span className="flex items-center gap-3">
+                {config.qpCode ? <span>Q.P. Code: {config.qpCode}</span> : null}
+                {config.setLabel ? <span className="font-semibold">{config.setLabel}</span> : null}
+              </span>
+              {(config.showRollNo ?? true) && (
+                <span className="flex items-center gap-1">
+                  Roll No.
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <span key={i} className="inline-block size-5 border border-foreground/60" />
+                  ))}
+                </span>
+              )}
+            </div>
+          )}
+          <header className={`pb-4 text-center ${(config.template ?? "cbse") === "cbse" ? "border-b-2 border-double border-foreground/60" : "border-b border-foreground/20"}`}>
+            {config.school && (
+              <h1 className="font-display text-xl font-bold uppercase">{config.school}</h1>
+            )}
+            <h2 className="font-display text-lg font-bold">
+              {config.examTitle}
+              {config.setLabel && (config.template ?? "cbse") !== "cbse" ? ` — ${config.setLabel}` : ""}
+              {answerKey ? " — Marking Scheme" : ""}
+            </h2>
+            <p className="mt-1 text-sm">
+              {config.subject} · {config.classLevel}
+              {config.academicYear ? ` · Session ${config.academicYear}` : ""}
+            </p>
+            {(config.showTime || config.showMarks) && (
+              <div className="mt-2 flex justify-between text-sm font-semibold">
+                {config.showTime && <span>Time Allowed: {config.time}</span>}
+                {config.showMarks && <span>Maximum Marks: {config.maxMarks}</span>}
+              </div>
+            )}
+          </header>
+        </>
+      )}
 
       {!answerKey && config.instructions && (
         <section className="mt-4 text-sm">
@@ -1973,6 +2201,19 @@ function PaperSheet({
                     ) : q.figureDescription ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
                     ) : null}
+                    {!answerKey && config.showAnswerLines && (() => {
+                      const lineCount =
+                        config.answerLineCount && config.answerLineCount > 0
+                          ? config.answerLineCount
+                          : Math.max(2, Math.min(8, q.marks * 2));
+                      return (
+                        <div className="mt-2 space-y-5 pt-1" aria-label="Answer space">
+                          {Array.from({ length: lineCount }).map((_, idx) => (
+                            <div key={idx} className="border-b border-foreground/30" />
+                          ))}
+                        </div>
+                      );
+                    })()}
                     {answerKey && (() => {
                       const ansIdx = mcqAnswerIndex(q.answer, q.options);
                       const answerDisplay =
@@ -2065,6 +2306,15 @@ function SheetToolbar({
         <select className={sel} value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
           {![0.6, 0.75, 1, 1.25].includes(zoom) && <option value={zoom}>Fit ({Math.round(zoom * 100)}%)</option>}<option value={0.6}>60%</option><option value={0.75}>75%</option><option value={1}>100%</option><option value={1.25}>125%</option>
         </select>
+      </label>
+      <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+        <input
+          type="checkbox"
+          checked={Boolean(config.showAnswerLines)}
+          onChange={(e) => set({ showAnswerLines: e.target.checked })}
+          className="size-3.5 rounded accent-primary"
+        />
+        <span>Answer lines</span>
       </label>
       <span className="text-xs text-muted-foreground">Red lines mark where each A4 page ends.</span>
     </div>

@@ -8,14 +8,18 @@ import {
   NO_SOURCE,
   UNIQUE_QUESTION_TAG,
   autoSelect,
+  buildInstructionsFromSections,
   defaultQuestionPickerBoard,
   dupKey,
   eligiblePool,
+  filterChaptersForStrictSubject,
   hasQuestionTag,
   matchesBoardFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
   normaliseText,
+  questionChaptersInScope,
+  questionMatchesScope,
   scaleDistribution,
   timeForMarks,
   titleFromChapters,
@@ -41,6 +45,7 @@ import {
   addToWorksheet,
   clearWorksheet,
   ensureDiagramsLoaded,
+  sectionForMarks,
   setPaperConfig,
   useFavorites,
   useQuestions,
@@ -64,7 +69,6 @@ export function AutoSelectDialog({
   const favorites = useFavorites();
   const custom = useCustomChapters();
   const { perms } = useSchool();
-  const { usedIds } = useUsedQuestionIds();
   const subjectOptions = perms.subjects.length ? perms.subjects : SUBJECTS;
   const [board, setBoard] = useState(defaultQuestionPickerBoard(defaults.board));
   const [classLevel, setClassLevel] = useState(defaults.classLevel || "Class 10");
@@ -72,6 +76,7 @@ export function AutoSelectDialog({
     const want = defaults.subject || "Mathematics";
     return perms.subjects.length && !perms.subjects.includes(want) ? perms.subjects[0]! : want;
   });
+  const { usedIds } = useUsedQuestionIds({ classLevel, subject });
   const [chapters, setChapters] = useState<string[]>([]);
   const [types, setTypes] = useState<QuestionType[]>([]);
   const [source, setSource] = useState("");
@@ -143,11 +148,7 @@ export function AutoSelectDialog({
     const seenUnique = new Set<string>();
     const counts = new Map<string, number>();
     for (const q of sourceBank) {
-      if (
-        !matchesClassFilter(q.classLevel, classLevel) ||
-        !matchesSubjectFilter(q.subject, subject) ||
-        !matchesBoardFilter(q.board, board)
-      ) {
+      if (!questionMatchesScope(q, { board, classLevel, subject })) {
         continue;
       }
       if (excludedSet.has(q.id)) continue;
@@ -155,7 +156,9 @@ export function AutoSelectDialog({
       if (excludedKeys.size && normaliseText(q.content) && excludedKeys.has(key)) continue;
       if (seenUnique.has(key)) continue;
       seenUnique.add(key);
-      if (q.chapter) counts.set(q.chapter, (counts.get(q.chapter) ?? 0) + 1);
+      for (const ch of questionChaptersInScope(q, { classLevel, subject })) {
+        counts.set(ch, (counts.get(ch) ?? 0) + 1);
+      }
     }
     return counts;
   }, [bank, sourceBank, board, classLevel, subject, excludedIds]);
@@ -164,9 +167,16 @@ export function AutoSelectDialog({
     const syl = chaptersFor(board, classLevel, subject, custom)
       .map((c) => c.name)
       .filter((name) => (chapterCounts.get(name) ?? 0) > 0);
-    const extra = Array.from(chapterCounts.keys())
-      .filter((name) => (chapterCounts.get(name) ?? 0) > 0 && !syl.includes(name))
+    const sylSet = new Set(syl.map((n) => n.toLowerCase()));
+    const rawExtra = Array.from(chapterCounts.keys())
+      .filter((name) => (chapterCounts.get(name) ?? 0) > 0 && !sylSet.has(name.toLowerCase()))
       .sort();
+    const extra = filterChaptersForStrictSubject(rawExtra, {
+      board,
+      classLevels: [classLevel],
+      subjects: [subject],
+      custom,
+    });
     return [...syl, ...extra];
   }, [board, classLevel, subject, custom, chapterCounts]);
 
@@ -265,15 +275,24 @@ export function AutoSelectDialog({
   function transfer() {
     if (!picked?.length) return;
     const marks = picked.reduce((s, q) => s + q.marks, 0);
+    const bySec: Record<(typeof SECTION_KEYS)[number], Question[]> = { A: [], B: [], C: [], D: [], E: [] };
+    for (const q of picked) {
+      bySec[sectionForMarks(q.marks)].push(q);
+    }
+    const instructions = buildInstructionsFromSections(bySec, { mode: "board" });
     window.dispatchEvent(new Event("examforge:new-paper"));
     clearWorksheet();
     setPaperConfig({
       board: board === ALL_BOARDS ? [...new Set(picked.flatMap((q) => boardList(q.board)))].join(", ") : board,
-      classLevel,
-      subject,
+      classLevel: classLevel.trim(),
+      subject: subject.trim(),
+      allowMultiScope: false,
       examTitle: titleFromChapters(chapters, marks),
       time: timeForMarks(marks),
       maxMarks: String(marks),
+      instructions,
+      instructionsLocked: false,
+      paperMode: "board",
       isGenerated: true,
       postSaveEditUsed: false,
       hasUsedSingleEdit: false,

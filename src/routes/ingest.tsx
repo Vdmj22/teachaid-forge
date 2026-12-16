@@ -7,7 +7,8 @@ import { AppShell, Guard } from "@/components/AppShell";
 import { SectionErrorBoundary } from "@/components/ErrorBoundary";
 import { MathText } from "@/components/MathText";
 import { extractQuestions } from "@/lib/ai.functions";
-import { cleanQuestionContent, dupKey, formatMcqOption, formatYearList, mergeYearLists, normaliseMcqAnswer } from "@/lib/qbank";
+import { cleanQuestionContent, dupKey, formatMcqOption, formatYearList, mergeYearLists, normaliseMcqAnswer, questionScopeKey } from "@/lib/qbank";
+import { recordImportLog } from "@/lib/import-logs";
 import { classify, similarity } from "@/lib/similarity";
 import { useSchool } from "@/lib/school";
 import { addQuestionsAsync, bulkPatchQuestions, getQuestions } from "@/lib/store";
@@ -226,10 +227,13 @@ function IngestPage() {
           figureDescription: q.figureDescription ?? "",
         });
 
+        const candidateScope = questionScopeKey(normClass, normSubject);
         let best = existingKeys.has(candidateKey) ? 1 : 0;
         let match: (typeof existing)[number] | undefined;
         if (best < 1) {
           for (const e of existing) {
+            // Strictly scope duplicate checks to the exact same (class_level, subject).
+            if (questionScopeKey(e.classLevel, e.subject) !== candidateScope) continue;
             const score = similarity(cleanContent, e.content, q.questionType, e.questionType);
             if (score > best) {
               best = score;
@@ -416,6 +420,21 @@ function IngestPage() {
         if (!ok) return;
         createdCount = created.length;
       }
+
+      const fileLabel = files.length ? files.map((f) => f.name).join(", ") : "Pasted batch";
+      const savedClasses = Array.from(new Set(chosen.map((c) => normaliseClass(c.classLevel || classLevel)).filter(Boolean)));
+      const savedSubjects = Array.from(new Set(chosen.map((c) => c.subject || subject).filter(Boolean)));
+      void recordImportLog({
+        fileName: fileLabel,
+        batchType: "Questions",
+        classLevel: savedClasses.join(", ") || classLevel,
+        subject: savedSubjects.join(", ") || subject,
+        addedCount: createdCount,
+        updatedCount: mergeUpdates.size,
+        skippedCount: skipped,
+        status: createdCount + mergeUpdates.size > 0 ? "Success" : "Partial",
+        schoolId: school?.id ?? null,
+      });
 
       setItems([]);
       setText("");

@@ -9,6 +9,12 @@ export type QuestionType =
   | "Fill in the Blanks"
   | "True/False";
 
+export interface ChapterTag {
+  classLevel: string;
+  subject: string;
+  chapter: string;
+}
+
 export interface Question {
   id: string;
   qCode?: string | undefined;
@@ -22,6 +28,8 @@ export interface Question {
   board: string;
   year: string;
   chapter: string;
+  /** Additional cross-class / cross-subject / multi-chapter mappings for this question. */
+  chapterTags?: ChapterTag[] | undefined;
   marks: number;
   difficulty: Difficulty;
   questionType: QuestionType;
@@ -99,6 +107,18 @@ export interface PaperConfig {
   showRollNo?: boolean;
   showPageNumbers?: boolean;
   footerText?: string;
+  /** Board Exam Paper (Sections A-E) vs. compact Practice Worksheet layout. */
+  paperMode?: "board" | "worksheet" | undefined;
+  /** Optional lined student answer space below each question in Practice Worksheet mode. */
+  showAnswerLines?: boolean | undefined;
+  /** Number of blank writing lines per question when showAnswerLines is enabled (default scales by marks). */
+  answerLineCount?: number | undefined;
+  /** Optional set identifier when generated via Blueprint Builder (e.g. "Set A", "Set B", "Set C"). */
+  setLabel?: string | undefined;
+  /** Explicit opt-in allowing mixed subjects/classes in Paper Designer (OFF by default). */
+  allowMultiScope?: boolean | undefined;
+  /** True when the teacher manually edited/locked custom General Instructions (disables auto-sync). */
+  instructionsLocked?: boolean | undefined;
   /** True once a worksheet has been generated. */
   isGenerated?: boolean | undefined;
   /** Persistent Teacher lock flag: true once the teacher has used their 1 post-save edit session. */

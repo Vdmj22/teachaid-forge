@@ -1,9 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, FileUp, Loader2, X } from "lucide-react";
+import { CheckCircle2, FileClock, FileUp, Loader2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ImportLogsPanel } from "@/components/ImportLogsView";
 import { MathText } from "@/components/MathText";
+import { recordImportLog } from "@/lib/import-logs";
 import { parseMarkdown, QUESTION_TYPES, type ParsedQuestion } from "@/lib/markdown";
+import { useSchool } from "@/lib/school";
 import { addQuestions, bulkPatchQuestions, updateQuestion, useQuestions } from "@/lib/store";
 import { chaptersFor, useCustomChapters, type Chapter } from "@/lib/syllabus";
 import { dupKey, formatMcqOption, formatYearList, mcqAnswerIndex, mergeYearLists } from "@/lib/qbank";
@@ -82,7 +85,9 @@ export function MarkdownImportDialog({
 }) {
   const bank = useQuestions();
   const custom = useCustomChapters();
+  const { school } = useSchool();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [modalTab, setModalTab] = useState<"import" | "logs">("import");
   const [ctx, setCtx] = useState({ ...defaults, source: "" });
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -226,6 +231,27 @@ export function MarkdownImportDialog({
       if (yearUpdates.size > 0) await bulkPatchQuestions(Array.from(yearUpdates.values()));
       if (toAdd.length) addQuestions(toAdd);
       const yearsMerged = yearUpdates.size;
+      const detectedClasses = Array.from(new Set(rows.map((r) => r.classLevel).filter(Boolean)));
+      const detectedSubjects = Array.from(new Set(rows.map((r) => r.subject).filter(Boolean)));
+      const hasSvg = toAdd.some((q) => Boolean(q.figureSvg?.trim()));
+      void recordImportLog({
+        fileName: files.length ? files.map((f) => f.name).join(", ") : "Pasted batch",
+        batchType: hasSvg ? "Questions + SVG" : "Questions",
+        classLevel: ctx.classLevel || detectedClasses.join(", "),
+        subject: ctx.subject || detectedSubjects.join(", "),
+        addedCount: toAdd.length,
+        updatedCount: replaced + yearsMerged,
+        skippedCount: skipped + failed,
+        status:
+          toAdd.length + replaced + yearsMerged > 0
+            ? failed > 0
+              ? "Partial"
+              : "Success"
+            : failed > 0
+              ? "Failed"
+              : "Partial",
+        schoolId: school?.id ?? null,
+      });
       setSummary({
         detected: rows.length,
         imported: toAdd.length,
@@ -293,17 +319,46 @@ Question text here with LaTeX maths if needed.
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3" role="dialog" aria-label="Import Markdown">
       <div className="flex max-h-[92vh] w-full max-w-6xl flex-col rounded-xl border border-border bg-card shadow-paper">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
           <div>
             <h2 className="font-display text-lg font-bold">Import Markdown questions</h2>
             <p className="text-xs text-muted-foreground">
               1 Upload · 2 Parse & validate · 3 Review · 4 Import · 5 Verify in the bank
             </p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
-            <X className="size-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setModalTab("import")}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-medium transition-colors ${
+                  modalTab === "import" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileUp className="size-3.5" /> Import
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab("logs")}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-medium transition-colors ${
+                  modalTab === "logs" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileClock className="size-3.5" /> Import Logs
+              </button>
+            </div>
+            <button onClick={onClose} aria-label="Close" className="rounded-md p-2 hover:bg-muted">
+              <X className="size-4" />
+            </button>
+          </div>
         </div>
+
+        {modalTab === "logs" ? (
+          <div className="flex-1 overflow-auto p-5">
+            <ImportLogsPanel compact />
+          </div>
+        ) : (
+          <>
 
         <div className="flex flex-wrap items-end gap-2 border-b border-border px-5 py-3 text-sm">
           <label className="flex flex-col gap-1">
@@ -534,6 +589,8 @@ Solution: ...`}</pre>
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
       <ConfirmDialog
         open={confirmReplace}

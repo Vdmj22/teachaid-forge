@@ -18,6 +18,7 @@ import {
   rotateTelegramLinkCode,
   type TelegramBotStatus,
 } from "@/lib/telegram-admin.functions";
+import { parseTelegramCodeMetadata } from "@/lib/telegram-link-code";
 import { classList, formatClassList } from "@/lib/syllabus";
 import { BOARDS, CLASS_LEVELS, SUBJECTS } from "@/lib/types";
 
@@ -753,7 +754,7 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
     try {
       const res = await runRotateCode({ data: { schoolId } });
       setCode(res.code);
-      toast.success("Generated a new 24-character Telegram link code.");
+      toast.success("Generated a fresh single-use Telegram link code (valid for 1 hour).");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not rotate Telegram link code.");
     } finally {
@@ -762,7 +763,11 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
   }
 
   const botUsername = botStatus?.botUsername || "VedSirExamBot";
-  const isShortCode = code.trim().length > 0 && code.trim().length < 16;
+  const codeStatus = parseTelegramCodeMetadata(code);
+  const minutesLeft =
+    codeStatus.valid && codeStatus.expiresAt
+      ? Math.max(1, Math.ceil((codeStatus.expiresAt - Date.now()) / 60_000))
+      : 0;
 
   return (
     <div className="rounded-lg border border-border bg-card p-5">
@@ -825,26 +830,59 @@ function TelegramCard({ schoolId }: { schoolId: string }) {
         </p>
       )}
 
-      <p className="mt-3 text-sm">First time only, send this to the bot:</p>
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        <span className="rounded bg-muted px-2 py-1 font-mono font-bold">/link {code}</span>
-        <button className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" onClick={() => { void navigator.clipboard.writeText(`/link ${code}`); toast.success("Copied"); }}>Copy</button>
-        <a className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted" href={`https://t.me/${botUsername}?start=${code}`} target="_blank" rel="noreferrer">Open in Telegram</a>
-        <button
-          type="button"
-          disabled={rotating}
-          onClick={() => void rotateCode()}
-          className="rounded-md border border-input px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
-        >
-          {rotating ? "Rotating…" : "Rotate code"}
-        </button>
-      </div>
-      {isShortCode && (
-        <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-foreground">
-          This legacy link code is short ({code.trim().length} characters). Click <strong>Rotate code</strong> to upgrade to a 24-character unguessable code.
-        </p>
+      <p className="mt-3 text-sm">First time only, send a single-use link code to the bot:</p>
+      {codeStatus.valid ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span className="rounded bg-muted px-2 py-1 font-mono text-xs font-bold">/link {code}</span>
+          <button
+            className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted"
+            onClick={() => {
+              void navigator.clipboard.writeText(`/link ${code}`);
+              toast.success("Copied");
+            }}
+          >
+            Copy
+          </button>
+          <a
+            className="rounded-md border border-input px-2 py-1 text-xs hover:bg-muted"
+            href={`https://t.me/${botUsername}?start=${code}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open in Telegram
+          </a>
+          <button
+            type="button"
+            disabled={rotating}
+            onClick={() => void rotateCode()}
+            className="rounded-md border border-input px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+          >
+            {rotating ? "Generating…" : "Rotate code"}
+          </button>
+          <span className="text-xs text-muted-foreground">Single-use · expires in ~{minutesLeft} min</span>
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
+          <span>
+            {codeStatus.reason === "used"
+              ? "The previous single-use link code has already been used."
+              : codeStatus.reason === "too_short"
+                ? "Legacy short link codes are no longer accepted (minimum 16 characters required)."
+                : "No active Telegram link code (previous code expired)."}
+          </span>
+          <button
+            type="button"
+            disabled={rotating}
+            onClick={() => void rotateCode()}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+          >
+            {rotating ? "Generating…" : "Generate single-use link code"}
+          </button>
+        </div>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">Keep this code private — anyone with it can add questions to your bank.</p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Each link code is single-use, expires after 1 hour, and should be kept private.
+      </p>
       {links.length > 0 && (
         <ul className="mt-3 divide-y divide-border text-sm">
           {links.map((l) => (

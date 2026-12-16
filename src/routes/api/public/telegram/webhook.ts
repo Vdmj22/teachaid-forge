@@ -7,7 +7,15 @@ import { BOARDS, normaliseBoard, type QuestionType } from "@/lib/types";
 import { normaliseClass, syllabusPromptBlock, type Chapter } from "@/lib/syllabus";
 import { resolveChapterCanonical } from "@/lib/taxonomy";
 import { parseTelegramExtraction, TELEGRAM_EXTRACTION_RULES, TELEGRAM_GENERATION_CONFIG } from "@/lib/telegram-extraction";
-import { createTelegramLinkGuard, parseTelegramLinkCommand } from "@/lib/telegram-link-code";
+import {
+  createTelegramLinkGuard,
+  extractClientIp,
+  extractRawTelegramLinkArg,
+  generateConsumedTelegramCode,
+  MIN_STRONG_TELEGRAM_CODE_LENGTH,
+  parseTelegramCodeMetadata,
+  parseTelegramLinkCommand,
+} from "@/lib/telegram-link-code";
 import { resolveTelegramTransport, webhookSecretFor, type TelegramTransport } from "@/lib/telegram-transport.server";
 import { isUploadDone, MAX_TELEGRAM_UPLOAD_BYTES, TELEGRAM_PDF_GUIDANCE, TelegramUploadUpdate, validateUploadBatch } from "@/lib/telegram-upload";
 import {
@@ -48,6 +56,7 @@ interface TelegramSessionRow {
 
 const linkGuard = createTelegramLinkGuard({
   perChatMax: 5,
+  perIpMax: 5,
   globalFailedMax: 20,
   windowMs: 15 * 60_000,
 });
@@ -590,12 +599,25 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
           await reply(transport, chatId, HELP);
           return Response.json({ ok: true });
         }
-        const linkCode = parseTelegramLinkCommand(text);
-        if (linkCode) {
-          if (!linkGuard.canAttempt(chatId)) {
-            await reply(transport, chatId, "⏳ Too many link attempts. Please wait 15 minutes and try again.");
+        const rawLinkArg = extractRawTelegramLinkArg(text);
+        if (rawLinkArg !== null) {
+          const clientIp = extractClientIp(request.headers);
+          if (!linkGuard.canAttempt(chatId, clientIp)) {
+            await reply(transport, chatId, "⏳ Too many failed link attempts. Please wait 15 minutes and try again.");
             return Response.json({ ok: true });
           }
+
+          const linkCode = parseTelegramLinkCommand(text);
+          if (!linkCode) {
+            linkGuard.recordFailure(chatId, clientIp);
+            await reply(
+              transport,
+              chatId,
+              `❌ Invalid link code (at least ${MIN_STRONG_TELEGRAM_CODE_LENGTH} characters required). Ask a school admin to generate a fresh single-use code in ExamForge → School → Telegram bot.`,
+            );
+            return Response.json({ ok: true });
+          }
+
           const normalisedCode = linkCode.toUpperCase();
           const { data: school } = await supabaseAdmin
             .from("schools")
@@ -604,11 +626,44 @@ export const Route = createFileRoute("/api/public/telegram/webhook")({
             .maybeSingle();
           const matchedCode = String((school as { telegram_code?: string } | null)?.telegram_code ?? "").toUpperCase();
           if (!school || !matchedCode || !safeEqual(matchedCode, normalisedCode)) {
-            linkGuard.recordFailure(chatId);
+            linkGuard.recordFailure(chatId, clientIp);
             await reply(transport, chatId, "❌ Code not recognised. Check ExamForge → School → Telegram bot.");
             return Response.json({ ok: true });
           }
+
+          const codeMeta = parseTelegramCodeMetadata(matchedCode);
+          if (!codeMeta.valid) {
+            linkGuard.recordFailure(chatId, clientIp);
+            await reply(
+              transport,
+              chatId,
+              "❌ This link code has expired or was already used. Ask a school admin to generate a fresh single-use code in ExamForge → School → Telegram bot.",
+            );
+            return Response.json({ ok: true });
+          }
+
+          // Atomically consume the single-use link code so replays and concurrent requests fail safely.
+          const consumedSentinel = generateConsumedTelegramCode();
+          const { data: consumedSchool, error: consumeErr } = await supabaseAdmin
+            .from("schools")
+            .update({ telegram_code: consumedSentinel })
+            .eq("id", school.id)
+            .eq("telegram_code", matchedCode)
+            .select("id, name")
+            .maybeSingle();
+
+          if (consumeErr || !consumedSchool) {
+            linkGuard.recordFailure(chatId, clientIp);
+            await reply(
+              transport,
+              chatId,
+              "❌ This link code was already used. Ask a school admin to generate a fresh single-use code in ExamForge → School → Telegram bot.",
+            );
+            return Response.json({ ok: true });
+          }
+
           await supabaseAdmin.from("telegram_links").upsert({ chat_id: chatId, school_id: school.id, telegram_username: msg.from?.username ?? "" });
+          linkGuard.recordSuccess(chatId);
           await reply(transport, chatId, `✅ Linked to ${school.name}. Send /new (or a photo/PDF) — I'll ask Course, Class, Subject, Semester, and then Upload or Generate by Topic.`);
           return Response.json({ ok: true });
         }

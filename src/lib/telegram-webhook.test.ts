@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   bank: [] as Array<Record<string, unknown>>,
   replies: [] as string[],
   inferenceCalls: 0,
+  schoolCode: "" as string,
+  linkedChats: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@tanstack/react-router", () => ({ createFileRoute: () => (options: unknown) => options }));
@@ -21,8 +23,33 @@ vi.mock("@/integrations/supabase/client.server", () => {
     let rangeSlice: [number, number] | undefined;
     const execute = () => {
       let data: unknown = [];
-      if (table === "telegram_links") data = { school_id: "test-school" };
-      if (table === "schools") data = { id: "test-school", created_by: "test-owner" };
+      if (table === "telegram_links") {
+        if (operation === "upsert") {
+          state.linkedChats.push(payload as Record<string, unknown>);
+          data = payload;
+        } else {
+          data = { school_id: "test-school" };
+        }
+      }
+      if (table === "schools") {
+        if (operation === "update") {
+          const expectedCode = filters["telegram_code"];
+          if (expectedCode && expectedCode !== state.schoolCode) {
+            data = null;
+          } else {
+            const nextCode = (payload as Record<string, unknown>)["telegram_code"];
+            if (typeof nextCode === "string") state.schoolCode = nextCode;
+            data = { id: "test-school", name: "Test Academy" };
+          }
+        } else if (filters["telegram_code"]) {
+          data =
+            filters["telegram_code"] === state.schoolCode
+              ? { id: "test-school", name: "Test Academy", telegram_code: state.schoolCode }
+              : null;
+        } else {
+          data = { id: "test-school", created_by: "test-owner", name: "Test Academy", telegram_code: state.schoolCode };
+        }
+      }
       if (table === "telegram_sessions") {
         if (operation === "update" && state.session) Object.assign(state.session, payload);
         data = filters["id"] || statuses?.includes(String(state.session?.["status"])) ? state.session : null;
@@ -43,6 +70,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
       limit: () => query,
       range: (fromIdx: number, toIdx: number) => { rangeSlice = [fromIdx, toIdx]; return query; },
       update: (value: unknown) => { operation = "update"; payload = value; return query; },
+      upsert: (value: unknown) => { operation = "upsert"; payload = value; return query; },
       insert: (value: unknown) => { operation = "insert"; payload = value; return query; },
       single: async () => execute(),
       maybeSingle: async () => execute(),
@@ -185,5 +213,68 @@ describe("Telegram album import end to end", () => {
     await send({ text: "/done" });
     expect(state.inferenceCalls).toBe(1);
     expect(state.questions).toHaveLength(2);
+  });
+
+  it("enforces >=16-char length, expiry, atomic single-use consumption, and per-chat/IP rate limits on /link", async () => {
+    const { generateStrongTelegramCode } = await import("@/lib/telegram-link-code");
+    state.replies = [];
+    state.linkedChats = [];
+    vi.stubEnv("TELEGRAM_API_KEY", "test-connection");
+    vi.stubEnv("LOVABLE_API_KEY", "test-gateway");
+    const secret = createHash("sha256").update("telegram-webhook:test-connection").digest("base64url");
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
+      if (url.endsWith("/sendMessage")) { state.replies.push(String(body["text"])); return Response.json({ ok: true }); }
+      throw new Error(`Unexpected test request: ${url}`);
+    }));
+    const handler = (Route as unknown as { server: { handlers: { POST: (args: { request: Request }) => Promise<Response> } } }).server.handlers.POST;
+    const sendLink = (chatId: number, text: string, ip: string) =>
+      handler({
+        request: new Request("http://localhost/api/public/telegram/webhook", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Telegram-Bot-Api-Secret-Token": secret,
+            "X-Forwarded-For": ip,
+          },
+          body: JSON.stringify({ message: { chat: { id: chatId }, from: { username: "teacher1" }, text } }),
+        }),
+      });
+
+    // 1) Rejects short code (< 16 chars)
+    await sendLink(7001, "/link SHORT123", "203.0.113.10");
+    expect(state.replies.at(-1)).toMatch(/at least 16 characters/i);
+    expect(state.linkedChats).toHaveLength(0);
+
+    // 2) Rejects expired code
+    const expiredCode = generateStrongTelegramCode(Date.now() - 2 * 60 * 60_000, 60_000);
+    state.schoolCode = expiredCode;
+    await sendLink(7002, `/link ${expiredCode}`, "203.0.113.11");
+    expect(state.replies.at(-1)).toMatch(/expired|already used/i);
+    expect(state.linkedChats).toHaveLength(0);
+
+    // 3) Accepts valid fresh code ONCE, rotates to USED_* sentinel, and rejects immediate replay
+    const freshCode = generateStrongTelegramCode();
+    state.schoolCode = freshCode;
+    await sendLink(7003, `/link ${freshCode}`, "203.0.113.12");
+    expect(state.replies.at(-1)).toMatch(/Linked to Test Academy/i);
+    expect(state.linkedChats).toHaveLength(1);
+    expect(state.schoolCode.startsWith("USED_")).toBe(true);
+
+    // Immediate replay of the exact same code fails!
+    await sendLink(7004, `/link ${freshCode}`, "203.0.113.13");
+    expect(state.replies.at(-1)).toMatch(/not recognised|already used|expired/i);
+    expect(state.linkedChats).toHaveLength(1);
+
+    // 4) Per-chat & per-IP rate limiting: 5 failed attempts from IP 203.0.113.99 blocks 6th attempt even from a new chat
+    const validAfter = generateStrongTelegramCode();
+    state.schoolCode = validAfter;
+    for (let i = 0; i < 5; i++) {
+      await sendLink(8001, `/link INVALIDCODE0000000${i}`, "203.0.113.99");
+    }
+    await sendLink(8002, `/link ${validAfter}`, "203.0.113.99");
+    expect(state.replies.at(-1)).toMatch(/Too many failed link attempts/i);
+    expect(state.linkedChats).toHaveLength(1);
   });
 });

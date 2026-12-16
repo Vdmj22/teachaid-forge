@@ -18,10 +18,13 @@ export function buildSearchText(
   q: Pick<
     Question,
     "content" | "chapter" | "topic" | "subtopic" | "subject" | "classLevel" | "source" | "tags"
-  > & { qCode?: string | undefined; id?: string | undefined },
+  > & { qCode?: string | undefined; id?: string | undefined; chapterTags?: Question["chapterTags"] },
 ): string {
   const shortId = q.id ? q.id.slice(0, 8) : "";
-  return `${q.qCode ?? ""} ${shortId} ${q.content} ${q.chapter} ${q.topic ?? ""} ${q.subtopic ?? ""} ${q.subject} ${q.classLevel} ${q.source ?? ""} ${(q.tags ?? []).join(" ")}`.toLowerCase();
+  const extraChapters = (q.chapterTags ?? [])
+    .map((t) => `${t.classLevel} ${t.subject} ${t.chapter}`)
+    .join(" ");
+  return `${q.qCode ?? ""} ${shortId} ${q.content} ${q.chapter} ${extraChapters} ${q.topic ?? ""} ${q.subtopic ?? ""} ${q.subject} ${q.classLevel} ${q.source ?? ""} ${(q.tags ?? []).join(" ")}`.toLowerCase();
 }
 
 /**

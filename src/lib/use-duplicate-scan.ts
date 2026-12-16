@@ -23,10 +23,10 @@ function structuralFingerprint(questions: readonly Question[], includeExact: boo
     mix(q.content);
     mix(q.questionType);
     mix(q.classLevel);
+    mix(q.subject);
     mix(q.chapter);
     mix(String(q.marks));
     if (includeExact) {
-      mix(q.subject);
       mix(q.board);
       mix(q.figureDescription);
       mix((q.options ?? []).join("\u0000"));
@@ -123,6 +123,7 @@ export function useDuplicateScan(
         content: q.content,
         questionType: q.questionType,
         classLevel: q.classLevel,
+        subject: q.subject,
         chapter: q.chapter,
       }));
       const exactScanItems: Question[] | undefined = includeExactCount ? (snapshot as Question[]) : undefined;

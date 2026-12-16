@@ -10,6 +10,7 @@ export interface ScanQuestionInput {
   content: string;
   questionType: string;
   classLevel: string;
+  subject?: string | undefined;
   chapter: string;
 }
 
@@ -38,8 +39,9 @@ function jaccardPrepared(a: PreparedItem, b: PreparedItem): number {
 }
 
 /**
- * Scans bank questions by (questionType, classLevel, chapter) group using pre-tokenized
- * stems so Worker execution stays fast even across 4,000+ questions.
+ * Scans bank questions strictly within the exact same (classLevel, subject) scope
+ * (case-insensitive trimmed match), grouped by (classLevel, subject, questionType, chapter)
+ * so identical questions across different classes or subjects are never flagged as duplicates.
  */
 export function scanBankDuplicates(
   questions: readonly ScanQuestionInput[],
@@ -50,7 +52,11 @@ export function scanBankDuplicates(
   const groups = new Map<string, ScanQuestionInput[]>();
   for (const q of questions) {
     if (!q?.id || !q?.content) continue;
-    const key = `${q.questionType ?? "Other"}_${q.classLevel ?? "General"}_${q.chapter ?? "Uncategorised"}`.toLowerCase();
+    const normClass = (q.classLevel ?? "").trim().toLowerCase();
+    const normSubject = (q.subject ?? "").trim().toLowerCase();
+    const normType = (q.questionType ?? "Other").trim().toLowerCase();
+    const normChapter = (q.chapter ?? "Uncategorised").trim().toLowerCase();
+    const key = `${normClass}||${normSubject}||${normType}||${normChapter}`;
     const list = groups.get(key);
     if (list) list.push(q);
     else groups.set(key, [q]);

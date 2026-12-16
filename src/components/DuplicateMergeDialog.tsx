@@ -618,7 +618,7 @@ export function DuplicateMergeDialog({
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  Same across classes / courses ({scan.crossScopeGroups.length})
+                  Same class &amp; subject ({scan.crossScopeGroups.length})
                 </button>
               </div>
 
@@ -824,7 +824,7 @@ export function DuplicateMergeDialog({
                 No duplicate questions found
               </p>
               <p className="mt-1 max-w-md text-xs text-muted-foreground tabular-nums">
-                Checked all {questions.length} questions across every board, class, chapter, and year.
+                Checked all {questions.length} questions strictly within each exact Class &amp; Subject scope.
               </p>
             </div>
           ) : tabGroups.length === 0 ? (
@@ -832,8 +832,8 @@ export function DuplicateMergeDialog({
               {filterText.trim() || scopeFilter !== "all"
                 ? "No duplicate groups match your current filter."
                 : activeTab === "exact"
-                  ? "No exact duplicates left. Switch to the other tab for questions shared across classes or courses."
-                  : "No same-text questions span multiple classes or courses."}
+                  ? "No exact duplicates left. Switch tabs to review copies differing in board, chapter, or marks within the same Class & Subject."
+                  : "No same-text questions differ by board, chapter, or marks within the same Class & Subject."}
             </div>
           ) : (
             <>

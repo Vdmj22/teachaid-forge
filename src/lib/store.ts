@@ -2,16 +2,51 @@ import { clearCachedBank, readCachedBank, writeCachedBank } from "./bank-cache";
 import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
 import { normalizeFigureSvg, svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
-import { cleanQuestionContent, dupKey } from "./qbank";
+import { cleanQuestionContent, dupKey, normalizeChapterTags } from "./qbank";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import type { Question, WorksheetState, SectionKey, Difficulty, QuestionType } from "./types";
+import type { ChapterTag, Question, WorksheetState, SectionKey, Difficulty, QuestionType } from "./types";
 import { SECTION_KEYS } from "./types";
 
 const QUESTIONS_KEY = "examforge.questions.v1";
 const WORKSHEET_KEY = "examforge.worksheet.v1";
 const FAVORITES_KEY_PREFIX = "examforge.favorites.v1:";
+const CHAPTER_TAGS_SIDECAR_KEY = "examforge.chapterTags.v1";
+let cloudChapterTagsSupported = true;
+
+function readChapterTagsSidecar(): Record<string, ChapterTag[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CHAPTER_TAGS_SIDECAR_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, ChapterTag[]> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      const tags = normalizeChapterTags(val);
+      if (tags.length) out[id] = tags;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeChapterTagsSidecar(updates: ReadonlyArray<{ id: string; chapterTags: ChapterTag[] | undefined }>) {
+  if (typeof window === "undefined" || !updates.length) return;
+  try {
+    const cur = readChapterTagsSidecar();
+    for (const u of updates) {
+      const clean = normalizeChapterTags(u.chapterTags);
+      if (clean.length) cur[u.id] = clean;
+      else delete cur[u.id];
+    }
+    window.localStorage.setItem(CHAPTER_TAGS_SIDECAR_KEY, JSON.stringify(cur));
+  } catch {
+    /* ignore storage quota */
+  }
+}
 
 const emptyWorksheet: WorksheetState = {
   config: {
@@ -38,6 +73,8 @@ const emptyWorksheet: WorksheetState = {
     showRollNo: true,
     showPageNumbers: true,
     footerText: "",
+    allowMultiScope: false,
+    instructionsLocked: false,
     isGenerated: false,
     postSaveEditUsed: false,
     hasUsedSingleEdit: false,
@@ -111,10 +148,15 @@ function readLocal(): Question[] {
   try {
     const q = window.localStorage.getItem(QUESTIONS_KEY);
     const parsed = q ? (JSON.parse(q) as Question[]) : [];
-    return parsed.map((item) => ({
-      ...item,
-      hasDiagram: Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
-    }));
+    const sidecar = readChapterTagsSidecar();
+    return parsed.map((item) => {
+      const tags = normalizeChapterTags(item.chapterTags ?? sidecar[item.id]);
+      return {
+        ...item,
+        chapterTags: tags.length ? tags : undefined,
+        hasDiagram: Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
+      };
+    });
   } catch {
     return [];
   }
@@ -205,6 +247,7 @@ type Row = {
   source?: string;
   syllabus?: string;
   chapter_key?: string;
+  chapter_tags?: unknown;
   answer?: string | null;
   tags?: string[];
   import_batch?: string;
@@ -213,6 +256,8 @@ type Row = {
 function fromRow(r: Row): Question {
   const diagramDataUrl = repairSvgDataUrl(r.diagram_data_url);
   const figureSvg = r.figure_svg?.trim() ? (normalizeFigureSvg(r.figure_svg) ?? r.figure_svg.trim()) : undefined;
+  const sidecarTags = !cloudChapterTagsSupported || r.chapter_tags === undefined ? readChapterTagsSidecar()[r.id] : undefined;
+  const chapterTags = normalizeChapterTags(r.chapter_tags !== undefined ? r.chapter_tags : sidecarTags);
   return {
     id: r.id,
     qCode: r.q_code?.trim() || undefined,
@@ -226,6 +271,7 @@ function fromRow(r: Row): Question {
     board: r.board,
     year: r.year,
     chapter: r.chapter,
+    chapterTags: chapterTags.length ? chapterTags : undefined,
     marks: r.marks,
     difficulty: r.difficulty as Difficulty,
     questionType: r.question_type as QuestionType,
@@ -245,7 +291,7 @@ function fromRow(r: Row): Question {
   };
 }
 
-function toRow(q: Partial<Question>) {
+function toRow(q: Partial<Question>, includeChapterTags = cloudChapterTagsSupported) {
   const out: Record<string, unknown> = {};
   if (q.id !== undefined) out["id"] = q.id;
   if ("qCode" in q) out["q_code"] = q.qCode ?? null;
@@ -259,6 +305,7 @@ function toRow(q: Partial<Question>) {
   if (q.board !== undefined) out["board"] = q.board;
   if (q.year !== undefined) out["year"] = q.year;
   if (q.chapter !== undefined) out["chapter"] = q.chapter;
+  if (includeChapterTags && "chapterTags" in q) out["chapter_tags"] = normalizeChapterTags(q.chapterTags);
   if (q.marks !== undefined) out["marks"] = q.marks;
   if (q.difficulty !== undefined) out["difficulty"] = q.difficulty;
   if (q.questionType !== undefined) out["question_type"] = q.questionType;
@@ -499,7 +546,30 @@ export async function setCloudSchool(
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
-    if (res.error && activeListColumns === LIST_COLUMNS && /q_code|figure_svg|needs_figure|column|schema cache/i.test(res.error.message)) {
+    if (res.error && activeListColumns === LIST_COLUMNS && /chapter_tags|column|schema cache/i.test(res.error.message)) {
+      cloudChapterTagsSupported = false;
+      activeListColumns = LIST_COLUMNS_NO_CHAPTER_TAGS;
+      const retry = await supabase
+        .from("questions")
+        .select(activeListColumns)
+        .eq("school_id", schoolId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (!retry.error) return retry;
+      if (/q_code|figure_svg|needs_figure|column|schema cache/i.test(retry.error.message)) {
+        activeListColumns = LEGACY_LIST_COLUMNS;
+        return supabase
+          .from("questions")
+          .select(activeListColumns)
+          .eq("school_id", schoolId)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, from + PAGE - 1);
+      }
+      return retry;
+    }
+    if (res.error && activeListColumns !== LEGACY_LIST_COLUMNS && /q_code|figure_svg|needs_figure|column|schema cache/i.test(res.error.message)) {
       activeListColumns = LEGACY_LIST_COLUMNS;
       return supabase
         .from("questions")
@@ -621,8 +691,10 @@ export async function setCloudSchool(
   scheduleLegacyDiagramCheck(schoolId, seq);
 }
 
-// Diagrams can be multi-MB images; load metadata (including lightweight SVG figures & q_code) first and fetch raster payloads lazily on demand.
+// Diagrams can be multi-MB images; load metadata (including lightweight SVG figures, q_code & chapter_tags) first and fetch raster payloads lazily on demand.
 const LIST_COLUMNS =
+  "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,chapter_tags,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
+const LIST_COLUMNS_NO_CHAPTER_TAGS =
   "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
 const LEGACY_LIST_COLUMNS =
   "id,content,options,figure_description,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
@@ -853,10 +925,20 @@ function newId(i: number) {
 async function insertCloud(items: Question[]) {
   const schoolId = cloudSchoolId;
   if (!schoolId || items.length === 0) return true;
+  writeChapterTagsSidecar(
+    items.filter((q) => (q.chapterTags?.length ?? 0) > 0).map((q) => ({ id: q.id, chapterTags: q.chapterTags })),
+  );
   for (let i = 0; i < items.length; i += 250) {
-    const { error } = await supabase
+    const slice = items.slice(i, i + 250);
+    let { error } = await supabase
       .from("questions")
-      .insert(items.slice(i, i + 250).map((q) => ({ ...toRow(q), school_id: schoolId })) as never);
+      .insert(slice.map((q) => ({ ...toRow(q), school_id: schoolId })) as never);
+    if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
+      cloudChapterTagsSupported = false;
+      ({ error } = await supabase
+        .from("questions")
+        .insert(slice.map((q) => ({ ...toRow(q, false), school_id: schoolId })) as never));
+    }
     if (error) {
       cloudError(error, "save questions");
       return false;
@@ -1025,20 +1107,39 @@ export function updateQuestion(id: string, patch: Partial<Question>) {
     shrinkLater(id, diagramDataUrl, diagramMimeType, true);
     return;
   }
+  if ("chapterTags" in normalizedPatch) {
+    const cleanTags = normalizeChapterTags(normalizedPatch.chapterTags);
+    normalizedPatch.chapterTags = cleanTags.length ? cleanTags : undefined;
+    writeChapterTagsSidecar([{ id, chapterTags: normalizedPatch.chapterTags }]);
+  }
   questions = questions.map((q) => (q.id === id ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
   const schoolId = cloudSchoolId;
-  if (schoolId)
-    void supabase
-      .from("questions")
-      .update(toRow(normalizedPatch) as never)
-      .eq("id", id)
-      .then(({ error }) => {
-        if (error) {
-          cloudError(error, "save the change");
-          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
-        }
-      });
+  if (schoolId) {
+    const rowPayload = toRow(normalizedPatch);
+    if (Object.keys(rowPayload).length > 0) {
+      void supabase
+        .from("questions")
+        .update(rowPayload as never)
+        .eq("id", id)
+        .then(async ({ error }) => {
+          if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
+            cloudChapterTagsSupported = false;
+            const fallbackRow = toRow(normalizedPatch, false);
+            if (Object.keys(fallbackRow).length === 0) return;
+            const retry = await supabase.from("questions").update(fallbackRow as never).eq("id", id);
+            if (!retry.error) return;
+            cloudError(retry.error, "save the change");
+            if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
+            return;
+          }
+          if (error) {
+            cloudError(error, "save the change");
+            if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
+          }
+        });
+    }
+  }
 }
 
 export function updateMany(ids: string[], patch: Partial<Question>) {
@@ -1046,26 +1147,55 @@ export function updateMany(ids: string[], patch: Partial<Question>) {
   if ("diagramDataUrl" in normalizedPatch) {
     normalizedPatch.hasDiagram = Boolean(normalizedPatch.diagramDataUrl);
   }
+  if ("chapterTags" in normalizedPatch) {
+    const cleanTags = normalizeChapterTags(normalizedPatch.chapterTags);
+    normalizedPatch.chapterTags = cleanTags.length ? cleanTags : undefined;
+    writeChapterTagsSidecar(ids.map((id) => ({ id, chapterTags: normalizedPatch.chapterTags })));
+  }
   const set = new Set(ids);
   questions = questions.map((q) => (set.has(q.id) ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
   const schoolId = cloudSchoolId;
-  if (schoolId && ids.length)
-    void supabase
-      .from("questions")
-      .update(toRow(normalizedPatch) as never)
-      .in("id", ids)
-      .then(({ error }) => {
-        if (error) {
-          cloudError(error, "save the changes");
-          if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
-        }
-      });
+  if (schoolId && ids.length) {
+    const rowPayload = toRow(normalizedPatch);
+    if (Object.keys(rowPayload).length > 0) {
+      void supabase
+        .from("questions")
+        .update(rowPayload as never)
+        .in("id", ids)
+        .then(async ({ error }) => {
+          if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
+            cloudChapterTagsSupported = false;
+            const fallbackRow = toRow(normalizedPatch, false);
+            if (Object.keys(fallbackRow).length === 0) return;
+            const retry = await supabase.from("questions").update(fallbackRow as never).in("id", ids);
+            if (!retry.error) return;
+            cloudError(retry.error, "save the changes");
+            if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
+            return;
+          }
+          if (error) {
+            cloudError(error, "save the changes");
+            if (cloudSchoolId === schoolId) void setCloudSchool(schoolId, currentUserId, true);
+          }
+        });
+    }
+  }
 }
 
 export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Partial<Question> }>): Promise<number> {
   if (!patches.length) return 0;
-  const byId = new Map(patches.map((p) => [p.id, p.patch]));
+  const sidecarUpdates: Array<{ id: string; chapterTags: ChapterTag[] | undefined }> = [];
+  const normalizedPatches = patches.map(({ id, patch }) => {
+    if (!("chapterTags" in patch)) return { id, patch };
+    const cleanTags = normalizeChapterTags(patch.chapterTags);
+    const nextPatch: Partial<Question> = { ...patch, chapterTags: cleanTags.length ? cleanTags : undefined };
+    sidecarUpdates.push({ id, chapterTags: nextPatch.chapterTags });
+    return { id, patch: nextPatch };
+  });
+  writeChapterTagsSidecar(sidecarUpdates);
+
+  const byId = new Map(normalizedPatches.map((p) => [p.id, p.patch]));
   let updated = 0;
   questions = questions.map((q) => {
     const rawPatch = byId.get(q.id);
@@ -1080,10 +1210,21 @@ export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Par
   if (schoolId) {
     const CONCURRENCY = 8;
     let failed = false;
-    for (let i = 0; i < patches.length; i += CONCURRENCY) {
-      const slice = patches.slice(i, i + CONCURRENCY);
+    for (let i = 0; i < normalizedPatches.length; i += CONCURRENCY) {
+      const slice = normalizedPatches.slice(i, i + CONCURRENCY);
       const results = await Promise.all(
-        slice.map((item) => supabase.from("questions").update(toRow(item.patch) as never).eq("id", item.id)),
+        slice.map(async (item) => {
+          const payload = toRow(item.patch);
+          if (Object.keys(payload).length === 0) return { error: null };
+          const res = await supabase.from("questions").update(payload as never).eq("id", item.id);
+          if (res.error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(res.error.message)) {
+            cloudChapterTagsSupported = false;
+            const fallback = toRow(item.patch, false);
+            if (Object.keys(fallback).length === 0) return { error: null };
+            return supabase.from("questions").update(fallback as never).eq("id", item.id);
+          }
+          return res;
+        }),
       );
       for (const { error } of results) {
         if (error) {

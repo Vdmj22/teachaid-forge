@@ -85,13 +85,18 @@ function base64ToUtf8(b64: string): string {
  */
 export function normalizeFigureSvg(rawSvg: string | null | undefined): string | null {
   if (!rawSvg) return null;
-  const match = rawSvg.match(/<svg\b[\s\S]*?<\/svg>/i);
-  if (!match) return null;
-  let clean = sanitizeSvg(match[0]).trim();
+  const lower = rawSvg.toLowerCase();
+  const start = lower.indexOf("<svg");
+  if (start === -1) return null;
+  const afterSvg = rawSvg[start + 4];
+  if (afterSvg && !/[\s>/]/.test(afterSvg)) return null;
+  const closeIdx = lower.lastIndexOf("</svg>");
+  if (closeIdx === -1 || closeIdx < start) return null;
+  let clean = sanitizeSvg(rawSvg.slice(start, closeIdx + 6)).trim();
   if (!/^<svg\b/i.test(clean) || !/<\/svg>\s*$/i.test(clean)) return null;
-  const openTagMatch = clean.match(/^<svg\b[^>]*>/i);
-  if (!openTagMatch) return null;
-  let openTag = openTagMatch[0];
+  const openEnd = clean.indexOf(">");
+  if (openEnd === -1) return null;
+  let openTag = clean.slice(0, openEnd + 1);
   if (!/\bxmlns\s*=/i.test(openTag)) {
     openTag = openTag.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   }
@@ -102,7 +107,7 @@ export function normalizeFigureSvg(rawSvg: string | null | undefined): string | 
     const h = hMatch ? Math.max(10, Number(hMatch[1])) : 300;
     openTag = openTag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${w} ${h}"`);
   }
-  clean = openTag + clean.slice(openTagMatch[0].length);
+  clean = openTag + clean.slice(openEnd + 1);
   // Escape bare ampersands (e.g. "A & B" inside <text>) so strict XML SVG parsers never break.
   clean = clean.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, "&amp;");
   return clean;

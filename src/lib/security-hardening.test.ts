@@ -9,8 +9,11 @@ import {
 import { requireActiveStaff, StaffAuthorizationError, type StaffMemberLookupClient } from "./staff-auth.server";
 import {
   createTelegramLinkGuard,
+  extractRawTelegramLinkArg,
+  generateConsumedTelegramCode,
   generateStrongTelegramCode,
   isWeakTelegramCode,
+  parseTelegramCodeMetadata,
   parseTelegramLinkCommand,
 } from "./telegram-link-code";
 import { resolveTrustedAppOrigin } from "./telegram-origin";
@@ -186,39 +189,49 @@ describe("resolveTrustedAppOrigin", () => {
 });
 
 describe("Telegram link code hardening", () => {
-  it("generates unique 24-character high-entropy codes and flags legacy short codes", () => {
-    const a = generateStrongTelegramCode();
-    const b = generateStrongTelegramCode();
-    expect(a).toHaveLength(24);
-    expect(b).toHaveLength(24);
+  it("generates unique self-expiring high-entropy codes and validates expiry/single-use status", () => {
+    const now = 1_700_000_000_000;
+    const a = generateStrongTelegramCode(now, 60 * 60_000);
+    const b = generateStrongTelegramCode(now, 60 * 60_000);
+    expect(a.length).toBeGreaterThanOrEqual(24);
+    expect(b.length).toBeGreaterThanOrEqual(24);
     expect(a).not.toBe(b);
-    expect(/^[A-Z2-9]{24}$/.test(a)).toBe(true);
+    expect(/^[A-Z2-9]{24}_[0-9A-Z]+$/.test(a)).toBe(true);
     expect(isWeakTelegramCode(a)).toBe(false);
     expect(isWeakTelegramCode("4F9A21BC")).toBe(true);
+
+    expect(parseTelegramCodeMetadata(a, now + 1000).valid).toBe(true);
+    expect(parseTelegramCodeMetadata(a, now + 61 * 60_000)).toMatchObject({ valid: false, reason: "expired" });
+    expect(parseTelegramCodeMetadata(generateConsumedTelegramCode(), now)).toMatchObject({ valid: false, reason: "used" });
+    expect(parseTelegramCodeMetadata("LEGACYUNEXPIRINGCODE1234", now)).toMatchObject({ valid: false, reason: "expired" });
+    expect(parseTelegramCodeMetadata("SHORT1234", now)).toMatchObject({ valid: false, reason: "too_short" });
   });
 
-  it("parses strong 24+ character link codes while rejecting very short guesses", () => {
+  it("strictly rejects /link codes shorter than 16 characters while parsing strong codes", () => {
     const strong = generateStrongTelegramCode();
     expect(parseTelegramLinkCommand(`/link ${strong}`)).toBe(strong);
     expect(parseTelegramLinkCommand(`/start ${strong}`)).toBe(strong);
     expect(parseTelegramLinkCommand("/link 1234")).toBeNull();
-    expect(parseTelegramLinkCommand("/link ABCD1234")).toBe("ABCD1234");
+    expect(parseTelegramLinkCommand("/link ABCD1234")).toBeNull();
+    expect(parseTelegramLinkCommand("/link 123456789012345")).toBeNull();
+    expect(extractRawTelegramLinkArg("/link ABCD1234")).toBe("ABCD1234");
   });
 
-  it("throttles both per-chat and distributed multi-chat brute-force attempts", () => {
-    const guard = createTelegramLinkGuard({ perChatMax: 2, globalFailedMax: 3, windowMs: 60_000 });
-    expect(guard.canAttempt(101, 1000)).toBe(true);
-    guard.recordFailure(101, 1000);
-    expect(guard.canAttempt(101, 1001)).toBe(true);
-    guard.recordFailure(101, 1001);
-    // Per-chat cap reached
-    expect(guard.canAttempt(101, 1002)).toBe(false);
-    // Different chat can try until global failed cap is hit
-    expect(guard.canAttempt(202, 1003)).toBe(true);
-    guard.recordFailure(202, 1003);
-    // Global failed cap (3) now blocks even brand-new chat IDs
-    expect(guard.canAttempt(303, 1004)).toBe(false);
-    // After window expires, attempts are allowed again
-    expect(guard.canAttempt(303, 70_000)).toBe(true);
+  it("throttles failed /link attempts per-chat, per-IP (5 per 15 min), and globally", () => {
+    const guard = createTelegramLinkGuard({ perChatMax: 5, perIpMax: 5, globalFailedMax: 12, windowMs: 15 * 60_000 });
+    const t0 = 10_000;
+    // 5 failed attempts from chat 101 on IP 1.2.3.4
+    for (let i = 0; i < 5; i++) {
+      expect(guard.canAttempt(101, "1.2.3.4", t0 + i)).toBe(true);
+      guard.recordFailure(101, "1.2.3.4", t0 + i);
+    }
+    // 6th attempt from same chat is blocked
+    expect(guard.canAttempt(101, "9.9.9.9", t0 + 10)).toBe(false);
+    // Brand-new chat sharing the same IP 1.2.3.4 is ALSO blocked by per-IP cap
+    expect(guard.canAttempt(202, "1.2.3.4", t0 + 11)).toBe(false);
+    // Different chat on a different IP is still allowed until global cap is reached
+    expect(guard.canAttempt(202, "5.6.7.8", t0 + 12)).toBe(true);
+    // After the 15-minute window expires, both chat and IP are unblocked
+    expect(guard.canAttempt(101, "1.2.3.4", t0 + 15 * 60_000 + 1)).toBe(true);
   });
 });

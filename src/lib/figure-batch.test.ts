@@ -261,6 +261,42 @@ describe("parseAndValidateFigImport", () => {
     expect(updates).toHaveLength(1);
     expect(updates[0]!.figureSvg).toContain("<rect");
   });
+
+  it("rejects inputs exceeding 1,500,000 characters immediately before parsing", () => {
+    const huge = "a".repeat(1_500_001);
+    const res = parseAndValidateFigImport(huge, bank);
+    expect(res.rows).toHaveLength(0);
+    expect(res.parseError).toMatch(/2 MB|1,500,000/i);
+  });
+
+  it("caps batch imports at 200 items and flags SVGs larger than 60 KB as invalid", () => {
+    const many = Array.from({ length: 215 }, (_, i) => ({
+      q_code: i === 0 ? "EF-14704" : "EF-14705",
+      svg:
+        i === 0
+          ? `<svg viewBox="0 0 100 100"><text>${"x".repeat(62 * 1024)}</text></svg>`
+          : '<svg viewBox="0 0 10 10"><rect width="8" height="8"/></svg>',
+    }));
+    const res = parseAndValidateFigImport(JSON.stringify(many), bank);
+    expect(res.parseError).toBeNull();
+    expect(res.rows).toHaveLength(200);
+    expect(res.truncatedItemCount).toBe(15);
+    expect(res.rows[0]!.status).toBe("invalid_svg");
+    expect(res.rows[1]!.status).toBe("ready");
+  });
+
+  it("handles adversarial malformed JSON in linear time without backtracking freezes", () => {
+    // Classic catastrophic-backtracking payload against naive lookahead + [\s\S]*? regexes
+    const adversarial =
+      '[{"q_code":"EF-14704","noise":"' +
+      '"q_code":"x" '.repeat(4000) +
+      '","svg":"<svg viewBox=\\"0 0 10 10\\"><rect';
+    const start = performance.now();
+    const res = parseAndValidateFigImport(adversarial, bank);
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(200);
+    expect(res.rows).toHaveLength(0);
+  });
 });
 
 describe("staff-only q_code isolation in slide transfer", () => {

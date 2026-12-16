@@ -2,6 +2,7 @@ import { useWebMCP } from "use-webmcp-tool";
 import { runWebMCPTool } from "@/lib/webmcp-telemetry";
 import {
   dedupeUniqueQuestions,
+  filterChaptersForStrictSubject,
   formatMcqOption,
   formatStaffQuestionId,
   formatYearList,
@@ -15,6 +16,7 @@ import {
   matchesTopicFilter,
   matchesYear,
   mcqAnswerIndex,
+  mergeChapterTags,
   mergeYearLists,
   missingAnswer,
   needsFigureImage,
@@ -24,6 +26,9 @@ import {
   NO_SUBJECT,
   NO_TOPIC,
   NO_YEAR,
+  normalizeChapterTags,
+  questionChaptersInScope,
+  questionMatchesScope,
   toggleQuestionTag,
   UNIQUE_QUESTION_TAG,
   yearList,
@@ -46,6 +51,7 @@ import {
   ChevronDown,
   Copy,
   Eye,
+  FileClock,
   FileDown,
   Filter,
   Gem,
@@ -79,6 +85,7 @@ import { downloadTextFile, questionsToMarkdown, QUESTION_TYPES } from "@/lib/mar
 
 import { buildFigListExport } from "@/lib/figure-batch";
 import { QuestionFigure } from "@/components/QuestionFigure";
+import { ChapterTagsEditor } from "@/components/ChapterTagsEditor";
 
 const MarkdownImportDialog = lazy(() =>
   import("@/components/MarkdownImportDialog").then((m) => ({ default: m.MarkdownImportDialog })),
@@ -91,6 +98,9 @@ const DuplicateMergeDialog = lazy(() =>
 );
 const ImportFigFileModal = lazy(() =>
   import("@/components/ImportFigFileModal").then((m) => ({ default: m.ImportFigFileModal })),
+);
+const ImportLogsDialog = lazy(() =>
+  import("@/components/ImportLogsView").then((m) => ({ default: m.ImportLogsDialog })),
 );
 import {
   addCustomChapters,
@@ -115,7 +125,8 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
-import { useUsedQuestionIds } from "@/lib/used-questions";
+import { isQuestionUsedInContext, useUsedQuestionIds } from "@/lib/used-questions";
+import { recordImportLog } from "@/lib/import-logs";
 import {
   figuresToMarkdown,
   parseFigureMarkdown,
@@ -153,6 +164,7 @@ import {
   subjectList,
   SUBJECTS,
   topicList,
+  type ChapterTag,
   type Difficulty,
   type Question,
 } from "@/lib/types";
@@ -804,7 +816,7 @@ function BankPage() {
   const questions = useQuestions();
   const worksheet = useWorksheet();
   const favorites = useFavorites();
-  const { usedIds } = useUsedQuestionIds();
+  const { usedIndex } = useUsedQuestionIds();
   const runSolution = useServerFn(generateSolution);
   const runSimilar = useServerFn(suggestSimilar);
   const runRefine = useServerFn(refineQuestions);
@@ -873,6 +885,7 @@ function BankPage() {
   const [batchBusy, setBatchBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [figImportOpen, setFigImportOpen] = useState(false);
+  const [importLogsOpen, setImportLogsOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [modalAction, setModalAction] = useState<ModalAction>(null);
@@ -1024,14 +1037,11 @@ function BankPage() {
     [questions],
   );
 
-  /** Questions matching board/class/subject only — the scope chapter & topic options come from. */
+  /** Questions matching board/class/subject (including multi-chapter tags) — the scope chapter & topic options come from. */
   const scoped = useMemo(
     () =>
-      questions.filter(
-        (q) =>
-          matchesBoardFilter(q.board, board) &&
-          matchesClassFilter(q.classLevel, classLevel) &&
-          matchesSubjectFilter(q.subject, subject),
+      questions.filter((q) =>
+        questionMatchesScope(q, { board, classLevel, subject }),
       ),
     [questions, board, classLevel, subject],
   );
@@ -1055,28 +1065,50 @@ function BankPage() {
 
   const chapterCounts = useMemo(() => {
     const m = new Map<string, number>();
+    const scopeFilter = {
+      classLevel: realSelectedClasses.length ? realSelectedClasses : undefined,
+      subject: realSelectedSubjects.length ? realSelectedSubjects : undefined,
+    };
     for (const q of scoped) {
-      if (q.chapter) m.set(q.chapter, (m.get(q.chapter) ?? 0) + 1);
+      for (const ch of questionChaptersInScope(q, scopeFilter)) {
+        m.set(ch, (m.get(ch) ?? 0) + 1);
+      }
     }
     return m;
-  }, [scoped]);
+  }, [scoped, realSelectedClasses, realSelectedSubjects]);
 
-  // Only show chapters that actually have at least 1 question in the current scope.
+  // Only show chapters belonging to the active (class, subject) scope that actually have >= 1 question.
   const chapters = useMemo(() => {
     const syl = syllabusChapters
       .map((c) => c.name)
       .filter((name) => (chapterCounts.get(name) ?? 0) > 0);
-    const sylSet = new Set(syl);
-    const extra = Array.from(chapterCounts.keys())
-      .filter((c) => !sylSet.has(c))
+    const sylSet = new Set(syl.map((n) => n.toLowerCase()));
+    const rawExtra = Array.from(chapterCounts.keys())
+      .filter((c) => !sylSet.has(c.toLowerCase()))
       .sort();
+    const extra = filterChaptersForStrictSubject(rawExtra, {
+      board,
+      classLevels: realSelectedClasses,
+      subjects: realSelectedSubjects,
+      custom,
+    });
     return [...syl, ...extra];
-  }, [syllabusChapters, chapterCounts]);
+  }, [syllabusChapters, chapterCounts, board, realSelectedClasses, realSelectedSubjects, custom]);
 
   const { topics, topicCountMap } = useMemo(() => {
     const counts = new Map<string, number>();
     for (const q of scoped) {
-      if (!matchesChapterFilter(q.chapter, chapter)) continue;
+      const chapOk =
+        chapter === "All"
+          ? true
+          : chapter === NO_CHAPTER
+            ? !q.chapter.trim()
+            : questionMatchesScope(q, {
+                classLevel: realSelectedClasses.length ? realSelectedClasses : undefined,
+                subject: realSelectedSubjects.length ? realSelectedSubjects : undefined,
+                chapter,
+              });
+      if (!chapOk) continue;
       for (const t of topicList(q.topic)) {
         counts.set(t, (counts.get(t) ?? 0) + 1);
       }
@@ -1085,7 +1117,7 @@ function BankPage() {
       topics: Array.from(counts.keys()).sort(),
       topicCountMap: counts,
     };
-  }, [scoped, chapter]);
+  }, [scoped, chapter, realSelectedClasses, realSelectedSubjects]);
 
   useEffect(() => {
     if (chapter !== "All" && chapter !== NO_CHAPTER && !chapters.includes(chapter)) {
@@ -1122,7 +1154,18 @@ function BankPage() {
       }
       if (!matchesSourceFilter(item.source, source)) return false;
       if (!matchesYear(item.year, year)) return false;
-      if (!matchesChapterFilter(item.chapter, chapter)) return false;
+      if (chapter === NO_CHAPTER) {
+        if (item.chapter.trim()) return false;
+      } else if (
+        chapter !== "All" &&
+        !questionMatchesScope(item, {
+          classLevel: realSelectedClasses.length ? realSelectedClasses : undefined,
+          subject: realSelectedSubjects.length ? realSelectedSubjects : undefined,
+          chapter,
+        })
+      ) {
+        return false;
+      }
       if (!matchesTopicFilter(item.topic, topic)) return false;
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;
       if (qtype !== "All" && item.questionType !== qtype) return false;
@@ -1133,7 +1176,15 @@ function BankPage() {
       if (missingMetaOnly && !hasMissingMetadata(item)) return false;
       if (favoritesOnly && !favorites.has(item.id)) return false;
       if (uniqueTaggedOnly && !hasQuestionTag(item, UNIQUE_QUESTION_TAG)) return false;
-      if (unusedOnly && usedIds.has(item.id)) return false;
+      if (
+        unusedOnly &&
+        isQuestionUsedInContext(usedIndex, item, {
+          classLevel: realSelectedClasses,
+          subject: realSelectedSubjects,
+        })
+      ) {
+        return false;
+      }
       if (marks !== "All") {
         if (marks === "5+" ? item.marks < 5 : item.marks !== Number(marks)) return false;
       }
@@ -1148,6 +1199,8 @@ function BankPage() {
     source,
     year,
     chapter,
+    realSelectedClasses,
+    realSelectedSubjects,
     topic,
     difficulty,
     qtype,
@@ -1162,7 +1215,7 @@ function BankPage() {
     uniqueOnly,
     unusedOnly,
     favorites,
-    usedIds,
+    usedIndex,
   ]);
 
   // Prune stale selections when questions or filters change.
@@ -1592,6 +1645,18 @@ function BankPage() {
               const ids = new Set(questions.map((q) => q.id));
               const hits = found.filter((x) => ids.has(x.id));
               hits.forEach((x) => updateQuestion(x.id, { diagramDataUrl: x.dataUrl, diagramMimeType: x.mime }));
+              void recordImportLog({
+                schoolId: school?.id ?? null,
+                fileName: file.name || "figure-markdown.md",
+                batchType: "SVG Figures",
+                classLevel: formatClassList(realSelectedClasses),
+                subject: formatSubjectList(realSelectedSubjects),
+                addedCount: 0,
+                updatedCount: hits.length,
+                skippedCount: Math.max(0, found.length - hits.length),
+                status: hits.length ? (found.length > hits.length ? "Partial" : "Success") : "Failed",
+                notes: "Markdown figure roundtrip import",
+              });
               if (hits.length) {
                 toast.success(
                   `${hits.length} figures attached${found.length > hits.length ? ` · ${found.length - hits.length} unknown ids skipped` : ""}.`,
@@ -1601,6 +1666,13 @@ function BankPage() {
               }
             }}
           />
+          <button
+            type="button"
+            onClick={() => setImportLogsOpen(true)}
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            <FileClock className="size-4 text-muted-foreground" /> Import Logs
+          </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1619,6 +1691,9 @@ function BankPage() {
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMarkdown(shouldShowQuestions ? filtered : scoped)}>
                 <FileDown className="size-4" /> Export Markdown (.md)
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setImportLogsOpen(true)}>
+                <FileClock className="size-4" /> View Import Logs
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Figures &amp; Syllabus</DropdownMenuLabel>
@@ -2462,7 +2537,10 @@ function BankPage() {
                 isSelected={selectedSet.has(item.id)}
                 isFavorite={favorites.has(item.id)}
                 isInWorksheet={inWorksheet.has(item.id)}
-                isUsed={usedIds.has(item.id)}
+                isUsed={isQuestionUsedInContext(usedIndex, item, {
+                  classLevel: realSelectedClasses,
+                  subject: realSelectedSubjects,
+                })}
                 busyKind={busyAction?.id === item.id ? busyAction.kind : null}
                 anyBusy={busyAction !== null}
                 onToggleSelect={toggleSelect}
@@ -2509,6 +2587,11 @@ function BankPage() {
       {figImportOpen && (
         <Suspense fallback={null}>
           <ImportFigFileModal questions={questions} onClose={() => setFigImportOpen(false)} />
+        </Suspense>
+      )}
+      {importLogsOpen && (
+        <Suspense fallback={null}>
+          <ImportLogsDialog onClose={() => setImportLogsOpen(false)} />
         </Suspense>
       )}
       {autoOpen && (
@@ -2768,9 +2851,17 @@ const QuestionCard = memo(function QuestionCard({
           );
         })()}
       </div>
-      <p className="mb-2.5 text-xs text-muted-foreground">
+      <p className="mb-1.5 text-xs text-muted-foreground">
         {[item.board, item.classLevel, item.subject, item.topic, item.source].filter(Boolean).join(" · ")}
       </p>
+      {(item.chapterTags?.length ?? 0) > 0 && (
+        <p className="mb-2.5 text-[11px] text-muted-foreground">
+          Also in:{" "}
+          {item.chapterTags!
+            .map((t) => `${t.classLevel} · ${t.subject} · ${t.chapter}`)
+            .join("  |  ")}
+        </p>
+      )}
 
       <MathText>{item.content}</MathText>
       {item.options.length > 0 && (
@@ -3196,6 +3287,7 @@ function AssignScopeDialog({
   const [boardMode, setBoardMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [yearMode, setYearMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
   const [sourceMode, setSourceMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
+  const [chapterTagsMode, setChapterTagsMode] = useState<"keep" | "add" | "replace">(single ? "replace" : "keep");
 
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() =>
     single ? classList(single.classLevel) : [],
@@ -3208,6 +3300,9 @@ function AssignScopeDialog({
   const [selectedBoards, setSelectedBoards] = useState<string[]>(() => (single ? boardList(single.board) : []));
   const [selectedYears, setSelectedYears] = useState<string[]>(() => (single ? yearList(single.year) : []));
   const [selectedSources, setSelectedSources] = useState<string[]>(() => (single ? sourceList(single.source) : []));
+  const [chapterTags, setChapterTags] = useState<ChapterTag[]>(() =>
+    single ? normalizeChapterTags(single.chapterTags) : [],
+  );
 
   const [customSubject, setCustomSubject] = useState("");
   const [customTopic, setCustomTopic] = useState("");
@@ -3469,6 +3564,10 @@ function AssignScopeDialog({
       toast.error("Select or enter at least one book/source to add, or choose No change.");
       return;
     }
+    if (chapterTagsMode === "add" && chapterTags.length === 0) {
+      toast.error("Add at least one extra chapter tag or choose No change.");
+      return;
+    }
     if (
       classMode === "keep" &&
       effectiveSubjectMode === "keep" &&
@@ -3476,7 +3575,8 @@ function AssignScopeDialog({
       effectiveTopicMode === "keep" &&
       effectiveBoardMode === "keep" &&
       effectiveYearMode === "keep" &&
-      effectiveSourceMode === "keep"
+      effectiveSourceMode === "keep" &&
+      chapterTagsMode === "keep"
     ) {
       onClose();
       return;
@@ -3558,6 +3658,13 @@ function AssignScopeDialog({
           patch.source = nextSource || undefined;
         }
 
+        if (chapterTagsMode !== "keep") {
+          patch.chapterTags =
+            chapterTagsMode === "replace"
+              ? normalizeChapterTags(chapterTags)
+              : mergeChapterTags(q.chapterTags, chapterTags);
+        }
+
         if (Object.keys(patch).length > 0) {
           const undoPatch: Partial<Question> = {};
           if ("classLevel" in patch) undoPatch.classLevel = q.classLevel;
@@ -3568,6 +3675,7 @@ function AssignScopeDialog({
           if ("board" in patch) undoPatch.board = q.board;
           if ("year" in patch) undoPatch.year = q.year;
           if ("source" in patch) undoPatch.source = q.source;
+          if ("chapterTags" in patch) undoPatch.chapterTags = q.chapterTags ?? [];
           undoPatches.push({ id: q.id, patch: undoPatch });
           patches.push({ id: q.id, patch });
         }
@@ -4084,6 +4192,49 @@ function AssignScopeDialog({
               </button>
             </form>
           </section>
+
+          <section className="rounded-lg border border-border p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Additional Chapter Tags (Cross-Grade / Multi-Chapter)
+              </span>
+              {!single && (
+                <div className="flex gap-1 text-xs">
+                  {(
+                    [
+                      ["keep", "No change"],
+                      ["add", "Add tags"],
+                      ["replace", "Replace existing"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChapterTagsMode(m)}
+                      className={`rounded px-2 py-1 font-medium transition-colors ${
+                        chapterTagsMode === m
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-input bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <ChapterTagsEditor
+              tags={chapterTags}
+              onChange={(next) => {
+                setChapterTags(next);
+                if (!single && chapterTagsMode === "keep" && next.length > 0) setChapterTagsMode("add");
+              }}
+              defaultBoard={formatBoardList(scopeBoards) || "CBSE"}
+              defaultClass={scopeClasses[0] || "Class 11"}
+              defaultSubject={scopeSubjects[0] || "Mathematics"}
+              extraSubjects={allSubjects}
+            />
+          </section>
         </div>
 
         <div className="mt-4 flex justify-end gap-2">
@@ -4129,6 +4280,7 @@ function EditDialog({
   const [selectedBoards, setSelectedBoards] = useState<string[]>(() => boardList(question.board));
   const [selectedYears, setSelectedYears] = useState<string[]>(() => yearList(question.year));
   const [selectedSources, setSelectedSources] = useState<string[]>(() => sourceList(question.source));
+  const [chapterTags, setChapterTags] = useState<ChapterTag[]>(() => normalizeChapterTags(question.chapterTags));
   const [customSubject, setCustomSubject] = useState("");
   const [customTopic, setCustomTopic] = useState("");
   const [customBoard, setCustomBoard] = useState("");
@@ -4477,6 +4629,17 @@ function EditDialog({
           </div>
         </div>
 
+        <div className="mt-3">
+          <ChapterTagsEditor
+            tags={chapterTags}
+            onChange={setChapterTags}
+            defaultBoard={formatBoardList(selectedBoards) || draft.board || "CBSE"}
+            defaultClass={selectedClasses[0] || draft.classLevel || "Class 11"}
+            defaultSubject={selectedSubjects[0] || draft.subject || "Mathematics"}
+            extraSubjects={allSubjects}
+          />
+        </div>
+
         <label className="mt-3 block text-xs font-semibold text-muted-foreground">
           Answer key
           <input
@@ -4538,6 +4701,7 @@ function EditDialog({
                 source: formatSourceList(nextSources) || undefined,
                 chapter: matched?.name ?? draft.chapter,
                 chapterKey: matched?.key ?? "",
+                chapterTags: normalizeChapterTags(chapterTags),
               });
               toast.success("Question updated.");
               onClose();

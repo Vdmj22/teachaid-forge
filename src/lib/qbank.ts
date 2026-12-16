@@ -5,14 +5,26 @@ import {
   formatSourceList,
   formatSubjectList,
   formatTopicList,
+  SECTION_KEYS,
   sourceList,
   subjectList,
+  SUBJECTS,
   topicList,
+  type ChapterTag,
   type Difficulty,
   type Question,
   type QuestionType,
+  type SectionKey,
 } from "./types";
-import { classList, formatClassList, matchesClassFilter, NO_CLASS } from "./syllabus";
+import {
+  chaptersFor,
+  classList,
+  formatClassList,
+  matchesClassFilter,
+  NO_CLASS,
+  normaliseClass,
+  type Chapter,
+} from "./syllabus";
 
 export { NO_CLASS };
 
@@ -66,26 +78,35 @@ function normaliseDuplicateFragment(value: string): string {
     .trim();
 }
 
+/** Strict case-insensitive trimmed (class_level, subject) scope key for duplicate & usage isolation. */
+export function questionScopeKey(
+  classLevel: string | undefined | null,
+  subject: string | undefined | null,
+): string {
+  return `${(classLevel ?? "").trim().toLowerCase()}||${(subject ?? "").trim().toLowerCase()}`;
+}
+
 /** Conservative identity: never discard options, maths symbols or classification metadata. */
 export function dupKey(q: Pick<Question, "content" | "classLevel" | "subject" | "board" | "chapter" | "marks" | "options" | "questionType" | "figureDescription"> & Pick<Partial<Question>, "diagramDataUrl">) {
   const text = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\$+/g, "").replace(/\s+/g, " ").trim();
   return JSON.stringify([
-    text(q.content), q.classLevel, q.subject, q.board, q.chapter, q.marks, q.questionType,
+    text(q.content), text(q.classLevel), text(q.subject), q.board, q.chapter, q.marks, q.questionType,
     q.options.map((option) => text(option.replace(/^\s*(?:\([a-d]\)|[a-d][.)])\s*/i, ""))),
     text(q.figureDescription), q.diagramDataUrl ?? "",
   ]);
 }
 
 /**
- * Content-level identity used to find the same question stored across different courses,
- * classes, years, chapters, or marks. Keeps MCQ options and figure descriptions strict so
- * distinct questions with similar stems are never grouped.
+ * Content-level identity strictly scoped to (classLevel, subject) (case-insensitive trimmed match).
+ * Finds the same question stored across different boards/courses, years, chapters, or marks
+ * ONLY within the exact same Class and Subject — never flagging cross-class or cross-subject copies.
  */
 export function sameQuestionContentKey(
-  q: Pick<Question, "content" | "options" | "figureDescription">,
+  q: Pick<Question, "content" | "options" | "figureDescription" | "classLevel" | "subject">,
 ): string {
   if (!normaliseText(q.content)) return "";
   return JSON.stringify([
+    questionScopeKey(q.classLevel, q.subject),
     normaliseDuplicateFragment(q.content),
     q.options.map((option) =>
       normaliseDuplicateFragment(option.replace(/^\s*(?:\([a-h]\)|[a-h][.)])\s*/i, "")),
@@ -430,6 +451,14 @@ export function buildMergedQuestionPatch(
     patch.tags = mergedTags;
   }
 
+  const mergedChapterTags = mergeChapterTags(
+    primary.chapterTags,
+    others.flatMap((q) => q.chapterTags ?? []),
+  );
+  if (mergedChapterTags.length > normalizeChapterTags(primary.chapterTags).length) {
+    patch.chapterTags = mergedChapterTags;
+  }
+
   return patch;
 }
 
@@ -517,6 +546,41 @@ export function worksheetSummary(
     subject: subjects.length ? subjects.join(", ") : fallbackSubject,
     maxMarks: questions.length ? questions.reduce((total, q) => total + q.marks, 0) : fallbackMarks,
   };
+}
+
+/**
+ * Resolves the display/export subject for Paper Designer without silently concatenating
+ * multiple subjects from individual question records (e.g. "Applied Mathematics, Mathematics").
+ * - Always preserves a non-empty teacher-selected / Blueprint-handed-off subject.
+ * - Falls back to the single dominant subject when empty and multi-scope is OFF.
+ * - Only joins all distinct question subjects when `allowMultiScope` is explicitly enabled.
+ */
+export function resolvePaperSubject(
+  questions: ReadonlyArray<Pick<Question, "subject">>,
+  explicitSubject: string | undefined | null,
+  allowMultiScope = false,
+): string {
+  const explicit = (explicitSubject ?? "").trim();
+  if (explicit) return explicit;
+  if (!questions.length) return "";
+  if (allowMultiScope) {
+    return Array.from(new Set(questions.flatMap((q) => subjectList(q.subject)))).join(", ");
+  }
+  const counts = new Map<string, number>();
+  for (const q of questions) {
+    for (const s of subjectList(q.subject)) {
+      counts.set(s, (counts.get(s) ?? 0) + 1);
+    }
+  }
+  let best = "";
+  let bestCount = 0;
+  counts.forEach((count, name) => {
+    if (count > bestCount) {
+      best = name;
+      bestCount = count;
+    }
+  });
+  return best;
 }
 
 // ---------------- auto selection ----------------
@@ -664,8 +728,169 @@ export function hasMissingMetadata(
   );
 }
 
+/** Canonical deduplication key for a cross-grade / multi-chapter tag. */
+export function chapterTagKey(tag: ChapterTag): string {
+  return `${tag.classLevel.trim().toLowerCase()}||${tag.subject.trim().toLowerCase()}||${tag.chapter.trim().toLowerCase()}`;
+}
+
+/** Sanitises and deduplicates raw chapter_tags arrays from storage or form inputs. */
+export function normalizeChapterTags(raw: unknown): ChapterTag[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ChapterTag[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawClass = typeof obj["classLevel"] === "string"
+      ? obj["classLevel"]
+      : typeof obj["class_level"] === "string"
+        ? obj["class_level"]
+        : "";
+    const rawSubject = typeof obj["subject"] === "string" ? obj["subject"] : "";
+    const rawChapter = typeof obj["chapter"] === "string" ? obj["chapter"] : "";
+    const classLevel = normaliseClass(rawClass).trim();
+    const subject = formatSubjectList([rawSubject]).trim();
+    const chapter = rawChapter.trim();
+    if (!classLevel || !subject || !chapter) continue;
+    const clean: ChapterTag = { classLevel, subject, chapter };
+    const key = chapterTagKey(clean);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/** Merges two chapter tag arrays without duplicates. */
+export function mergeChapterTags(
+  existing: readonly ChapterTag[] | undefined | null,
+  incoming: readonly ChapterTag[] | undefined | null,
+): ChapterTag[] {
+  return normalizeChapterTags([...(existing ?? []), ...(incoming ?? [])]);
+}
+
+/**
+ * Matches a question against (board, classLevel, subject, chapter) filters, checking BOTH
+ * its primary (classLevel, subject, chapter) AND every entry in `chapterTags` so a question
+ * tagged across grades or subjects appears cleanly in every tagged syllabus view without
+ * cross-matching mismatched class/subject/chapter combinations.
+ */
+export function questionMatchesScope(
+  q: Pick<Question, "board" | "classLevel" | "subject" | "chapter" | "chapterTags">,
+  scope: {
+    board?: string | undefined;
+    classLevel?: string | readonly string[] | undefined;
+    subject?: string | readonly string[] | undefined;
+    chapter?: string | readonly string[] | undefined;
+  },
+): boolean {
+  if (scope.board && !matchesBoardFilter(q.board, scope.board)) return false;
+
+  const classFilter = scope.classLevel ?? "";
+  const subjectFilter = scope.subject ?? "";
+  const chapterFilter = scope.chapter ?? "";
+
+  const matchesPrimary =
+    matchesClassFilter(q.classLevel, classFilter) &&
+    matchesSubjectFilter(q.subject, subjectFilter) &&
+    matchesChapterFilter(q.chapter, chapterFilter);
+  if (matchesPrimary) return true;
+
+  const tags = q.chapterTags;
+  if (!tags?.length) return false;
+  return tags.some(
+    (tag) =>
+      matchesClassFilter(tag.classLevel, classFilter) &&
+      matchesSubjectFilter(tag.subject, subjectFilter) &&
+      matchesChapterFilter(tag.chapter, chapterFilter),
+  );
+}
+
+/**
+ * Returns every chapter name on a question whose (classLevel, subject) strictly matches
+ * the active class/subject filter — enforcing subject isolation (e.g. Applied Mathematics
+ * chapters never leak into Mathematics dropdowns).
+ */
+export function questionChaptersInScope(
+  q: Pick<Question, "classLevel" | "subject" | "chapter" | "chapterTags">,
+  scope: {
+    classLevel?: string | readonly string[] | undefined;
+    subject?: string | readonly string[] | undefined;
+  },
+): string[] {
+  const classFilter = scope.classLevel ?? "";
+  const subjectFilter = scope.subject ?? "";
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+
+  if (
+    q.chapter.trim() &&
+    matchesClassFilter(q.classLevel, classFilter) &&
+    matchesSubjectFilter(q.subject, subjectFilter)
+  ) {
+    push(q.chapter);
+  }
+  for (const tag of q.chapterTags ?? []) {
+    if (
+      tag.chapter.trim() &&
+      matchesClassFilter(tag.classLevel, classFilter) &&
+      matchesSubjectFilter(tag.subject, subjectFilter)
+    ) {
+      push(tag.chapter);
+    }
+  }
+  return out;
+}
+
+/**
+ * Strictly isolates chapter dropdown options to the selected (class, subject) pair.
+ * Prevents chapters that belong exclusively to a different subject's syllabus for the
+ * same class (e.g., Applied Mathematics chapters when Mathematics is selected) from
+ * leaking into the chapter selector via legacy multi-subject questions.
+ */
+export function filterChaptersForStrictSubject(
+  candidateChapters: readonly string[],
+  scope: {
+    board?: string | undefined;
+    classLevels: readonly string[];
+    subjects: readonly string[];
+    custom?: Chapter[] | undefined;
+  },
+): string[] {
+  const realClasses = scope.classLevels.map((c) => c.trim()).filter((c) => c && c !== NO_CLASS);
+  const realSubjects = scope.subjects.map((s) => s.trim()).filter((s) => s && s !== NO_SUBJECT);
+  if (!realClasses.length || !realSubjects.length) return [...candidateChapters];
+
+  const board = scope.board && scope.board !== "All" ? scope.board : "All";
+  const classStr = formatClassList(realClasses);
+  const selectedSubjectSet = new Set(realSubjects.map((s) => s.toLowerCase()));
+  const allowedLower = new Set(
+    chaptersFor(board, classStr, formatSubjectList(realSubjects), scope.custom).map((c) =>
+      c.name.trim().toLowerCase(),
+    ),
+  );
+
+  const foreignOnlyLower = new Set<string>();
+  for (const otherSub of SUBJECTS) {
+    if (selectedSubjectSet.has(otherSub.toLowerCase())) continue;
+    for (const ch of chaptersFor(board, classStr, otherSub, scope.custom)) {
+      const key = ch.name.trim().toLowerCase();
+      if (key && !allowedLower.has(key)) foreignOnlyLower.add(key);
+    }
+  }
+
+  return candidateChapters.filter((name) => !foreignOnlyLower.has(name.trim().toLowerCase()));
+}
+
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
-  const chapters = new Set(c.chapters);
   const topics = c.topics.filter(Boolean);
   const types = new Set(c.types);
   const exclude = new Set(c.excludeIds);
@@ -677,10 +902,16 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   }
   return bank.filter((q) => {
     if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
-    if (!matchesBoardFilter(q.board, c.board)) return false;
-    if (!matchesClassFilter(q.classLevel, c.classLevel)) return false;
-    if (!matchesSubjectFilter(q.subject, c.subject)) return false;
-    if (!chapters.has(q.chapter)) return false;
+    if (
+      !questionMatchesScope(q, {
+        board: c.board,
+        classLevel: c.classLevel,
+        subject: c.subject,
+        chapter: c.chapters,
+      })
+    ) {
+      return false;
+    }
     if (topics.length && !matchesTopicFilter(q.topic, topics)) return false;
     if (types.size && !types.has(q.questionType)) return false;
     if (c.source && !matchesSourceFilter(q.source, c.source)) return false;
@@ -981,27 +1212,75 @@ export function scaleDistribution(target: number, base: Record<number, number> =
   return out;
 }
 
-/** Default General Instructions describing the actual sections and marks. */
+export interface BuildInstructionsOptions {
+  mode?: "board" | "worksheet" | undefined;
+  hasInternalChoices?: boolean | undefined;
+}
+
+/** Default General Instructions describing the actual live sections, question counts, and marks. */
 export function buildInstructions(
   sections: { key: string; count: number; marks: number[] }[],
   totalMarks: number,
   totalQuestions: number,
+  opts?: BuildInstructionsOptions,
 ) {
   const used = sections.filter((s) => s.count > 0);
+  const isWorksheet = opts?.mode === "worksheet";
+  const qWord = totalQuestions === 1 ? "question" : "questions";
+  const mWord = totalMarks === 1 ? "mark" : "marks";
   const lines = [
-    `This question paper contains ${totalQuestions} questions carrying ${totalMarks} marks in total.`,
+    isWorksheet
+      ? `This practice worksheet contains ${totalQuestions} ${qWord} carrying ${totalMarks} ${mWord} in total.`
+      : `This question paper contains ${totalQuestions} ${qWord} carrying ${totalMarks} ${mWord} in total.`,
   ];
   if (used.length) {
-    lines.push(`It is divided into ${used.length} section${used.length > 1 ? "s" : ""}: ${used.map((s) => s.key).join(", ")}.`);
+    if (!isWorksheet || used.length > 1) {
+      lines.push(
+        `It is divided into ${used.length} section${used.length > 1 ? "s" : ""}: ${used.map((s) => s.key).join(", ")}.`,
+      );
+    }
     for (const s of used) {
       const uniq = [...new Set(s.marks)].sort((a, b) => a - b);
-      const each = uniq.length === 1 ? `${uniq[0]} mark${uniq[0] === 1 ? "" : "s"} each` : `${uniq.join("/")} marks`;
+      const each =
+        uniq.length === 1
+          ? `${uniq[0]} mark${uniq[0] === 1 ? "" : "s"} each`
+          : `${uniq.join("/")} marks`;
       lines.push(`Section ${s.key} has ${s.count} question${s.count > 1 ? "s" : ""} of ${each}.`);
     }
   }
-  lines.push("All questions are compulsory. Internal choice is provided in some questions.");
-  lines.push("Draw neat figures wherever required.");
+  if (isWorksheet) {
+    lines.push("Attempt all questions neatly in the space provided.");
+    lines.push("Show all necessary steps and draw neat diagrams wherever required.");
+  } else {
+    lines.push(
+      opts?.hasInternalChoices === false
+        ? "All questions are compulsory."
+        : "All questions are compulsory. Internal choice is provided in some questions.",
+    );
+    lines.push("Draw neat figures wherever required.");
+  }
   return lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
+}
+
+/** Builds live General Instructions directly from the active Paper Designer section map (A–E). */
+export function buildInstructionsFromSections(
+  sectionQuestions: Record<SectionKey, ReadonlyArray<Pick<Question, "marks">>>,
+  opts?: BuildInstructionsOptions,
+): string {
+  const summaries = SECTION_KEYS.map((key) => {
+    const qs = sectionQuestions[key] ?? [];
+    return {
+      key,
+      count: qs.length,
+      marks: qs.map((q) => q.marks),
+    };
+  });
+  const totalQuestions = summaries.reduce((sum, s) => sum + s.count, 0);
+  const totalMarks = summaries.reduce(
+    (sum, s) => sum + s.marks.reduce((acc, m) => acc + m, 0),
+    0,
+  );
+  return buildInstructions(summaries, totalMarks, totalQuestions, opts);
 }
 
 
