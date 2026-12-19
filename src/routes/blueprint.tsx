@@ -18,9 +18,11 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CompactAnswerKeyBlock } from "@/components/CompactAnswerKeyBlock";
 import { MathText } from "@/components/MathText";
 import { QuestionFigure } from "@/components/QuestionFigure";
 import { SectionErrorBoundary } from "@/components/ErrorBoundary";
+import { buildCompactAnswerKeyEntries } from "@/lib/answer-key-policy";
 import {
   DIFFICULTY_PRESETS,
   SECTION_MARKS,
@@ -143,6 +145,7 @@ function BlueprintPage() {
   const [autoInternalChoices, setAutoInternalChoices] = useState<boolean>(true);
   const [showAnswerLines, setShowAnswerLines] = useState<boolean>(true);
   const [answerLineCount, setAnswerLineCount] = useState<number>(0); // 0 = auto scaled by marks
+  const [includeAnswerKeyAtEnd, setIncludeAnswerKeyAtEnd] = useState<boolean>(true);
   const [seed, setSeed] = useState<number>(() => Math.floor(Math.random() * 100000) + 1);
 
   const { usedIds } = useUsedQuestionIds({ classLevel, subject });
@@ -270,6 +273,7 @@ function BlueprintPage() {
       autoInternalChoices,
       showAnswerLines,
       answerLineCount,
+      includeAnswerKeyAtEnd,
       rows,
       seed,
     }),
@@ -286,6 +290,7 @@ function BlueprintPage() {
       autoInternalChoices,
       showAnswerLines,
       answerLineCount,
+      includeAnswerKeyAtEnd,
       rows,
       seed,
     ],
@@ -768,6 +773,16 @@ function BlueprintPage() {
                   className="size-3.5 rounded accent-primary"
                 />
                 <span>Auto Internal Choices (OR)</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={includeAnswerKeyAtEnd}
+                  onChange={(e) => setIncludeAnswerKeyAtEnd(e.target.checked)}
+                  className="size-3.5 rounded accent-primary"
+                />
+                <span>Include Answer Key at end</span>
               </label>
 
               {mode === "worksheet" && (
@@ -1291,6 +1306,15 @@ function BlueprintPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground hover:bg-muted">
+                <input
+                  type="checkbox"
+                  checked={includeAnswerKeyAtEnd}
+                  onChange={(e) => setIncludeAnswerKeyAtEnd(e.target.checked)}
+                  className="size-3.5 rounded accent-primary"
+                />
+                <span>Include Answer Key at end</span>
+              </label>
               <button
                 type="button"
                 onClick={() => runGenerate(true)}
@@ -1407,7 +1431,7 @@ function BlueprintPage() {
                                   figureSvg={q.figureSvg}
                                   diagramDataUrl={q.diagramDataUrl}
                                   alt={q.figureDescription || "Question diagram"}
-                                  className="mx-auto mt-2 max-h-44 max-w-full object-contain"
+                                  className="mx-auto mt-2 max-w-full object-contain"
                                 />
                               ) : null}
 
@@ -1422,7 +1446,7 @@ function BlueprintPage() {
                                       figureSvg={orChoice.figureSvg}
                                       diagramDataUrl={orChoice.diagramDataUrl}
                                       alt={orChoice.figureDescription || "Internal choice diagram"}
-                                      className="mx-auto mt-2 max-h-40 max-w-full object-contain"
+                                      className="mx-auto mt-2 max-w-full object-contain"
                                     />
                                   ) : null}
                                 </div>
@@ -1481,6 +1505,11 @@ function BlueprintPage() {
                   </ol>
                 </section>
               ))}
+              {includeAnswerKeyAtEnd && (
+                <CompactAnswerKeyBlock
+                  entries={buildCompactAnswerKeyEntries(activeSet.sections, activeSet.internalChoices)}
+                />
+              )}
             </div>
           </SectionErrorBoundary>
         </section>

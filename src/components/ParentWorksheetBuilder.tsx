@@ -1,10 +1,32 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { BookOpenCheck, Download, FilePlus, Info, KeyRound, Loader2, Printer, Sparkles } from "lucide-react";
+import {
+  BookOpenCheck,
+  CheckCircle2,
+  Clock,
+  Download,
+  FilePlus,
+  Info,
+  KeyRound,
+  Loader2,
+  Lock,
+  Printer,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  UserCog,
+} from "lucide-react";
+import { CompactAnswerKeyBlock } from "@/components/CompactAnswerKeyBlock";
 import { MathText } from "@/components/MathText";
 import { QuestionFigure } from "@/components/QuestionFigure";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  buildCompactAnswerKeyEntries,
+  canToggleAnswerKey,
+  DEFAULT_ANSWER_KEY_POLICY,
+  extractCompactAnswer,
+} from "@/lib/answer-key-policy";
 import { toPngDataUrl } from "@/lib/diagram";
 import { exportDocx } from "@/lib/export.functions";
 import { resolveQuestionFigureUrl } from "@/lib/figure-roundtrip";
@@ -18,7 +40,7 @@ import {
   parentAssignedClassList,
 } from "@/lib/parent-portal";
 import { autoSelect, formatMcqOption, mcqAnswerIndex, orderSectionA, scaleDistribution } from "@/lib/qbank";
-import { useSchool } from "@/lib/school";
+import { refreshSchool, useSchool } from "@/lib/school";
 import {
   clearWorksheet,
   ensureDiagramsLoaded,
@@ -26,6 +48,18 @@ import {
   useQuestions,
   useQuestionsLoading,
 } from "@/lib/store";
+import {
+  clearStudentWorksheet,
+  createPendingStudentWorksheet,
+  findPendingStudentWorksheet,
+  isValidStudentPin,
+  listStudentWorksheets,
+  markStudentWorksheetDone,
+  saveParentStudentProfile,
+  STUDENT_LOCK_BANNER_TEXT,
+  verifyStudentPin,
+  type StudentWorksheetRecord,
+} from "@/lib/student-worksheets";
 import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
 import { SECTION_KEYS, SECTION_META, subjectList, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { notifySavedPapersChanged, useUsedQuestionIds } from "@/lib/used-questions";
@@ -39,13 +73,15 @@ interface GeneratedWorksheet {
   totalMarks: number;
   totalQuestions: number;
   saved: boolean;
+  worksheetRecordId?: string | undefined;
 }
 
 /**
- * Simplified, view-once Practice Worksheet generator for Parents.
- * - Locked to admin-assigned class, board, child name, and branding.
- * - Never displays teacher/admin saved papers or manual bank browsing.
- * - Freshly randomized, immutable once generated, auto-saved, and cleared on refresh/login.
+ * Practice Worksheet portal for Parents & linked Students.
+ * - Enforces school Answer Key Visibility policy (`allow_all` / `parents_only` / `staff_only`).
+ * - Supports Parent-linked Student profile name + optional 4-digit PIN.
+ * - Locks next worksheet generation while any worksheet has `status = 'pending_review'`
+ *   until the linked Parent or Teacher/Admin clicks "Mark Done" (or "Reset / Clear").
  */
 export function ParentWorksheetBuilder() {
   const { school, user, perms, parentProfile } = useSchool();
@@ -57,10 +93,75 @@ export function ParentWorksheetBuilder() {
 
   const assignedClass = parentProfile?.assignedClass ?? "";
   const assignedBoard = parentProfile?.assignedBoard ?? "";
-  const childName = parentProfile?.childName || user?.email?.split("@")[0] || "Student";
+  const initialChildName = parentProfile?.childName || user?.email?.split("@")[0] || "Student";
   const signedBy = parentProfile?.signedBy || PARENT_DEFAULT_INSTITUTION;
   const excludeTeacherUsed = parentProfile?.excludeTeacherUsed ?? true;
   const logoDataUrl = school?.logoDataUrl ?? null;
+  const answerKeyPolicy = school?.answerKeyPolicy ?? DEFAULT_ANSWER_KEY_POLICY;
+
+  const [childName, setChildName] = useState(initialChildName);
+  const [pinHash, setPinHash] = useState<string | null>(parentProfile?.studentPinHash ?? null);
+  const [portalMode, setPortalMode] = useState<"student" | "parent">("student");
+  const [pinPromptOpen, setPinPromptOpen] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+
+  // Parent profile edit fields
+  const [editChildName, setEditChildName] = useState(initialChildName);
+  const [editPin, setEditPin] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Student worksheet lock records (lightweight question_ids only)
+  const [studentWorksheets, setStudentWorksheets] = useState<StudentWorksheetRecord[]>([]);
+  const [loadingLocks, setLoadingLocks] = useState(false);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setChildName(initialChildName);
+    setEditChildName(initialChildName);
+  }, [initialChildName]);
+
+  useEffect(() => {
+    setPinHash(parentProfile?.studentPinHash ?? null);
+  }, [parentProfile?.studentPinHash]);
+
+  const loadStudentWorksheets = useCallback(async () => {
+    if (!school?.id || !user?.id) return;
+    setLoadingLocks(true);
+    try {
+      const list = await listStudentWorksheets({
+        schoolId: school.id,
+        parentUserId: user.id,
+      });
+      setStudentWorksheets(list);
+    } catch {
+      // Non-blocking: UI still works cleanly if query is temporarily unavailable
+    } finally {
+      setLoadingLocks(false);
+    }
+  }, [school?.id, user?.id]);
+
+  useEffect(() => {
+    void loadStudentWorksheets();
+  }, [loadStudentWorksheets]);
+
+  const pendingWorksheet = useMemo(
+    () => findPendingStudentWorksheet(studentWorksheets),
+    [studentWorksheets],
+  );
+  const completedWorksheets = useMemo(
+    () => studentWorksheets.filter((w) => w.status === "done"),
+    [studentWorksheets],
+  );
+
+  // Role-aware Answer Key visibility under schools.answer_key_policy
+  const viewerRole: "parent" | "student" = portalMode === "parent" ? "parent" : "student";
+  const allowAnswerKey = canToggleAnswerKey(viewerRole, answerKeyPolicy);
+  // OFF by default for Student worksheets
+  const [includeAnswerKeyAtEnd, setIncludeAnswerKeyAtEnd] = useState(false);
+
+  // Enforce policy immediately if viewer role or school policy disallows answer keys
+  const effectiveIncludeAnswerKeyAtEnd = allowAnswerKey && includeAnswerKeyAtEnd;
 
   const classBoardBank = useMemo(
     () => filterParentEligibleBank(allQuestions, { assignedClass, assignedBoard, subjects: [] }),
@@ -85,7 +186,13 @@ export function ParentWorksheetBuilder() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  // Ensure parent sessions always open on a clean screen (never restoring previous worksheets from localStorage).
+  useEffect(() => {
+    if (!allowAnswerKey && view === "key") {
+      setView("worksheet");
+    }
+  }, [allowAnswerKey, view]);
+
+  // Ensure parent sessions do not carry over local teacher Paper Designer drafts.
   useEffect(() => {
     clearWorksheet();
   }, []);
@@ -183,7 +290,166 @@ export function ParentWorksheetBuilder() {
 
   const targetMarks = MARK_VALUES.reduce((sum, m) => sum + m * (dist[m] ?? 0), 0);
 
+  /** Rehydrates a lightweight `student_worksheets` record (`question_ids` only) so the student or parent can view/print/download it. */
+  async function openWorksheetRecord(record: StudentWorksheetRecord) {
+    if (!record.questionIds.length) {
+      toast.error("No questions recorded for this worksheet.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await ensureDiagramsLoaded(record.questionIds);
+      const byId = new Map(getQuestions().map((q) => [q.id, q]));
+      const picked = record.questionIds
+        .map((id) => byId.get(id))
+        .filter((q): q is Question => Boolean(q));
+      if (!picked.length) {
+        toast.error("Questions for this worksheet are still loading or no longer in the bank.");
+        return;
+      }
+      const sectionIds = bucketParentQuestions(picked);
+      const sections: Record<SectionKey, Question[]> = {
+        A: orderSectionA(sectionIds.A.map((id) => byId.get(id)!).filter(Boolean)),
+        B: sectionIds.B.map((id) => byId.get(id)!).filter(Boolean),
+        C: sectionIds.C.map((id) => byId.get(id)!).filter(Boolean),
+        D: sectionIds.D.map((id) => byId.get(id)!).filter(Boolean),
+        E: sectionIds.E.map((id) => byId.get(id)!).filter(Boolean),
+      };
+      const totalMarks = picked.reduce((s, q) => s + q.marks, 0);
+      const config = buildParentWorksheetConfig({
+        childName: record.studentName || childName,
+        classLevel: record.classLevel || activeClass,
+        board: record.board || assignedBoard,
+        subject: record.subject || subject,
+        chapters: [],
+        totalMarks,
+        signedBy,
+        schoolName: PARENT_DEFAULT_INSTITUTION,
+        includeAnswerKeyAtEnd: record.includeAnswerKey,
+      });
+      config.examTitle = record.title || config.examTitle;
+      setIncludeAnswerKeyAtEnd(allowAnswerKey ? record.includeAnswerKey : false);
+      setGenerated({
+        config,
+        sections,
+        totalMarks,
+        totalQuestions: picked.length,
+        saved: true,
+        worksheetRecordId: record.id,
+      });
+      setView("worksheet");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestParentMode() {
+    if (portalMode === "parent") return;
+    if (!pinHash) {
+      setPortalMode("parent");
+      return;
+    }
+    setPinInput("");
+    setPinError("");
+    setPinPromptOpen(true);
+  }
+
+  async function submitParentPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!school?.id || !user?.id) return;
+    const ok = await verifyStudentPin(pinInput, `${school.id}:${user.id}`, pinHash);
+    if (!ok) {
+      setPinError("Incorrect 4-digit PIN.");
+      return;
+    }
+    setPinPromptOpen(false);
+    setPinInput("");
+    setPinError("");
+    setPortalMode("parent");
+  }
+
+  async function handleSaveStudentProfile(clearPin = false) {
+    if (!school?.id || !user?.id) return;
+    const cleanName = editChildName.trim();
+    if (!cleanName) {
+      toast.error("Please enter a Student / Child name.");
+      return;
+    }
+    if (!clearPin && editPin.trim() && !isValidStudentPin(editPin.trim())) {
+      toast.error("Student PIN must be exactly 4 digits (e.g. 1234).");
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const res = await saveParentStudentProfile({
+        userId: user.id,
+        schoolId: school.id,
+        childName: cleanName,
+        newPin: !clearPin && editPin.trim() ? editPin.trim() : undefined,
+        clearPin,
+      });
+      setChildName(res.childName);
+      if (res.pinHash !== undefined) setPinHash(res.pinHash);
+      setEditPin("");
+      toast.success(
+        clearPin
+          ? "Student PIN removed."
+          : editPin.trim()
+            ? "Student profile and 4-digit PIN saved."
+            : "Student profile name updated.",
+      );
+      void refreshSchool();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save student profile.");
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleParentMarkDone(record: StudentWorksheetRecord) {
+    if (!school?.id || !user?.id) return;
+    setReviewBusyId(record.id);
+    try {
+      await markStudentWorksheetDone({
+        schoolId: school.id,
+        worksheetId: record.id,
+        parentUserId: record.parentUserId,
+        reviewerUserId: user.id,
+      });
+      toast.success("Marked Done! Next worksheet is now unlocked.");
+      if (generated?.worksheetRecordId === record.id) {
+        setGenerated(null);
+      }
+      await loadStudentWorksheets();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not mark worksheet done.");
+    } finally {
+      setReviewBusyId(null);
+    }
+  }
+
+  async function handleParentClear(record: StudentWorksheetRecord) {
+    if (!school?.id) return;
+    setReviewBusyId(record.id);
+    try {
+      await clearStudentWorksheet({ schoolId: school.id, worksheetId: record.id });
+      toast.success("Worksheet cleared — next worksheet unlocked.");
+      if (generated?.worksheetRecordId === record.id) {
+        setGenerated(null);
+      }
+      await loadStudentWorksheets();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not clear worksheet.");
+    } finally {
+      setReviewBusyId(null);
+    }
+  }
+
   async function handleGenerate() {
+    if (pendingWorksheet) {
+      toast.error(STUDENT_LOCK_BANNER_TEXT);
+      return;
+    }
     if (!assignedClass || !assignedBoard) {
       toast.error("Your class and board have not been assigned yet. Please contact your school admin.");
       return;
@@ -249,9 +515,35 @@ export function ParentWorksheetBuilder() {
         totalMarks,
         signedBy,
         schoolName: PARENT_DEFAULT_INSTITUTION,
+        includeAnswerKeyAtEnd: effectiveIncludeAnswerKeyAtEnd,
       });
 
-      // Automatically save the generated worksheet (immutable by parent via RLS).
+      const orderedIds = SECTION_KEYS.flatMap((k) => sections[k].map((q) => q.id));
+
+      // Save lightweight record (`question_ids` only) in `student_worksheets` with `status = 'pending_review'`
+      let createdRecordId: string | undefined;
+      if (school?.id && user?.id) {
+        try {
+          const created = await createPendingStudentWorksheet({
+            schoolId: school.id,
+            parentUserId: user.id,
+            studentName: childName,
+            title: config.examTitle,
+            classLevel: activeClass,
+            subject,
+            board: assignedBoard,
+            totalMarks,
+            questionIds: orderedIds,
+            includeAnswerKey: effectiveIncludeAnswerKeyAtEnd,
+          });
+          createdRecordId = created.id;
+          setStudentWorksheets((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Could not record student worksheet status.");
+        }
+      }
+
+      // Auto-save to saved_papers for practiced-question tracking (existing workflow)
       let saved = false;
       if (school?.id && user?.id) {
         const { error } = await supabase.from("saved_papers").insert({
@@ -267,9 +559,7 @@ export function ParentWorksheetBuilder() {
             E: sections.E.map((q) => q.id),
           } as never,
         });
-        if (error) {
-          toast.error(`Worksheet generated, but could not auto-save: ${error.message}`);
-        } else {
+        if (!error) {
           saved = true;
           notifySavedPapersChanged();
         }
@@ -281,12 +571,13 @@ export function ParentWorksheetBuilder() {
         totalMarks,
         totalQuestions: hydratedPicked.length,
         saved,
+        worksheetRecordId: createdRecordId,
       });
       setView("worksheet");
       if (res.warnings.length) {
         toast.info(`Generated ${hydratedPicked.length} questions (${totalMarks} marks).`);
       } else {
-        toast.success(`Practice Worksheet ready (${hydratedPicked.length} questions · ${totalMarks} marks) and saved.`);
+        toast.success(`Practice Worksheet ready (${hydratedPicked.length} questions · ${totalMarks} marks).`);
       }
     } finally {
       setBusy(false);
@@ -295,6 +586,7 @@ export function ParentWorksheetBuilder() {
 
   async function downloadWord(answerKey: boolean) {
     if (!generated) return;
+    if (answerKey && !allowAnswerKey) return;
     setExporting(true);
     try {
       const allIds = SECTION_KEYS.flatMap((k) => generated.sections[k].map((q) => q.id));
@@ -321,8 +613,9 @@ export function ParentWorksheetBuilder() {
                 content: [q.content, ...optLines].join("\n"),
                 marks: q.marks,
                 ...(diagramDataUrl ? { diagramDataUrl } : {}),
-                answer: q.answer ?? "",
-                solution: q.solution ?? "",
+                answer: allowAnswerKey ? q.answer ?? "" : "",
+                compactAnswer: allowAnswerKey ? extractCompactAnswer(q) : "",
+                solution: allowAnswerKey ? q.solution ?? "" : "",
               };
             }),
           );
@@ -343,6 +636,7 @@ export function ParentWorksheetBuilder() {
           time: generated.config.time,
           maxMarks: generated.config.maxMarks,
           answerKey,
+          includeAnswerKeyAtEnd: !answerKey && effectiveIncludeAnswerKeyAtEnd,
           showSections: true,
           showMarks: true,
           showTime: true,
@@ -387,9 +681,303 @@ export function ParentWorksheetBuilder() {
     );
   }
 
+  const modeSwitcher = (
+    <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2.5 shadow-paper">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span className="font-semibold text-foreground">{childName}</span>
+        <span>·</span>
+        <span>{assignedClass}</span>
+        {pinHash && (
+          <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+            <ShieldCheck className="size-3" /> PIN set
+          </span>
+        )}
+      </div>
+      <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-xs font-medium">
+        <button
+          type="button"
+          onClick={() => setPortalMode("student")}
+          className={`rounded-md px-3 py-1 transition-colors ${
+            portalMode === "student"
+              ? "bg-card text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Student Practice
+        </button>
+        <button
+          type="button"
+          onClick={() => void requestParentMode()}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 transition-colors ${
+            portalMode === "parent"
+              ? "bg-card text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <UserCog className="size-3.5" />
+          Parent Review &amp; Profile
+          {pendingWorksheet && (
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+              1 pending
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
+  const pinDialog = pinPromptOpen ? (
+    <div
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={() => setPinPromptOpen(false)}
+    >
+      <form
+        onSubmit={(e) => void submitParentPin(e)}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xs space-y-3 rounded-xl border border-border bg-card p-5 shadow-xl"
+      >
+        <h2 className="font-display text-base font-bold">Enter 4-Digit Parent / Student PIN</h2>
+        <p className="text-xs text-muted-foreground">
+          Enter your 4-digit PIN to review pending worksheets, click Done, or update profile settings.
+        </p>
+        <input
+          type="password"
+          inputMode="numeric"
+          pattern="\d{4}"
+          maxLength={4}
+          autoFocus
+          value={pinInput}
+          onChange={(e) => {
+            setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+            setPinError("");
+          }}
+          placeholder="••••"
+          className="w-full rounded-md border border-input bg-background px-3 py-2 text-center font-mono text-lg tracking-[0.5em]"
+        />
+        {pinError && <p className="text-xs font-medium text-destructive">{pinError}</p>}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setPinPromptOpen(false)}
+            className="rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={pinInput.length !== 4}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+          >
+            Unlock
+          </button>
+        </div>
+      </form>
+    </div>
+  ) : null;
+
+  const lockBanner = pendingWorksheet ? (
+    <div
+      role="status"
+      className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm shadow-paper"
+    >
+      <div className="flex items-start gap-2.5">
+        <Lock className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+        <div>
+          <p className="font-semibold text-foreground">{STUDENT_LOCK_BANNER_TEXT}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Active worksheet: <strong>{pendingWorksheet.title}</strong> ({pendingWorksheet.questionIds.length} questions ·{" "}
+            {pendingWorksheet.totalMarks} marks)
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {!generated && (
+          <button
+            type="button"
+            disabled={busy || questionsLoading}
+            onClick={() => void openWorksheetRecord(pendingWorksheet)}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50"
+          >
+            View / Print Active Worksheet
+          </button>
+        )}
+        {portalMode === "parent" && (
+          <>
+            <button
+              type="button"
+              disabled={reviewBusyId === pendingWorksheet.id}
+              onClick={() => void handleParentMarkDone(pendingWorksheet)}
+              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <CheckCircle2 className="size-3.5" /> Mark Done
+            </button>
+            <button
+              type="button"
+              disabled={reviewBusyId === pendingWorksheet.id}
+              onClick={() => void handleParentClear(pendingWorksheet)}
+              className="inline-flex items-center gap-1 rounded-md border border-input bg-card px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-muted disabled:opacity-50"
+            >
+              <RotateCcw className="size-3.5" /> Reset / Clear
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  // Parent Review & Profile screen (when not viewing a generated sheet)
+  if (!generated && portalMode === "parent") {
+    return (
+      <div className="mx-auto max-w-2xl space-y-5">
+        {pinDialog}
+        {modeSwitcher}
+
+        {/* Student Profile & Optional 4-digit PIN */}
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <h2 className="font-display text-lg font-bold">Student Profile &amp; Optional PIN</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Set your child&apos;s display name and an optional 4-digit PIN to protect Parent Review controls (Mark Done &amp; Answer Keys).
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-muted-foreground">Child / Student Name</span>
+              <input
+                type="text"
+                value={editChildName}
+                onChange={(e) => setEditChildName(e.target.value)}
+                placeholder="e.g. Aarav Sharma"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-muted-foreground">
+                4-Digit Student PIN {pinHash ? "(leave blank to keep current)" : "(optional)"}
+              </span>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={editPin}
+                onChange={(e) => setEditPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder={pinHash ? "•••• (set)" : "e.g. 1234"}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm tracking-widest"
+              />
+            </label>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingProfile}
+              onClick={() => void handleSaveStudentProfile(false)}
+              className="rounded-md bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50"
+            >
+              {savingProfile ? "Saving…" : "Save Profile"}
+            </button>
+            {pinHash && (
+              <button
+                type="button"
+                disabled={savingProfile}
+                onClick={() => void handleSaveStudentProfile(true)}
+                className="rounded-md border border-input px-3 py-1.5 text-xs font-medium text-destructive hover:bg-muted disabled:opacity-50"
+              >
+                Remove PIN
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Pending Worksheets Review */}
+        <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-bold">
+              Pending Student Worksheets ({pendingWorksheet ? 1 : 0})
+            </h2>
+            {loadingLocks && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          </div>
+          {!pendingWorksheet ? (
+            <p className="mt-3 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+              No worksheet pending review. {childName} is unlocked to generate a new practice worksheet.
+            </p>
+          ) : (
+            <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                    <Clock className="size-3" /> Pending Review
+                  </span>
+                  <h3 className="mt-1.5 font-semibold text-foreground">{pendingWorksheet.title}</h3>
+                  <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                    {pendingWorksheet.studentName} · {pendingWorksheet.classLevel} · {pendingWorksheet.subject} ·{" "}
+                    {pendingWorksheet.questionIds.length} Qs · {pendingWorksheet.totalMarks} marks ·{" "}
+                    {new Date(pendingWorksheet.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || questionsLoading}
+                    onClick={() => void openWorksheetRecord(pendingWorksheet)}
+                    className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                  >
+                    View / Print
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewBusyId === pendingWorksheet.id}
+                    onClick={() => void handleParentMarkDone(pendingWorksheet)}
+                    className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="size-3.5" />
+                    {reviewBusyId === pendingWorksheet.id ? "Saving…" : "Mark Done"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewBusyId === pendingWorksheet.id}
+                    onClick={() => void handleParentClear(pendingWorksheet)}
+                    className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-muted disabled:opacity-50"
+                  >
+                    <RotateCcw className="size-3.5" /> Reset / Clear
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {completedWorksheets.length > 0 && (
+            <div className="mt-5 border-t border-border pt-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Completed Worksheets (Latest {completedWorksheets.length} of 25)
+              </h3>
+              <ul className="mt-2 max-h-60 divide-y divide-border/70 overflow-auto text-xs">
+                {completedWorksheets.map((w) => (
+                  <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground">{w.title}</span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {" "}
+                        · {w.questionIds.length} Qs · {w.totalMarks}M
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      Done {w.completedAt ? new Date(w.completedAt).toLocaleDateString() : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (!generated) {
     return (
       <div className="mx-auto max-w-2xl space-y-5">
+        {pinDialog}
+        {modeSwitcher}
+        {lockBanner}
+
         <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
           <div className="flex flex-wrap items-center gap-3">
             {logoDataUrl ? (
@@ -660,25 +1248,64 @@ export function ParentWorksheetBuilder() {
               </label>
             ))}
           </div>
+
+          {allowAnswerKey ? (
+            <label className="mt-4 flex cursor-pointer items-center gap-2 border-t border-border/70 pt-3 text-sm">
+              <input
+                type="checkbox"
+                checked={includeAnswerKeyAtEnd}
+                onChange={(e) => setIncludeAnswerKeyAtEnd(e.target.checked)}
+                className="size-4 rounded accent-primary"
+              />
+              <span>Include Answer Key at end</span>
+              <span className="text-xs text-muted-foreground">(final answers only, on last page)</span>
+            </label>
+          ) : (
+            <p className="mt-4 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+              {answerKeyPolicy === "parents_only"
+                ? "Answer keys are restricted to Parent Review mode by your school admin."
+                : "Answer keys are restricted to Teachers & Admins by your school policy."}
+            </p>
+          )}
         </div>
 
         <button
           type="button"
-          disabled={busy || questionsLoading || selectedChapters.length === 0 || targetMarks <= 0}
+          disabled={
+            Boolean(pendingWorksheet) ||
+            busy ||
+            questionsLoading ||
+            selectedChapters.length === 0 ||
+            targetMarks <= 0
+          }
           onClick={() => void handleGenerate()}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground shadow-paper transition-opacity hover:opacity-95 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground shadow-paper transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {busy ? <Loader2 className="size-5 animate-spin" /> : <Sparkles className="size-5" />}
-          {busy ? "Generating fresh worksheet…" : "Generate Practice Worksheet"}
+          {pendingWorksheet ? (
+            <Lock className="size-5" />
+          ) : busy ? (
+            <Loader2 className="size-5 animate-spin" />
+          ) : (
+            <Sparkles className="size-5" />
+          )}
+          {pendingWorksheet
+            ? "Generate Next Worksheet (Locked — Pending Review)"
+            : busy
+              ? "Generating fresh worksheet…"
+              : "Generate Practice Worksheet"}
         </button>
       </div>
     );
   }
 
-  // View-once, read-only generated Practice Worksheet + Answer Key
+  // Active Practice Worksheet view (printable & downloadable even while locked for review)
   let qCounter = 1;
   return (
     <div className="mx-auto max-w-4xl space-y-4">
+      {pinDialog}
+      {modeSwitcher}
+      {lockBanner}
+
       <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3 shadow-paper">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -690,15 +1317,28 @@ export function ParentWorksheetBuilder() {
           >
             Practice Worksheet
           </button>
-          <button
-            type="button"
-            onClick={() => setView("key")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-              view === "key" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
-            }`}
-          >
-            <KeyRound className="size-4" /> Answer Key
-          </button>
+          {allowAnswerKey && (
+            <button
+              type="button"
+              onClick={() => setView("key")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+                view === "key" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
+              }`}
+            >
+              <KeyRound className="size-4" /> Full Solutions
+            </button>
+          )}
+          {allowAnswerKey && view === "worksheet" && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-medium">
+              <input
+                type="checkbox"
+                checked={includeAnswerKeyAtEnd}
+                onChange={(e) => setIncludeAnswerKeyAtEnd(e.target.checked)}
+                className="size-3.5 rounded accent-primary"
+              />
+              <span>Include Answer Key at end</span>
+            </label>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -717,26 +1357,22 @@ export function ParentWorksheetBuilder() {
             onClick={() => void downloadWord(view === "key")}
             className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
           >
-            <Download className="size-4" /> {view === "key" ? "Word Answer Key" : "Word (.docx)"}
+            <Download className="size-4" /> {view === "key" ? "Word Solutions" : "Word (.docx)"}
           </button>
           <button
             type="button"
+            disabled={Boolean(pendingWorksheet)}
+            title={pendingWorksheet ? STUDENT_LOCK_BANNER_TEXT : "Generate Next Worksheet"}
             onClick={() => {
               setGenerated(null);
               setSelectedChapters([]);
             }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted"
+            className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <FilePlus className="size-4" /> Next Worksheet
+            {pendingWorksheet ? <Lock className="size-4" /> : <FilePlus className="size-4" />} Generate Next Worksheet
           </button>
         </div>
       </div>
-
-      <p className="no-print rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
-        This Practice Worksheet is <strong>view-once &amp; read-only</strong>
-        {generated.saved ? " and has been automatically saved" : ""}. Print or download it now — refreshing or logging in
-        again opens a clean screen for your next worksheet.
-      </p>
 
       <div className="print-sheet relative overflow-hidden rounded-xl border border-border bg-white p-8 text-slate-900 shadow-paper">
         <div
@@ -812,7 +1448,7 @@ export function ParentWorksheetBuilder() {
                                   figureSvg={q.figureSvg}
                                   diagramDataUrl={q.diagramDataUrl}
                                   alt={q.figureDescription || "Diagram"}
-                                  className="mt-2 max-h-48 object-contain"
+                                  className="mt-2 max-w-full object-contain"
                                 />
                               )}
                             </div>
@@ -866,6 +1502,10 @@ export function ParentWorksheetBuilder() {
               <strong>Signed by:</strong> {signedBy}
             </span>
           </footer>
+
+          {view === "worksheet" && effectiveIncludeAnswerKeyAtEnd && (
+            <CompactAnswerKeyBlock entries={buildCompactAnswerKeyEntries(generated.sections)} />
+          )}
         </div>
       </div>
     </div>

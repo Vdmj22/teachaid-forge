@@ -60,6 +60,8 @@ const ParentWorksheetBuilder = lazy(() =>
 );
 import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
+import { CompactAnswerKeyBlock } from "@/components/CompactAnswerKeyBlock";
+import { buildCompactAnswerKeyEntries, extractCompactAnswer } from "@/lib/answer-key-policy";
 import { nextCopyTitle, resolveWorksheetEditPolicy } from "@/lib/paper-versioning";
 import {
   buildInstructionsFromSections,
@@ -836,6 +838,7 @@ function DesignerPage() {
       maxMarks: paperConfig.maxMarks,
       showTime: paperConfig.showTime,
       answerKey,
+      includeAnswerKeyAtEnd: !answerKey && (paperConfig.includeAnswerKeyAtEnd ?? true),
       meta: [
         paperConfig.subject,
         paperConfig.classLevel,
@@ -872,6 +875,7 @@ function DesignerPage() {
             marks: q.marks,
             diagramDataUrl: resolvedFigure,
             answer: q.answer ?? "",
+            compactAnswer: extractCompactAnswer(q),
             solution: q.solution ?? "",
           };
         }),
@@ -1439,6 +1443,14 @@ function DesignerPage() {
                 <input type="checkbox" checked={worksheet.config.showPageNumbers ?? true} onChange={(e) => setPaperConfig({ showPageNumbers: e.target.checked })} />
                 Show page numbers
               </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={worksheet.config.includeAnswerKeyAtEnd ?? true}
+                  onChange={(e) => setPaperConfig({ includeAnswerKeyAtEnd: e.target.checked })}
+                />
+                Include Answer Key at end
+              </label>
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between gap-2">
@@ -1699,7 +1711,7 @@ function DesignerPage() {
                             figureSvg={q.figureSvg}
                             diagramDataUrl={q.diagramDataUrl}
                             alt={q.figureDescription || "Question diagram"}
-                            className="mt-2 max-h-32 max-w-full rounded border border-border bg-white object-contain p-1.5"
+                            className="mt-2 max-w-full rounded border border-border bg-white object-contain"
                           />
                         )}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
@@ -2196,7 +2208,7 @@ function PaperSheet({
                         figureSvg={q.figureSvg}
                         diagramDataUrl={q.diagramDataUrl}
                         alt={q.figureDescription || "Question diagram"}
-                        className="mx-auto mt-1 max-h-48 max-w-full object-contain"
+                        className="mx-auto mt-1 max-w-full object-contain"
                       />
                     ) : q.figureDescription ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
@@ -2262,6 +2274,9 @@ function PaperSheet({
         <Download className="mx-auto mb-1 hidden size-3" />
         {config.footerText || `End of ${answerKey ? "marking scheme" : "question paper"}`}
       </footer>
+      {!answerKey && (config.includeAnswerKeyAtEnd ?? true) && (
+        <CompactAnswerKeyBlock entries={buildCompactAnswerKeyEntries(sectionQuestions)} />
+      )}
       {(config.showPageNumbers ?? true) && (
         <style>{`@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }`}</style>
       )}
@@ -2315,6 +2330,15 @@ function SheetToolbar({
           className="size-3.5 rounded accent-primary"
         />
         <span>Answer lines</span>
+      </label>
+      <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+        <input
+          type="checkbox"
+          checked={config.includeAnswerKeyAtEnd ?? true}
+          onChange={(e) => set({ includeAnswerKeyAtEnd: e.target.checked })}
+          className="size-3.5 rounded accent-primary"
+        />
+        <span>Include Answer Key at end</span>
       </label>
       <span className="text-xs text-muted-foreground">Red lines mark where each A4 page ends.</span>
     </div>

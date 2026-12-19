@@ -453,7 +453,7 @@ export function BankBrowserDialog({
                       figureSvg={q.figureSvg}
                       diagramDataUrl={q.diagramDataUrl}
                       alt={q.figureDescription || "Diagram"}
-                      className="mt-1 max-h-24 rounded border border-border bg-white object-contain p-1.5"
+                      className="mt-1 max-w-full rounded border border-border bg-white object-contain"
                     />
                   )}
                   <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-muted-foreground">

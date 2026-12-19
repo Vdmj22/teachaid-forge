@@ -254,6 +254,7 @@ export type Database = {
           school_id: string
           signed_by: string
           status: string
+          student_pin_hash?: string | null
           subjects: string[]
           user_id: string
         }
@@ -274,6 +275,7 @@ export type Database = {
           school_id: string
           signed_by?: string
           status?: string
+          student_pin_hash?: string | null
           subjects?: string[]
           user_id: string
         }
@@ -293,6 +295,7 @@ export type Database = {
           school_id?: string
           signed_by?: string
           status?: string
+          student_pin_hash?: string | null
           subjects?: string[]
           user_id?: string
         }
@@ -350,6 +353,7 @@ export type Database = {
       }
       schools: {
         Row: {
+          answer_key_policy?: string
           created_at: string
           created_by: string
           id: string
@@ -360,6 +364,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          answer_key_policy?: string
           created_at?: string
           created_by: string
           id?: string
@@ -369,6 +374,7 @@ export type Database = {
           telegram_code?: string
         }
         Update: {
+          answer_key_policy?: string
           created_at?: string
           created_by?: string
           id?: string
@@ -378,6 +384,69 @@ export type Database = {
           telegram_code?: string
         }
         Relationships: []
+      }
+      student_worksheets: {
+        Row: {
+          board: string
+          class_level: string
+          completed_at: string | null
+          created_at: string
+          id: string
+          include_answer_key: boolean
+          parent_user_id: string
+          question_ids: string[]
+          reviewed_by: string | null
+          school_id: string
+          status: string
+          student_name: string
+          subject: string
+          title: string
+          total_marks: number
+        }
+        ComputedFields: never
+        Insert: {
+          board?: string
+          class_level?: string
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          include_answer_key?: boolean
+          parent_user_id: string
+          question_ids?: string[]
+          reviewed_by?: string | null
+          school_id: string
+          status?: string
+          student_name?: string
+          subject?: string
+          title?: string
+          total_marks?: number
+        }
+        Update: {
+          board?: string
+          class_level?: string
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          include_answer_key?: boolean
+          parent_user_id?: string
+          question_ids?: string[]
+          reviewed_by?: string | null
+          school_id?: string
+          status?: string
+          student_name?: string
+          subject?: string
+          title?: string
+          total_marks?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "student_worksheets_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       syllabus_chapters: {
         Row: {
@@ -594,6 +663,7 @@ export type Database = {
       }
       is_school_admin: { Args: { _school: string }; Returns: boolean }
       is_school_member: { Args: { _school: string }; Returns: boolean }
+      is_school_staff: { Args: { _school: string }; Returns: boolean }
       join_school: { Args: { _code: string }; Returns: string }
       join_school_as: {
         Args: { _code: string; _role: string }
@@ -620,6 +690,14 @@ export type Database = {
           _username?: string
         }
         Returns: Json
+      }
+      update_parent_student_profile: {
+        Args: {
+          _child_name: string
+          _clear_pin?: boolean
+          _pin_hash?: string | null
+        }
+        Returns: undefined
       }
     }
     Enums: {

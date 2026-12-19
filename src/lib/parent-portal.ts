@@ -12,6 +12,7 @@ export interface ParentProfile {
   assignedBoard: string;
   signedBy: string;
   excludeTeacherUsed: boolean;
+  studentPinHash?: string | null | undefined;
 }
 
 /** Normalizes a parent's assigned class field into distinct canonical class labels. */
@@ -70,6 +71,7 @@ export function buildParentWorksheetConfig(params: {
   totalMarks: number;
   signedBy?: string | undefined;
   schoolName?: string | undefined;
+  includeAnswerKeyAtEnd?: boolean | undefined;
 }): PaperConfig {
   const child = params.childName.trim() || "Student";
   const signer = params.signedBy?.trim() || PARENT_DEFAULT_SIGNATURE;
@@ -101,6 +103,7 @@ export function buildParentWorksheetConfig(params: {
     qpCode: "",
     showRollNo: false,
     showPageNumbers: true,
+    includeAnswerKeyAtEnd: Boolean(params.includeAnswerKeyAtEnd),
     footerText: `Student: ${child} · Signed by: ${signer}`,
   };
 }

@@ -8,6 +8,7 @@ export const DocxInput = z.object({
   time: z.string().max(100).optional().default(""),
   maxMarks: z.string().max(50).optional().default(""),
   answerKey: z.boolean().optional().default(false),
+  includeAnswerKeyAtEnd: z.boolean().optional().default(false),
   showSections: z.boolean().optional().default(true),
   showMarks: z.boolean().optional().default(true),
   showTime: z.boolean().optional().default(true),
@@ -33,6 +34,7 @@ export const DocxInput = z.object({
               marks: z.number().min(0).max(1_000),
               diagramDataUrl: z.string().max(6_000_000).optional(),
               answer: z.string().max(5_000).optional().default(""),
+              compactAnswer: z.string().max(500).optional().default(""),
               solution: z.string().max(25_000).optional().default(""),
             }),
           )

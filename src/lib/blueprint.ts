@@ -87,6 +87,7 @@ export interface BlueprintConfig {
   autoInternalChoices: boolean;
   showAnswerLines: boolean;
   answerLineCount: number;
+  includeAnswerKeyAtEnd?: boolean | undefined;
   rows: BlueprintRow[];
   seed: number;
 }
@@ -654,6 +655,7 @@ export function buildDesignerPayloadFromSet(
       showTime: !isWorksheet || Boolean(config.timeAllowed.trim()),
       template: isWorksheet ? "clean" : "cbse",
       showRollNo: !isWorksheet,
+      includeAnswerKeyAtEnd: config.includeAnswerKeyAtEnd ?? true,
       isGenerated: true,
       postSaveEditUsed: false,
       hasUsedSingleEdit: false,

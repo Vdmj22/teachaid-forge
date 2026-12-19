@@ -159,7 +159,21 @@ function svgTagName(rawTag: string): string | null {
   return lower;
 }
 
-function parseSafeSvgStyle(rawStyle: string): React.CSSProperties | undefined {
+const ROOT_SVG_DISALLOWED_STYLE_PROPS = new Set([
+  "width",
+  "minWidth",
+  "maxWidth",
+  "height",
+  "minHeight",
+  "maxHeight",
+  "overflow",
+  "overflowX",
+  "overflowY",
+  "display",
+  "margin",
+]);
+
+function parseSafeSvgStyle(rawStyle: string, isRootSvg = false): React.CSSProperties | undefined {
   const out: Record<string, string> = {};
   for (const decl of rawStyle.split(";")) {
     const idx = decl.indexOf(":");
@@ -168,9 +182,22 @@ function parseSafeSvgStyle(rawStyle: string): React.CSSProperties | undefined {
     const val = decl.slice(idx + 1).trim();
     if (!val || /url\s*\(|expression\s*\(|javascript:/i.test(val)) continue;
     const reactProp = SVG_ATTR_TO_REACT[prop] ?? prop;
+    if (isRootSvg && ROOT_SVG_DISALLOWED_STYLE_PROPS.has(reactProp)) continue;
     if (ALLOWED_SVG_ATTRS.has(reactProp)) out[reactProp] = val;
   }
   return Object.keys(out).length ? (out as React.CSSProperties) : undefined;
+}
+
+function stripClippingClasses(className: string): string {
+  return className
+    .split(/\s+/)
+    .filter((token) => {
+      if (!token) return false;
+      if (/^(?:overflow-hidden|overflow-clip|overflow-x-hidden|overflow-y-hidden)$/.test(token)) return false;
+      if (/^(?:max-h-|h-)/.test(token)) return false;
+      return true;
+    })
+    .join(" ");
 }
 
 function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.ReactNode {
@@ -183,13 +210,17 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
   if (!tag) return null;
 
   const props: Record<string, unknown> = { key };
+  let rootInlineStyle: React.CSSProperties | undefined;
   for (let i = 0; i < el.attributes.length; i++) {
     const attr = el.attributes[i]!;
     const lowerName = attr.name.toLowerCase();
     if (lowerName.startsWith("on")) continue;
     if (lowerName === "style") {
-      const styleObj = parseSafeSvgStyle(attr.value);
-      if (styleObj) props["style"] = styleObj;
+      const styleObj = parseSafeSvgStyle(attr.value, isRootSvg);
+      if (styleObj) {
+        if (isRootSvg) rootInlineStyle = styleObj;
+        else props["style"] = styleObj;
+      }
       continue;
     }
     const reactName = SVG_ATTR_TO_REACT[lowerName] ?? attr.name;
@@ -201,9 +232,20 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
   }
 
   if (isRootSvg) {
-    props["className"] = "h-auto max-h-full w-auto max-w-full block";
+    props["className"] = "question-figure-svg block w-full max-w-[240px] h-auto max-h-none overflow-visible mx-auto my-1.5";
     props["role"] = "img";
-    if (!props["preserveAspectRatio"]) props["preserveAspectRatio"] = "xMidYMid meet";
+    props["preserveAspectRatio"] = "xMidYMid meet";
+    props["overflow"] = "visible";
+    props["style"] = {
+      ...(rootInlineStyle ?? {}),
+      display: "block",
+      margin: "6px auto",
+      width: "100%",
+      maxWidth: "240px",
+      height: "auto",
+      maxHeight: "none",
+      overflow: "visible",
+    };
   }
 
   const children: React.ReactNode[] = [];
@@ -241,6 +283,7 @@ function buildSafeSvgElement(cleanSvg: string, alt: string): React.ReactNode | n
 /**
  * Renders a question's diagram cleanly:
  * 1. Whenever `figure_svg` is non-empty and valid, ALWAYS renders inline sanitized SVG
+ *    inside an unclipped container with proportional `xMidYMid meet` scaling,
  *    and NEVER renders an `<img>` element for `diagram_data_url` / `image_url`.
  * 2. When `figure_svg` is absent, falls back to `diagram_data_url` / `image_url`
  *    with an `onError` handler that hides broken images cleanly instead of showing a broken icon.
@@ -250,7 +293,7 @@ export function QuestionFigure({
   diagramDataUrl,
   imageUrl,
   alt = "Question diagram",
-  className = "max-h-64 w-full rounded-md border border-border bg-white object-contain p-2",
+  className = "w-full rounded-md border border-border bg-white object-contain",
   loading = "lazy",
   referrerPolicy,
   onBroken,
@@ -266,9 +309,19 @@ export function QuestionFigure({
   // Rule 1: If figure_svg is present, ALWAYS render figure_svg and never render fallback <img>.
   if (normalizedSvg) {
     if (!inlineSvgNode) return null;
+    const safeContainerClass = stripClippingClasses(className);
     return (
       <div
-        className={`flex items-center justify-center overflow-hidden ${className}`}
+        className={`question-figure-svg-wrap flex items-center justify-center overflow-visible ${safeContainerClass}`}
+        style={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "auto",
+          maxHeight: "none",
+          overflow: "visible",
+          padding: "8px 4px",
+        }}
         data-figure-source="svg"
       >
         {inlineSvgNode}

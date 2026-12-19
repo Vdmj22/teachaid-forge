@@ -2911,7 +2911,7 @@ const QuestionCard = memo(function QuestionCard({
           figureSvg={item.figureSvg}
           diagramDataUrl={item.diagramDataUrl}
           alt={item.figureDescription || "Generated question diagram"}
-          className="mt-3 max-h-64 w-full rounded-md border border-border bg-white object-contain p-2"
+          className="mt-3 w-full rounded-md border border-border bg-white object-contain"
         />
       ) : item.hasDiagram ? (
         <div className="mt-3 flex h-24 items-center justify-center gap-2 rounded-md border border-border bg-muted/30 text-xs text-muted-foreground">

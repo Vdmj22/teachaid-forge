@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { extractCompactAnswer } from "./answer-key-policy";
 import { DocxInput } from "./export-docx.schema";
 import { latexToUnicode, replaceBareLatex } from "./latex-unicode";
 
@@ -56,11 +57,11 @@ function imageDimensions(bytes: Uint8Array, type: "png" | "jpg"): { width: numbe
   if (w > 0 && h > 0) {
     const scale = Math.min(MAX_W / w, MAX_H / h, 1);
     return {
-      width: Math.max(80, Math.round(w * scale)),
-      height: Math.max(60, Math.round(h * scale)),
+      width: Math.max(24, Math.round(w * scale)),
+      height: Math.max(24, Math.round(h * scale)),
     };
   }
-  return { width: 280, height: 180 };
+  return { width: 240, height: 180 };
 }
 
 /** Builds the board-style Word file (fixed borderless 3-column grid with native OMML math). */
@@ -376,6 +377,7 @@ export async function buildDocx(data: DocxData) {
           body.push(
             new Paragraph({
               alignment: AlignmentType.CENTER,
+              keepLines: true,
               spacing: { before: 60, after: 60 },
               children: [new ImageRun({ data: binary, transformation: dims, type: imgType })],
             }),
@@ -466,10 +468,87 @@ export async function buildDocx(data: DocxData) {
     rows,
   });
 
-  const end = [
+  const end: (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] = [
     new Paragraph({ spacing: { before: 140 }, children: [] }),
     center(data.footerText || "————————  END OF PAPER  ————————", Math.max(18, size - 2), false, 0, "555555"),
   ];
+
+  // Compact "Answer Key" block on the final page (Q# + final answer only — no step-by-step solutions).
+  if (!data.answerKey && data.includeAnswerKeyAtEnd) {
+    const flatAnswers = data.sections.flatMap((sec) =>
+      sec.questions.map((q) => ({
+        number: q.number,
+        answer:
+          (q.compactAnswer || "").trim() ||
+          extractCompactAnswer({ answer: q.answer ?? "", options: [], solution: q.solution ?? "" }),
+      })),
+    );
+    if (flatAnswers.length > 0) {
+      const longest = Math.max(0, ...flatAnswers.map((a) => a.answer.length));
+      const cols = longest <= 18 ? 4 : longest <= 38 ? 3 : 2;
+      const colW = Math.floor(width / cols);
+      const keySize = Math.max(18, size - 2);
+      const subtleBorder = { style: BorderStyle.SINGLE, size: 2, color: "D4D4D8" };
+      const keyCellBorders = {
+        top: subtleBorder,
+        bottom: subtleBorder,
+        left: subtleBorder,
+        right: subtleBorder,
+      };
+      const keyRows: InstanceType<typeof TableRow>[] = [];
+      for (let i = 0; i < flatAnswers.length; i += cols) {
+        const rowCells: InstanceType<typeof TableCell>[] = [];
+        for (let c = 0; c < cols; c++) {
+          const item = flatAnswers[i + c];
+          rowCells.push(
+            new TableCell({
+              width: { size: colW, type: WidthType.DXA },
+              borders: keyCellBorders,
+              margins: { top: 45, bottom: 45, left: 80, right: 80 },
+              children: [
+                new Paragraph({
+                  spacing: { before: 0, after: 0, line: 240 },
+                  children: item
+                    ? [
+                        makeRun(`${item.number}. `, { bold: true, size: keySize }),
+                        ...richChildren(item.answer, { size: keySize }),
+                      ]
+                    : [makeRun("", { size: keySize })],
+                }),
+              ],
+            }),
+          );
+        }
+        keyRows.push(new TableRow({ cantSplit: true, children: rowCells }));
+      }
+
+      end.push(
+        new Paragraph({
+          pageBreakBefore: true,
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 40, after: 120 },
+          border: {
+            bottom: { style: BorderStyle.SINGLE, size: 6, color: "222222", space: 4 },
+          },
+          children: [makeRun("ANSWER KEY", { bold: true, size: size + 2 })],
+        }),
+        new Table({
+          width: { size: colW * cols, type: WidthType.DXA },
+          columnWidths: Array.from({ length: cols }, () => colW),
+          layout: TableLayoutType.FIXED,
+          borders: {
+            top: subtleBorder,
+            bottom: subtleBorder,
+            left: subtleBorder,
+            right: subtleBorder,
+            insideHorizontal: subtleBorder,
+            insideVertical: subtleBorder,
+          },
+          rows: keyRows,
+        }),
+      );
+    }
+  }
 
   const footers = data.showPageNumbers
     ? {

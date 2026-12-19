@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeImageDataUrl, sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
+import { normalizeFigureSvg, sanitizeImageDataUrl, sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
 
 describe("sanitizeSvg", () => {
   it("strips script tags, foreignObject, and embedded objects", () => {
@@ -37,6 +37,28 @@ describe("sanitizeSvg", () => {
     const decoded = Buffer.from(url.split(",")[1]!, "base64").toString("utf8");
     expect(decoded).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(decoded).toContain("θ = 90°");
+  });
+
+  it("strips inline max-height: 145px !important, rigid dimensions, and overflow: hidden while keeping xMidYMid meet", () => {
+    const stored =
+      '<svg viewBox="0 0 280 260" width="280" height="145" overflow="hidden" preserveAspectRatio="none" style="max-height: 145px !important; height: 145px; overflow: hidden; stroke-linecap: round;"><circle cx="140" cy="130" r="110"/></svg>';
+    const normalized = normalizeFigureSvg(stored);
+    expect(normalized).toBeTruthy();
+    expect(normalized).not.toMatch(/max-height/i);
+    expect(normalized).not.toMatch(/145px/i);
+    expect(normalized).not.toMatch(/overflow\s*=\s*["']?hidden/i);
+    expect(normalized).not.toMatch(/\s(?:width|height)\s*=/i);
+    expect(normalized).toContain('viewBox="0 0 280 260"');
+    expect(normalized).toContain('preserveAspectRatio="xMidYMid meet"');
+    expect(normalized).toContain('overflow="visible"');
+    expect(normalized).toContain("stroke-linecap: round");
+
+    const dataUrl = svgToDataUrl(stored);
+    const decoded = Buffer.from(dataUrl.split(",")[1]!, "base64").toString("utf8");
+    expect(decoded).toContain('width="280"');
+    expect(decoded).toContain('height="260"');
+    expect(decoded).toContain('preserveAspectRatio="xMidYMid meet"');
+    expect(decoded).toContain('overflow="visible"');
   });
 });
 

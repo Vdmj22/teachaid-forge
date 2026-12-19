@@ -347,7 +347,7 @@ export function ImportFigFileModal({ questions, onClose }: ImportFigFileModalPro
                               <QuestionFigure
                                 figureSvg={row.sanitizedSvg}
                                 alt={`SVG preview for ${row.rawCode}`}
-                                className="h-14 w-24 rounded border border-border bg-white p-1"
+                                className="w-36 rounded border border-border bg-white"
                               />
                             ) : (
                               <span className="text-[11px] italic text-muted-foreground">—</span>

@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { normaliseAnswerKeyPolicy, type AnswerKeyPolicy } from "./answer-key-policy";
 import { notifyLogin } from "./login-alert.functions";
 import { PARENT_DEFAULT_SIGNATURE, type ParentProfile } from "./parent-portal";
 import { setCloudSchool } from "./store";
+import { readLocalAnswerKeyPolicy, readLocalStudentPinHash } from "./student-worksheets";
 import { setChapterSchool } from "./syllabus";
 
 export type SchoolRole = "admin" | "teacher" | "parent";
@@ -11,7 +13,13 @@ export type SchoolRole = "admin" | "teacher" | "parent";
 export interface SchoolSession {
   ready: boolean;
   user: User | null;
-  school: { id: string; name: string; joinCode: string; logoDataUrl?: string | null } | null;
+  school: {
+    id: string;
+    name: string;
+    joinCode: string;
+    logoDataUrl?: string | null;
+    answerKeyPolicy: AnswerKeyPolicy;
+  } | null;
   role: SchoolRole | null;
   perms: Perms;
   parentProfile: ParentProfile | null;
@@ -49,6 +57,14 @@ export function refreshSchool(): Promise<void> {
 }
 
 async function fetchMemberRow(userId: string) {
+  const fullWithPolicy = await supabase
+    .from("school_members")
+    .select(
+      "role, status, school_id, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used, student_pin_hash, schools(id, name, join_code, logo_data_url, answer_key_policy)",
+    )
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!fullWithPolicy.error) return fullWithPolicy.data;
   const fullQuery = await supabase
     .from("school_members")
     .select("role, status, school_id, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used, schools(id, name, join_code, logo_data_url)")
@@ -165,12 +181,27 @@ async function runRefreshSchool() {
     }
     if (epoch !== refreshEpoch) return;
 
-    const s = member?.schools as { id: string; name: string; join_code?: string; logo_data_url?: string | null } | null | undefined;
+    const s = member?.schools as {
+      id: string;
+      name: string;
+      join_code?: string;
+      logo_data_url?: string | null;
+      answer_key_policy?: string | null;
+    } | null | undefined;
     const active = !!member && member.status === "active";
     const request = member && !active
       ? { status: (member.status === "rejected" ? "rejected" : "pending") as "pending" | "rejected", schoolName: s?.name ?? "your school", role: member.role as SchoolRole, subjects: member.subjects ?? [] }
       : null;
-    const school = s && active ? { id: s.id, name: s.name, joinCode: s.join_code ?? "", logoDataUrl: s.logo_data_url ?? null } : null;
+    const policyRaw = s?.answer_key_policy ?? (s?.id ? readLocalAnswerKeyPolicy(s.id) : null);
+    const school = s && active
+      ? {
+          id: s.id,
+          name: s.name,
+          joinCode: s.join_code ?? "",
+          logoDataUrl: s.logo_data_url ?? null,
+          answerKeyPolicy: normaliseAnswerKeyPolicy(policyRaw),
+        }
+      : null;
     const role = school ? (member!.role as SchoolRole) : null;
     const extended = member as {
       assigned_class?: string;
@@ -178,7 +209,12 @@ async function runRefreshSchool() {
       child_name?: string;
       signed_by?: string;
       exclude_teacher_used?: boolean;
+      student_pin_hash?: string | null;
     } | null;
+    const pinHash =
+      extended?.student_pin_hash !== undefined
+        ? extended.student_pin_hash
+        : readLocalStudentPinHash(user.id);
     const parentProfile: ParentProfile | null =
       role === "parent"
         ? {
@@ -187,6 +223,7 @@ async function runRefreshSchool() {
             assignedBoard: extended?.assigned_board ?? "",
             signedBy: extended?.signed_by || PARENT_DEFAULT_SIGNATURE,
             excludeTeacherUsed: extended?.exclude_teacher_used ?? true,
+            studentPinHash: pinHash ?? null,
           }
         : null;
     const perms: Perms =

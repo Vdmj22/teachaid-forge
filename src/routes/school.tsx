@@ -6,12 +6,25 @@ import { supabase } from "@/integrations/supabase/client";
 import { AppShell, PageSkeleton } from "@/components/AppShell";
 import { BankInsightsPanel } from "@/components/BankInsightsPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { StudentWorksheetsReviewCard } from "@/components/StudentWorksheetsReviewCard";
 import { TelegramSessionsCard } from "@/components/TelegramSessionsCard";
+import {
+  ANSWER_KEY_POLICY_OPTIONS,
+  type AnswerKeyPolicy,
+} from "@/lib/answer-key-policy";
 import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import { createParentAccount } from "@/lib/parent-accounts.functions";
 import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
 import { refreshSchool, useSchool } from "@/lib/school";
 import { getLocalQuestions, importLocalToSchool } from "@/lib/store";
+import {
+  hashStudentPin,
+  isValidStudentPin,
+  listStudentWorksheets,
+  readLocalStudentPinHash,
+  writeLocalAnswerKeyPolicy,
+  writeLocalStudentPinHash,
+} from "@/lib/student-worksheets";
 import {
   connectTelegramWebhook,
   getTelegramBotStatus,
@@ -49,6 +62,24 @@ function SchoolPage() {
           <h1 className="font-display text-2xl font-bold">School accounts</h1>
           <p className="my-3 text-sm text-muted-foreground">Sign in to create or join your school's shared question bank.</p>
           <Link to="/auth" className={btn}>Sign in</Link>
+        </div>
+      </AppShell>
+    );
+  if (school && role === "teacher")
+    return (
+      <AppShell>
+        <div className="mx-auto max-w-4xl space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 shadow-paper">
+            <div>
+              <h1 className="font-display text-2xl font-bold">{school.name}</h1>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                Teacher · Review pending student practice worksheets and manage your account password.
+              </p>
+            </div>
+            <Link to="/designer" className={btn}>Open Paper Designer</Link>
+          </div>
+          <StudentWorksheetsReviewCard schoolId={school.id} reviewerUserId={user.id} />
+          <PasswordCard email={user.email ?? ""} />
         </div>
       </AppShell>
     );
@@ -120,6 +151,7 @@ type Member = {
   child_name?: string;
   signed_by?: string;
   exclude_teacher_used?: boolean;
+  student_pin_hash?: string | null;
 };
 type Invite = { id: string; email: string; role: "admin" | "teacher" | "parent" };
 type Role = "admin" | "teacher" | "parent";
@@ -127,7 +159,19 @@ type Report = { id: string; email: string; category: string; message: string; st
 
 type AdminTab = "overview" | "insights" | "staff" | "parents" | "integrations" | "reports";
 
-function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; joinCode: string; logoDataUrl?: string | null }; isAdmin: boolean }) {
+function SchoolAdmin({
+  school,
+  isAdmin,
+}: {
+  school: {
+    id: string;
+    name: string;
+    joinCode: string;
+    logoDataUrl?: string | null;
+    answerKeyPolicy: AnswerKeyPolicy;
+  };
+  isAdmin: boolean;
+}) {
   const { user } = useSchool();
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -135,16 +179,24 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
   const [inviteRole, setInviteRole] = useState<Role>("teacher");
   const [importing, setImporting] = useState(false);
   const [reports, setReports] = useState<Report[]>([]);
+  const [pendingWorksheetCount, setPendingWorksheetCount] = useState(0);
   const [pendingRemove, setPendingRemove] = useState<Member | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const localCount = getLocalQuestions().length;
 
   const load = useCallback(async () => {
-    const full = await supabase
+    const withPin = await supabase
       .from("school_members")
-      .select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used")
+      .select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used, student_pin_hash")
       .eq("school_id", school.id)
       .order("created_at");
+    const full = withPin.error
+      ? await supabase
+          .from("school_members")
+          .select("id, user_id, email, status, display_name, role, subjects, can_ingest, can_bank, can_slides, assigned_class, assigned_board, child_name, signed_by, exclude_teacher_used")
+          .eq("school_id", school.id)
+          .order("created_at")
+      : withPin;
     const m = full.error
       ? await supabase
           .from("school_members")
@@ -156,10 +208,10 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
     if (isAdmin) {
       const r = await supabase.from("school_reports").select("id, email, category, message, status, created_at").eq("school_id", school.id).order("created_at", { ascending: false });
       setReports((r.data ?? []) as Report[]);
-    }
-    if (isAdmin) {
       const i = await supabase.from("school_invites").select("id, email, role").eq("school_id", school.id);
       setInvites((i.data ?? []) as Invite[]);
+      const sw = await listStudentWorksheets({ schoolId: school.id });
+      setPendingWorksheetCount(sw.filter((row) => row.status === "pending_review").length);
     }
   }, [school.id, isAdmin]);
   useEffect(() => { void load(); }, [load]);
@@ -241,7 +293,12 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
     { id: "staff", label: "Teachers & Staff", count: pending.length > 0 ? pending.length : staffMembers.length, highlight: pending.length > 0 },
     ...(isAdmin
       ? [
-          { id: "parents" as const, label: "Parents & Students", count: parentMembers.length },
+          {
+            id: "parents" as const,
+            label: "Parents & Students",
+            count: pendingWorksheetCount > 0 ? pendingWorksheetCount : parentMembers.length,
+            highlight: pendingWorksheetCount > 0,
+          },
           { id: "integrations" as const, label: "Integrations" },
           { id: "reports" as const, label: "Reports", count: openReportCount, highlight: openReportCount > 0 },
         ]
@@ -331,6 +388,17 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
         </div>
       )}
 
+      {isAdmin && pendingWorksheetCount > 0 && activeTab !== "parents" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/70 bg-amber-50/70 px-5 py-3 text-sm text-amber-950 shadow-paper dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100">
+          <span>
+            <strong>{pendingWorksheetCount}</strong> student practice worksheet{pendingWorksheetCount === 1 ? "" : "s"} pending review.
+          </span>
+          <button type="button" onClick={() => setActiveTab("parents")} className={btn}>
+            Review worksheets
+          </button>
+        </div>
+      )}
+
       {activeTab === "overview" && (
         <div className="space-y-4">
           {localCount > 0 && (
@@ -338,6 +406,9 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
               <p className="text-sm">{localCount} questions are saved locally on this device. Copy them into {school.name}’s shared bank?</p>
               <button disabled={importing} onClick={doImport} className={btn}>{importing ? "Copying…" : "Import to school bank"}</button>
             </div>
+          )}
+          {isAdmin && (
+            <AnswerKeyPolicyCard schoolId={school.id} policy={school.answerKeyPolicy} />
           )}
           {isAdmin && <SchoolLogoCard schoolId={school.id} logoDataUrl={school.logoDataUrl ?? null} />}
           <PasswordCard email={user?.email ?? ""} />
@@ -467,6 +538,14 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
 
       {isAdmin && activeTab === "parents" && (
         <div className="space-y-4">
+          <StudentWorksheetsReviewCard
+            schoolId={school.id}
+            reviewerUserId={user?.id ?? ""}
+            parentLabels={Object.fromEntries(
+              parentMembers.map((m) => [m.user_id, m.email || m.display_name || "Parent"]),
+            )}
+            onPendingCountChange={setPendingWorksheetCount}
+          />
           <CreateParentCard schoolId={school.id} onCreated={() => void load()} />
           <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
             <h2 className="mb-3 font-display text-lg font-bold">Active Parent Accounts ({parentMembers.length})</h2>
@@ -568,6 +647,7 @@ function SchoolAdmin({ school, isAdmin }: { school: { id: string; name: string; 
                         />
                         <span>Exclude questions used by teachers/admin in saved papers (uncheck to allow full bank)</span>
                       </label>
+                      <ParentPinControl schoolId={school.id} member={m} onUpdated={() => void load()} />
                     </div>
                   </li>
                 ))}
@@ -1136,6 +1216,208 @@ function CreateParentCard({ schoolId, onCreated }: { schoolId: string; onCreated
             Copy credentials
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+function AnswerKeyPolicyCard({
+  schoolId,
+  policy,
+}: {
+  schoolId: string;
+  policy: AnswerKeyPolicy;
+}) {
+  const [selected, setSelected] = useState<AnswerKeyPolicy>(policy);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setSelected(policy);
+  }, [policy]);
+
+  async function save(next: AnswerKeyPolicy) {
+    setSelected(next);
+    setSaving(true);
+    try {
+      const { error } = await supabase
+        .from("schools")
+        .update({ answer_key_policy: next })
+        .eq("id", schoolId);
+      if (error) {
+        const msg = String(error.message ?? "").toLowerCase();
+        if (error.code === "42703" || error.code === "PGRST204" || msg.includes("answer_key_policy")) {
+          writeLocalAnswerKeyPolicy(schoolId, next);
+          await refreshSchool();
+          toast.success("Answer Key Visibility updated locally (apply migration 0017 to sync across devices).");
+          return;
+        }
+        throw error;
+      }
+      writeLocalAnswerKeyPolicy(schoolId, next);
+      await refreshSchool();
+      toast.success("Answer Key Visibility policy updated.");
+    } catch (err) {
+      setSelected(policy);
+      toast.error(err instanceof Error ? err.message : "Could not update Answer Key Visibility.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-lg font-bold">Answer Key Visibility</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Control who can toggle the compact final-page <strong>Answer Key</strong> on papers and practice worksheets.
+          </p>
+        </div>
+        {saving && <span className="text-xs text-muted-foreground">Saving…</span>}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Answer Key Visibility policy">
+        {ANSWER_KEY_POLICY_OPTIONS.map((opt) => {
+          const active = selected === opt.value;
+          return (
+            <label
+              key={opt.value}
+              className={`flex cursor-pointer flex-col gap-1 rounded-lg border p-3 text-xs transition-colors ${
+                active
+                  ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                  : "border-border bg-background hover:bg-muted/50"
+              }`}
+            >
+              <span className="flex items-center gap-2 font-semibold text-foreground">
+                <input
+                  type="radio"
+                  name="answer-key-policy"
+                  value={opt.value}
+                  checked={active}
+                  disabled={saving}
+                  onChange={() => void save(opt.value)}
+                />
+                {opt.label}
+              </span>
+              <span className="pl-5 text-[11px] leading-relaxed text-muted-foreground">
+                {opt.description}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ParentPinControl({
+  schoolId,
+  member,
+  onUpdated,
+}: {
+  schoolId: string;
+  member: Member;
+  onUpdated: () => void;
+}) {
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hasPin = Boolean(member.student_pin_hash ?? readLocalStudentPinHash(member.user_id));
+
+  async function savePin() {
+    if (!isValidStudentPin(pin)) {
+      toast.error("Student PIN must be exactly 4 digits.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const hash = await hashStudentPin(pin, `${schoolId}:${member.user_id}`);
+      const { error } = await supabase
+        .from("school_members")
+        .update({ student_pin_hash: hash })
+        .eq("id", member.id);
+      if (error) {
+        const msg = String(error.message ?? "").toLowerCase();
+        if (error.code === "42703" || error.code === "PGRST204" || msg.includes("student_pin_hash")) {
+          writeLocalStudentPinHash(member.user_id, hash);
+          setPin("");
+          toast.success("Student PIN saved locally (apply migration 0017 to sync across devices).");
+          onUpdated();
+          return;
+        }
+        throw error;
+      }
+      writeLocalStudentPinHash(member.user_id, hash);
+      setPin("");
+      toast.success("4-digit Student PIN updated.");
+      onUpdated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save Student PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearPin() {
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("school_members")
+        .update({ student_pin_hash: null })
+        .eq("id", member.id);
+      if (error) {
+        const msg = String(error.message ?? "").toLowerCase();
+        if (error.code === "42703" || error.code === "PGRST204" || msg.includes("student_pin_hash")) {
+          writeLocalStudentPinHash(member.user_id, null);
+          toast.success("Student PIN cleared locally.");
+          onUpdated();
+          return;
+        }
+        throw error;
+      }
+      writeLocalStudentPinHash(member.user_id, null);
+      toast.success("Student PIN cleared.");
+      onUpdated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not clear Student PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+      <span className="font-semibold">
+        Student PIN (optional):{" "}
+        <span className="font-normal text-muted-foreground">
+          {hasPin ? "PIN active" : "Not set"}
+        </span>
+      </span>
+      <input
+        type="password"
+        inputMode="numeric"
+        maxLength={4}
+        placeholder="4-digit PIN"
+        aria-label={`4-digit Student PIN for ${member.child_name || member.email || "student"}`}
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+        className="w-28 rounded-md border border-input bg-background px-2 py-1 text-xs"
+      />
+      <button
+        type="button"
+        disabled={busy || pin.length !== 4}
+        onClick={() => void savePin()}
+        className="rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
+      >
+        {hasPin ? "Change PIN" : "Set PIN"}
+      </button>
+      {hasPin && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void clearPin()}
+          className="text-xs text-destructive hover:underline disabled:opacity-50"
+        >
+          Clear PIN
+        </button>
       )}
     </div>
   );

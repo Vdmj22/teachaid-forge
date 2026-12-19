@@ -1333,7 +1333,7 @@ function SlideView({
           </div>
           {(slide.figureSvg?.trim() || (slide.diagramDataUrl && brokenDiagramSrc !== slide.diagramDataUrl)) ? (
             <div
-              className={`ml-auto flex max-h-[72%] w-2/5 self-start items-center justify-center rounded-2xl p-3 transition-all ${
+              className={`ml-auto flex h-auto w-2/5 self-start items-center justify-center overflow-visible rounded-2xl p-3 transition-all ${
                 appearance.isDark
                   ? "bg-white/95 shadow-lg"
                   : "border border-black/10 bg-white/92 shadow-sm"
@@ -1352,7 +1352,7 @@ function SlideView({
                 diagramDataUrl={slide.diagramDataUrl}
                 alt={slide.figureDescription || "Question diagram"}
                 referrerPolicy="no-referrer"
-                className="max-h-full w-full object-contain"
+                className="w-full object-contain"
                 onBroken={() => setBrokenDiagramSrc(slide.diagramDataUrl ?? null)}
               />
             </div>

@@ -119,6 +119,8 @@ export interface PaperConfig {
   allowMultiScope?: boolean | undefined;
   /** True when the teacher manually edited/locked custom General Instructions (disables auto-sync). */
   instructionsLocked?: boolean | undefined;
+  /** Appends a compact "Answer Key" block (Q# + final answer only, no solutions) on the final page. */
+  includeAnswerKeyAtEnd?: boolean | undefined;
   /** True once a worksheet has been generated. */
   isGenerated?: boolean | undefined;
   /** Persistent Teacher lock flag: true once the teacher has used their 1 post-save edit session. */

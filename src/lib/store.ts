@@ -75,6 +75,7 @@ const emptyWorksheet: WorksheetState = {
     footerText: "",
     allowMultiScope: false,
     instructionsLocked: false,
+    includeAnswerKeyAtEnd: true,
     isGenerated: false,
     postSaveEditUsed: false,
     hasUsedSingleEdit: false,

@@ -205,6 +205,30 @@
   background-color: rgba(255, 255, 255, 0.12);
 }
 
+/* Global SVG diagram normalization — prevent top/bottom/left/right clipping across cards, previews, slides, and print */
+.question-figure-svg-wrap,
+[data-figure-source="svg"] {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 8px 4px;
+}
+
+.question-figure-svg-wrap > svg,
+[data-figure-source="svg"] > svg,
+svg.question-figure-svg {
+  display: block;
+  margin: 6px auto;
+  width: 100%;
+  max-width: 240px;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
 @media print {
   .no-print,
   button,
@@ -264,11 +288,24 @@
     zoom: 1 !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
 
   .print-question {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .question-figure-svg-wrap,
+  [data-figure-source="svg"],
+  .question-figure-svg-wrap > svg,
+  [data-figure-source="svg"] > svg,
+  svg.question-figure-svg,
+  .print-question img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   .print-sheet h1,

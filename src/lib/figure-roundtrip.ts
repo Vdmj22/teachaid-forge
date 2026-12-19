@@ -79,9 +79,49 @@ function base64ToUtf8(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+const RESTRICTIVE_SVG_STYLE_PROPS = new Set([
+  "width",
+  "min-width",
+  "max-width",
+  "height",
+  "min-height",
+  "max-height",
+  "overflow",
+  "overflow-x",
+  "overflow-y",
+  "display",
+  "margin",
+]);
+
+function stripRestrictiveSvgRootStyle(rawStyle: string): string {
+  const kept: string[] = [];
+  for (const decl of rawStyle.split(";")) {
+    const idx = decl.indexOf(":");
+    if (idx === -1) continue;
+    const prop = decl.slice(0, idx).trim().toLowerCase();
+    const val = decl.slice(idx + 1).trim();
+    if (!prop || !val || RESTRICTIVE_SVG_STYLE_PROPS.has(prop)) continue;
+    kept.push(`${prop}: ${val}`);
+  }
+  return kept.join("; ");
+}
+
+function parseViewBoxDims(openTag: string): { width: number; height: number } | null {
+  const m = openTag.match(/\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const raw = (m?.[1] ?? m?.[2] ?? "").trim();
+  if (!raw) return null;
+  const parts = raw.split(/[\s,]+/).map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  const vbW = parts[2]!;
+  const vbH = parts[3]!;
+  if (vbW <= 0 || vbH <= 0) return null;
+  return { width: vbW, height: vbH };
+}
+
 /**
- * Extracts, sanitizes, and normalizes an inline `<svg>...</svg>` block with xmlns and
- * a responsive viewBox so figures render crisply at any size. Returns null if invalid.
+ * Extracts, sanitizes, and normalizes an inline `<svg>...</svg>` block with xmlns,
+ * a responsive viewBox, `preserveAspectRatio="xMidYMid meet"`, and unclipped overflow
+ * so figures render proportionally at any size without cropping. Returns null if invalid.
  */
 export function normalizeFigureSvg(rawSvg: string | null | undefined): string | null {
   if (!rawSvg) return null;
@@ -107,6 +147,25 @@ export function normalizeFigureSvg(rawSvg: string | null | undefined): string | 
     const h = hMatch ? Math.max(10, Number(hMatch[1])) : 300;
     openTag = openTag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${w} ${h}"`);
   }
+
+  // Strip rigid pixel width/height attributes on root <svg> so CSS scales viewBox cleanly
+  openTag = openTag
+    .replace(/\s+\b(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>/]+)/gi, "")
+    .replace(/\s+\boverflow\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>/]+)/gi, "")
+    .replace(/\s+\bpreserveAspectRatio\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>/]+)/gi, "");
+
+  // Strip inline sizing/clipping CSS (e.g. `max-height: 145px !important`, `overflow: hidden`) from root style="..."
+  openTag = openTag.replace(/\s+\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_m, dq, sq) => {
+    const kept = stripRestrictiveSvgRootStyle(String(dq ?? sq ?? ""));
+    return kept ? ` style="${kept}"` : "";
+  });
+
+  // Always enforce proportional scaling and visible overflow on the root <svg>
+  openTag = openTag.replace(
+    /\/?>$/,
+    (end) => ` preserveAspectRatio="xMidYMid meet" overflow="visible"${end}`,
+  );
+
   clean = openTag + clean.slice(openEnd + 1);
   // Escape bare ampersands (e.g. "A & B" inside <text>) so strict XML SVG parsers never break.
   clean = clean.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, "&amp;");
@@ -115,9 +174,23 @@ export function normalizeFigureSvg(rawSvg: string | null | undefined): string | 
 
 export function svgToDataUrl(svg: string) {
   const clean = normalizeFigureSvg(svg) ?? sanitizeSvg(svg.trim());
-  const withXmlns = /\bxmlns\s*=/i.test(clean)
+  let withXmlns = /\bxmlns\s*=/i.test(clean)
     ? clean
     : clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+
+  // Provide explicit intrinsic width/height matching viewBox aspect ratio for Image/Canvas rasterization (DOCX/PPTX)
+  const openEnd = withXmlns.indexOf(">");
+  if (openEnd !== -1) {
+    const openTag = withXmlns.slice(0, openEnd + 1);
+    const dims = parseViewBoxDims(openTag);
+    if (dims && !/\bwidth\s*=/i.test(openTag) && !/\bheight\s*=/i.test(openTag)) {
+      const sizedOpen = openTag.replace(
+        /\/?>$/,
+        (end) => ` width="${dims.width}" height="${dims.height}"${end}`,
+      );
+      withXmlns = sizedOpen + withXmlns.slice(openEnd + 1);
+    }
+  }
   return `data:image/svg+xml;base64,${utf8ToBase64(withXmlns)}`;
 }
 

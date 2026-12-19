@@ -19,6 +19,9 @@ export function LatexExportDialog({
   onClose,
 }: LatexExportDialogProps) {
   const [answerKey, setAnswerKey] = useState(initialAnswerKey);
+  const [includeAnswerKeyAtEnd, setIncludeAnswerKeyAtEnd] = useState(
+    Boolean(config.includeAnswerKeyAtEnd),
+  );
   const [includeFigurePlaceholders, setIncludeFigurePlaceholders] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -36,9 +39,10 @@ export function LatexExportDialog({
         config,
         sectionQuestions,
         answerKey,
+        includeAnswerKeyAtEnd,
         includeFigurePlaceholders,
       }),
-    [config, sectionQuestions, answerKey, includeFigurePlaceholders],
+    [config, sectionQuestions, answerKey, includeAnswerKeyAtEnd, includeFigurePlaceholders],
   );
 
   const lineCount = useMemo(() => source.split("\n").length, [source]);
@@ -122,15 +126,28 @@ export function LatexExportDialog({
             </button>
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={includeFigurePlaceholders}
-              onChange={(e) => setIncludeFigurePlaceholders(e.target.checked)}
-              className="rounded border-input"
-            />
-            Include figure placeholders
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            {!answerKey && (
+              <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={includeAnswerKeyAtEnd}
+                  onChange={(e) => setIncludeAnswerKeyAtEnd(e.target.checked)}
+                  className="rounded border-input"
+                />
+                Include Answer Key at end
+              </label>
+            )}
+            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={includeFigurePlaceholders}
+                onChange={(e) => setIncludeFigurePlaceholders(e.target.checked)}
+                className="rounded border-input"
+              />
+              Include figure placeholders
+            </label>
+          </div>
 
           <div className="flex items-center gap-2">
             <button

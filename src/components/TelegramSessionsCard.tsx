@@ -613,7 +613,7 @@ export function TelegramSessionsCard({ schoolId }: { schoolId: string }) {
                                     <QuestionFigure
                                       diagramDataUrl={q.diagram_data_url}
                                       alt="Diagram"
-                                      className="mt-2 max-h-36 rounded border border-border bg-white object-contain p-1"
+                                      className="mt-2 max-w-full rounded border border-border bg-white object-contain"
                                     />
                                   )}
                                   {(q.answer || q.solution) && (

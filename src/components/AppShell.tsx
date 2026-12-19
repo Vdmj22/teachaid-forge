@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       (n.to !== "/blueprint" || role !== "parent") &&
       (n.to !== "/ingest" || perms.canIngest) &&
       (n.to !== "/slides" || perms.canSlides) &&
-      (n.to !== "/school" || role === "admin" || (!!user && !school)),
+      (n.to !== "/school" || role === "admin" || role === "teacher" || (!!user && !school)),
   );
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-0 print:min-h-0 print:bg-white print:pb-0">

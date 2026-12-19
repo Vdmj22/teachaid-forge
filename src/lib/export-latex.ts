@@ -1,3 +1,4 @@
+import { buildCompactAnswerKeyEntries } from "./answer-key-policy";
 import { formatMcqOption } from "./qbank";
 import { SECTION_BANNER, SECTION_KEYS, SECTION_META, type PaperConfig, type Question, type SectionKey } from "./types";
 
@@ -5,6 +6,7 @@ export interface LatexPaperInput {
   config: PaperConfig;
   sectionQuestions: Record<SectionKey, Question[]>;
   answerKey?: boolean;
+  includeAnswerKeyAtEnd?: boolean;
   includeFigurePlaceholders?: boolean;
 }
 
@@ -297,8 +299,10 @@ export function buildPaperLatex({
   config,
   sectionQuestions,
   answerKey = false,
+  includeAnswerKeyAtEnd,
   includeFigurePlaceholders = true,
 }: LatexPaperInput): LatexPaperOutput {
+  const appendCompactKey = !answerKey && (includeAnswerKeyAtEnd ?? Boolean(config.includeAnswerKeyAtEnd));
   const showSections = config.showSections ?? true;
   const showMarks = config.showMarks ?? true;
   const showTime = config.showTime ?? true;
@@ -496,6 +500,37 @@ export function buildPaperLatex({
     }
 
     lines.push("\\end{enumerate}", "");
+  }
+
+  // Compact final-page "Answer Key" block (Q# + final answer only — strips step-by-step solutions)
+  if (appendCompactKey) {
+    const entries = buildCompactAnswerKeyEntries(sectionQuestions);
+    if (entries.length > 0) {
+      const longest = Math.max(0, ...entries.map((e) => e.answer.length));
+      const cols = longest <= 18 ? 4 : longest <= 38 ? 3 : 2;
+      const colSpec = Array.from({ length: cols }, () => "X").join(" | ");
+      const rows: string[] = [];
+      for (let i = 0; i < entries.length; i += cols) {
+        const cells = Array.from({ length: cols }, (_, c) => {
+          const item = entries[i + c];
+          return item ? `\\textbf{${item.number}.} ${formatLatexText(item.answer)}` : "";
+        });
+        rows.push(`  ${cells.join(" & ")} \\\\ \\hline`);
+      }
+      lines.push(
+        "\\newpage",
+        "\\begin{center}",
+        "  {\\large\\bfseries ANSWER KEY}",
+        "\\end{center}",
+        "\\vspace{6pt}",
+        "\\noindent",
+        `\\begin{tabularx}{\\linewidth}{| ${colSpec} |}`,
+        "  \\hline",
+        ...rows,
+        "\\end{tabularx}",
+        "",
+      );
+    }
   }
 
   lines.push("\\end{document}", "");
