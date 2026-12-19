@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeFigureSvg, sanitizeImageDataUrl, sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
+import { computeHighResRasterDimensions } from "./diagram";
+import { extractSvgFromDataUrl, normalizeFigureSvg, sanitizeImageDataUrl, sanitizeSvg, svgToDataUrl } from "./figure-roundtrip";
 
 describe("sanitizeSvg", () => {
   it("strips script tags, foreignObject, and embedded objects", () => {
@@ -83,5 +84,30 @@ describe("sanitizeImageDataUrl", () => {
 
     const huge = `data:image/png;base64,${"A".repeat(200)}`;
     expect(sanitizeImageDataUrl(huge, 50)).toBeNull();
+  });
+
+  it("extracts and normalizes SVG markup from base64 and plain SVG data URLs", () => {
+    const plainUrl = `data:image/svg+xml,${encodeURIComponent('<svg width="200" height="150" style="max-height:145px !important"><line x1="0" y1="0" x2="200" y2="150"/></svg>')}`;
+    const extractedPlain = extractSvgFromDataUrl(plainUrl);
+    expect(extractedPlain).toBeTruthy();
+    expect(extractedPlain).toContain('viewBox="0 0 200 150"');
+    expect(extractedPlain).not.toMatch(/max-height|145px/i);
+
+    const b64Url = svgToDataUrl('<svg viewBox="0 0 420 300"><rect width="420" height="300"/></svg>');
+    const extractedB64 = extractSvgFromDataUrl(b64Url);
+    expect(extractedB64).toBeTruthy();
+    expect(extractedB64).toContain('viewBox="0 0 420 300"');
+    expect(extractSvgFromDataUrl("data:image/png;base64,AAAA")).toBeNull();
+  });
+});
+
+describe("computeHighResRasterDimensions", () => {
+  it("scales SVG viewBox dimensions by at least 4x (300+ DPI) while maintaining exact aspect ratio", () => {
+    // 420x300 viewBox -> 1680x1200 px at 4x
+    expect(computeHighResRasterDimensions(420, 300)).toEqual({ width: 1680, height: 1200 });
+    // Small 100x80 viewBox -> scales up to minimum 1200px long edge (15x? no, 12x -> 1200x960)
+    expect(computeHighResRasterDimensions(100, 80)).toEqual({ width: 1200, height: 960 });
+    // Huge 1200x900 viewBox -> safely clamped to 3200px max side preserving 4:3 ratio
+    expect(computeHighResRasterDimensions(1200, 900)).toEqual({ width: 3200, height: 2400 });
   });
 });

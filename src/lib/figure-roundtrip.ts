@@ -172,6 +172,64 @@ export function normalizeFigureSvg(rawSvg: string | null | undefined): string | 
   return clean;
 }
 
+export function parseSvgViewBox(svg: string): { width: number; height: number } | null {
+  const openEnd = svg.indexOf(">");
+  if (openEnd === -1) return null;
+  const openTag = svg.slice(0, openEnd + 1);
+  return parseViewBoxDims(openTag);
+}
+
+/**
+ * Sets explicit `width` and `height` attributes on the root `<svg>` tag (e.g. matching viewBox
+ * or a high-DPI raster target size) while preserving `viewBox` and `preserveAspectRatio`.
+ */
+export function withSvgIntrinsicDimensions(svg: string, width: number, height: number): string {
+  const openEnd = svg.indexOf(">");
+  if (openEnd === -1) return svg;
+  let openTag = svg
+    .slice(0, openEnd + 1)
+    .replace(/\s+\b(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>/]+)/gi, "");
+  openTag = openTag.replace(
+    /\/?>$/,
+    (end) => ` width="${Math.max(1, Math.round(width))}" height="${Math.max(1, Math.round(height))}"${end}`,
+  );
+  return openTag + svg.slice(openEnd + 1);
+}
+
+/**
+ * Extracts, sanitizes, and normalizes inline SVG markup from a `data:image/svg+xml` URL.
+ * Returns null if the input is not an SVG data URL or contains no valid `<svg>`.
+ */
+export function extractSvgFromDataUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const url = rawUrl.trim();
+  if (!/^data:image\/svg\+xml/i.test(url)) return null;
+
+  const svgBase64 = url.match(/^data:image\/svg\+xml(?:;charset=[^;,]+)?;base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (svgBase64) {
+    try {
+      const cleanB64 = svgBase64[1]!.replace(/\s+/g, "");
+      if (Math.floor((cleanB64.replace(/=+$/, "").length * 3) / 4) > MAX_IMAGE_UPLOAD_BYTES) return null;
+      return normalizeFigureSvg(base64ToUtf8(cleanB64));
+    } catch {
+      return null;
+    }
+  }
+
+  const svgPlain = url.match(/^data:image\/svg\+xml(?:;charset=[^;,]+)?,([\s\S]+)$/i);
+  if (svgPlain) {
+    try {
+      const decoded = decodeURIComponent(svgPlain[1]!);
+      if (new TextEncoder().encode(decoded).length > MAX_IMAGE_UPLOAD_BYTES) return null;
+      return normalizeFigureSvg(decoded);
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export function svgToDataUrl(svg: string) {
   const clean = normalizeFigureSvg(svg) ?? sanitizeSvg(svg.trim());
   let withXmlns = /\bxmlns\s*=/i.test(clean)
@@ -179,17 +237,9 @@ export function svgToDataUrl(svg: string) {
     : clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
 
   // Provide explicit intrinsic width/height matching viewBox aspect ratio for Image/Canvas rasterization (DOCX/PPTX)
-  const openEnd = withXmlns.indexOf(">");
-  if (openEnd !== -1) {
-    const openTag = withXmlns.slice(0, openEnd + 1);
-    const dims = parseViewBoxDims(openTag);
-    if (dims && !/\bwidth\s*=/i.test(openTag) && !/\bheight\s*=/i.test(openTag)) {
-      const sizedOpen = openTag.replace(
-        /\/?>$/,
-        (end) => ` width="${dims.width}" height="${dims.height}"${end}`,
-      );
-      withXmlns = sizedOpen + withXmlns.slice(openEnd + 1);
-    }
+  const dims = parseSvgViewBox(withXmlns);
+  if (dims) {
+    withXmlns = withSvgIntrinsicDimensions(withXmlns, dims.width, dims.height);
   }
   return `data:image/svg+xml;base64,${utf8ToBase64(withXmlns)}`;
 }

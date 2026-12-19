@@ -1,9 +1,18 @@
 import { z } from "zod";
 import { extractCompactAnswer } from "./answer-key-policy";
 import { DocxInput } from "./export-docx.schema";
+import { extractSvgFromDataUrl, parseSvgViewBox, withSvgIntrinsicDimensions } from "./figure-roundtrip";
 import { latexToUnicode, replaceBareLatex } from "./latex-unicode";
 
 export type DocxData = z.infer<typeof DocxInput>;
+
+const DOC_MAX_IMG_W = 240;
+const DOC_MAX_IMG_H = 210;
+// Minimal valid 1x1 white PNG fallback used only if an SVG is supplied without a pre-rasterized PNG.
+const MINIMAL_WHITE_PNG = Uint8Array.from(
+  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"),
+  (c) => c.charCodeAt(0),
+);
 
 const MATH_SPLIT_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/g;
 
@@ -21,10 +30,10 @@ function normalizeLatexForOmml(src: string): string {
     .replace(/\\textstyle\b/g, "");
 }
 
-/** Read intrinsic PNG or JPEG dimensions so embedded figures preserve their true aspect ratio. */
+/** Read intrinsic PNG or JPEG dimensions so high-res raster figures downscale to crisp ~210-240px print size. */
 function imageDimensions(bytes: Uint8Array, type: "png" | "jpg"): { width: number; height: number } {
-  const MAX_W = 340;
-  const MAX_H = 210;
+  const MAX_W = DOC_MAX_IMG_W;
+  const MAX_H = DOC_MAX_IMG_H;
   let w = 0;
   let h = 0;
 
@@ -61,7 +70,17 @@ function imageDimensions(bytes: Uint8Array, type: "png" | "jpg"): { width: numbe
       height: Math.max(24, Math.round(h * scale)),
     };
   }
-  return { width: 240, height: 180 };
+  return { width: 220, height: 165 };
+}
+
+function svgDimensions(svg: string): { width: number; height: number } {
+  const vb = parseSvgViewBox(svg);
+  if (!vb) return { width: 220, height: 165 };
+  const scale = Math.min(DOC_MAX_IMG_W / vb.width, DOC_MAX_IMG_H / vb.height);
+  return {
+    width: Math.max(24, Math.round(vb.width * scale)),
+    height: Math.max(24, Math.round(vb.height * scale)),
+  };
 }
 
 /** Builds the board-style Word file (fixed borderless 3-column grid with native OMML math). */
@@ -368,21 +387,46 @@ export async function buildDocx(data: DocxData) {
         }
       });
 
-      if (q.diagramDataUrl) {
-        const match = q.diagramDataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/);
-        if (match?.[2]) {
-          const binary = Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0));
-          const imgType = match[1] === "png" ? "png" : "jpg";
-          const dims = imageDimensions(binary, imgType);
-          body.push(
-            new Paragraph({
-              alignment: AlignmentType.CENTER,
-              keepLines: true,
-              spacing: { before: 60, after: 60 },
-              children: [new ImageRun({ data: binary, transformation: dims, type: imgType })],
-            }),
-          );
-        }
+      const cleanSvg = extractSvgFromDataUrl(q.diagramSvgDataUrl);
+      const rasterMatch = q.diagramDataUrl?.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+      const rasterBytes = rasterMatch?.[2]
+        ? Uint8Array.from(atob(rasterMatch[2]), (c) => c.charCodeAt(0))
+        : null;
+      const rasterType: "png" | "jpg" = rasterMatch?.[1]?.toLowerCase() === "png" ? "png" : "jpg";
+
+      if (cleanSvg) {
+        const vb = parseSvgViewBox(cleanSvg);
+        const sizedSvg = vb ? withSvgIntrinsicDimensions(cleanSvg, vb.width, vb.height) : cleanSvg;
+        const svgBytes = new TextEncoder().encode(sizedSvg);
+        const dims = rasterBytes ? imageDimensions(rasterBytes, rasterType) : svgDimensions(sizedSvg);
+        body.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            keepLines: true,
+            spacing: { before: 60, after: 60 },
+            children: [
+              new ImageRun({
+                type: "svg",
+                data: svgBytes,
+                transformation: dims,
+                fallback: {
+                  type: rasterBytes ? rasterType : "png",
+                  data: rasterBytes ?? MINIMAL_WHITE_PNG,
+                },
+              }),
+            ],
+          }),
+        );
+      } else if (rasterBytes) {
+        const dims = imageDimensions(rasterBytes, rasterType);
+        body.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            keepLines: true,
+            spacing: { before: 60, after: 60 },
+            children: [new ImageRun({ data: rasterBytes, transformation: dims, type: rasterType })],
+          }),
+        );
       }
 
       if (data.answerKey) {

@@ -1,6 +1,8 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { DocxInput } from "./export-docx.schema";
 import { buildDocx } from "./export-docx.server";
+import { svgToDataUrl } from "./figure-roundtrip";
 import { mixedToPlain } from "./latex-unicode";
 
 describe("word export", () => {
@@ -44,6 +46,43 @@ describe("word export", () => {
     expect(key.fileName).toBe("Limits and Derivatives - Answer Key.docx");
     expect(Buffer.from(qp.base64, "base64").subarray(0, 2).toString()).toBe("PK");
     expect(Buffer.from(key.base64, "base64").subarray(0, 2).toString()).toBe("PK");
+  });
+
+  it("embeds native vector SVG alongside PNG fallback at compact A4 layout dimensions", async () => {
+    const svgUrl = svgToDataUrl(
+      '<svg viewBox="0 0 420 300"><circle cx="210" cy="150" r="110" fill="none" stroke="#111" stroke-width="2"/><text x="210" y="150">O</text></svg>',
+    );
+    // Valid 1x1 PNG representing pre-rasterized fallback payload
+    const pngFallback =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
+
+    const parsed = DocxInput.parse({
+      title: "Geometry Test",
+      school: "Mathematics by Ved Sir",
+      instructions: "Attempt all questions.",
+      sections: [
+        {
+          heading: "SECTION A",
+          questions: [
+            {
+              number: 1,
+              content: "Find the radius of the circle.",
+              marks: 2,
+              diagramDataUrl: pngFallback,
+              diagramSvgDataUrl: svgUrl,
+            },
+          ],
+        },
+      ],
+    });
+
+    const out = await buildDocx(parsed);
+    const zip = await JSZip.loadAsync(Buffer.from(out.base64, "base64"));
+    const fileNames = Object.keys(zip.files);
+    expect(fileNames.some((f) => f.startsWith("word/media/") && f.endsWith(".svg"))).toBe(true);
+    expect(fileNames.some((f) => f.startsWith("word/media/") && f.endsWith(".png"))).toBe(true);
+    const docXml = (await zip.file("word/document.xml")?.async("string")) ?? "";
+    expect(docXml).toContain("svgBlip");
   });
 
   it("cleans bare LaTeX commands outside math delimiters", () => {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { normalizeFigureSvg } from "@/lib/figure-roundtrip";
+import { extractSvgFromDataUrl, normalizeFigureSvg } from "@/lib/figure-roundtrip";
 
 interface QuestionFigureProps {
   figureSvg?: string | null | undefined;
@@ -300,7 +300,10 @@ export function QuestionFigure({
 }: QuestionFigureProps) {
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
 
-  const normalizedSvg = useMemo(() => normalizeFigureSvg(figureSvg), [figureSvg]);
+  const normalizedSvg = useMemo(
+    () => normalizeFigureSvg(figureSvg) ?? extractSvgFromDataUrl(diagramDataUrl),
+    [figureSvg, diagramDataUrl],
+  );
   const inlineSvgNode = useMemo(
     () => (normalizedSvg ? buildSafeSvgElement(normalizedSvg, alt) : null),
     [normalizedSvg, alt],

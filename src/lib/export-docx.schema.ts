@@ -33,6 +33,7 @@ export const DocxInput = z.object({
               content: z.string().max(25_000),
               marks: z.number().min(0).max(1_000),
               diagramDataUrl: z.string().max(6_000_000).optional(),
+              diagramSvgDataUrl: z.string().max(2_000_000).optional(),
               answer: z.string().max(5_000).optional().default(""),
               compactAnswer: z.string().max(500).optional().default(""),
               solution: z.string().max(25_000).optional().default(""),

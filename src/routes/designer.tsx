@@ -869,11 +869,15 @@ function DesignerPage() {
           const withYear =
             worksheet.config.showYearTag && q.year ? [q.content, ...optLines, `[${q.year}]`] : [q.content, ...optLines];
           const resolvedFigure = resolveQuestionFigureUrl(q);
+          const diagramSvgDataUrl = resolvedFigure?.startsWith("data:image/svg+xml")
+            ? (sanitizeImageDataUrl(resolvedFigure)?.dataUrl ?? resolvedFigure)
+            : undefined;
           return {
             number,
             content: withYear.join("\n"),
             marks: q.marks,
             diagramDataUrl: resolvedFigure,
+            ...(diagramSvgDataUrl ? { diagramSvgDataUrl } : {}),
             answer: q.answer ?? "",
             compactAnswer: extractCompactAnswer(q),
             solution: q.solution ?? "",
@@ -952,7 +956,12 @@ function DesignerPage() {
           const orig = flatQs[flatIdx++];
           const latestQuestion = orig ? (latestById.get(orig.id) ?? orig) : undefined;
           const latestDiagram = latestQuestion ? resolveQuestionFigureUrl(latestQuestion) : q.diagramDataUrl;
-          if (latestDiagram) q.diagramDataUrl = await toPngDataUrl(latestDiagram);
+          if (latestDiagram) {
+            if (latestDiagram.startsWith("data:image/svg+xml")) {
+              q.diagramSvgDataUrl = sanitizeImageDataUrl(latestDiagram)?.dataUrl ?? latestDiagram;
+            }
+            q.diagramDataUrl = await toPngDataUrl(latestDiagram);
+          }
         }
       }
       const { fileName, base64 } = await runDocx({ data: payload });

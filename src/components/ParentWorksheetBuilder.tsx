@@ -29,7 +29,7 @@ import {
 } from "@/lib/answer-key-policy";
 import { toPngDataUrl } from "@/lib/diagram";
 import { exportDocx } from "@/lib/export.functions";
-import { resolveQuestionFigureUrl } from "@/lib/figure-roundtrip";
+import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import {
   bucketParentQuestions,
   buildParentWorksheetConfig,
@@ -600,6 +600,9 @@ export function ParentWorksheetBuilder() {
             generated.sections[k].map(async (orig) => {
               const q = latestById.get(orig.id) ?? orig;
               const resolvedFigure = resolveQuestionFigureUrl(q);
+              const diagramSvgDataUrl = resolvedFigure?.startsWith("data:image/svg+xml")
+                ? (sanitizeImageDataUrl(resolvedFigure)?.dataUrl ?? resolvedFigure)
+                : undefined;
               const diagramDataUrl = resolvedFigure ? await toPngDataUrl(resolvedFigure) : undefined;
               const formattedOpts = q.options.map((o, i) => formatMcqOption(o, i));
               const longestOpt = Math.max(0, ...formattedOpts.map((o) => o.length));
@@ -613,6 +616,7 @@ export function ParentWorksheetBuilder() {
                 content: [q.content, ...optLines].join("\n"),
                 marks: q.marks,
                 ...(diagramDataUrl ? { diagramDataUrl } : {}),
+                ...(diagramSvgDataUrl ? { diagramSvgDataUrl } : {}),
                 answer: allowAnswerKey ? q.answer ?? "" : "",
                 compactAnswer: allowAnswerKey ? extractCompactAnswer(q) : "",
                 solution: allowAnswerKey ? q.solution ?? "" : "",
