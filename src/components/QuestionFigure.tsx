@@ -173,6 +173,18 @@ const ROOT_SVG_DISALLOWED_STYLE_PROPS = new Set([
   "margin",
 ]);
 
+function normalizeSvgFontSizeValue(raw: string, isItalic: boolean): string {
+  const m = raw.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(px|pt)?$/i);
+  if (!m) return raw;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return raw;
+  const unit = (m[2]?.toLowerCase() ?? "") as "" | "px" | "pt";
+  const px = unit === "pt" ? num * (4 / 3) : num;
+  if (px >= 11.5) return raw;
+  const target = isItalic ? 12.5 : 12;
+  return unit === "px" || unit === "pt" ? `${target}px` : String(target);
+}
+
 function parseSafeSvgStyle(rawStyle: string, isRootSvg = false): React.CSSProperties | undefined {
   const out: Record<string, string> = {};
   for (const decl of rawStyle.split(";")) {
@@ -200,7 +212,12 @@ function stripClippingClasses(className: string): string {
     .join(" ");
 }
 
-function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.ReactNode {
+function domNodeToReact(
+  node: ChildNode,
+  key: string,
+  isRootSvg = false,
+  inheritedItalic = false,
+): React.ReactNode {
   if (node.nodeType === 3) {
     return node.textContent;
   }
@@ -211,6 +228,7 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
 
   const props: Record<string, unknown> = { key };
   let rootInlineStyle: React.CSSProperties | undefined;
+  let inlineStyleObj: Record<string, string> | undefined;
   for (let i = 0; i < el.attributes.length; i++) {
     const attr = el.attributes[i]!;
     const lowerName = attr.name.toLowerCase();
@@ -219,7 +237,10 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
       const styleObj = parseSafeSvgStyle(attr.value, isRootSvg);
       if (styleObj) {
         if (isRootSvg) rootInlineStyle = styleObj;
-        else props["style"] = styleObj;
+        else {
+          inlineStyleObj = { ...(styleObj as Record<string, string>) };
+          props["style"] = inlineStyleObj;
+        }
       }
       continue;
     }
@@ -231,8 +252,25 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
     props[reactName] = attr.value;
   }
 
+  const fontStyleRaw = String(inlineStyleObj?.["fontStyle"] ?? props["fontStyle"] ?? "").trim().toLowerCase();
+  const isItalic =
+    fontStyleRaw === "italic" || fontStyleRaw === "oblique"
+      ? true
+      : fontStyleRaw === "normal"
+        ? false
+        : inheritedItalic;
+
+  if (!isRootSvg && (tag === "g" || tag === "text" || tag === "tspan")) {
+    if (typeof props["fontSize"] === "string") {
+      props["fontSize"] = normalizeSvgFontSizeValue(props["fontSize"], isItalic);
+    }
+    if (inlineStyleObj && typeof inlineStyleObj["fontSize"] === "string") {
+      inlineStyleObj["fontSize"] = normalizeSvgFontSizeValue(inlineStyleObj["fontSize"], isItalic);
+    }
+  }
+
   if (isRootSvg) {
-    props["className"] = "question-figure-svg block w-full max-w-[340px] h-auto max-h-none overflow-visible mx-auto my-2";
+    props["className"] = "question-figure-svg block w-full max-w-[300px] h-auto max-h-none overflow-visible mx-auto my-2";
     props["role"] = "img";
     props["preserveAspectRatio"] = "xMidYMid meet";
     props["overflow"] = "visible";
@@ -249,7 +287,7 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
 
   const children: React.ReactNode[] = [];
   for (let i = 0; i < el.childNodes.length; i++) {
-    const child = domNodeToReact(el.childNodes[i]!, `${key}-${i}`, false);
+    const child = domNodeToReact(el.childNodes[i]!, `${key}-${i}`, false, isItalic);
     if (child !== null && child !== undefined) children.push(child);
   }
   return React.createElement(tag, props, ...children);
@@ -322,7 +360,7 @@ export function QuestionFigure({
           height: "auto",
           maxHeight: "none",
           overflow: "visible",
-          padding: "8px 4px",
+          padding: "2px 4px",
         }}
         data-figure-source="svg"
       >

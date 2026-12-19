@@ -61,6 +61,24 @@ describe("sanitizeSvg", () => {
     expect(decoded).toContain('preserveAspectRatio="xMidYMid meet"');
     expect(decoded).toContain('overflow="visible"');
   });
+
+  it("scales up tiny SVG text font sizes (< 11.5px) to 12px and 12.5px for italic labels", () => {
+    const smallLabelSvg =
+      '<svg viewBox="0 0 420 300">' +
+      '<text x="40" y="200" font-size="9px">x = -3</text>' +
+      '<text x="120" y="200" font-size="10.5">x = 3</text>' +
+      '<text x="200" y="80" font-size="10" font-style="italic">f(x)</text>' +
+      '<text x="240" y="80" style="font-style: italic; font-size: 9.5px">y = sin x</text>' +
+      '<text x="280" y="80" font-size="15px">Title</text>' +
+      "</svg>";
+    const normalized = normalizeFigureSvg(smallLabelSvg)!;
+    expect(normalized).toContain('font-size="12px">x = -3</text>');
+    expect(normalized).toContain('font-size="12">x = 3</text>');
+    expect(normalized).toContain('font-size="12.5" font-style="italic">f(x)</text>');
+    expect(normalized).toContain("font-size: 12.5px");
+    expect(normalized).toContain('font-size="15px">Title</text>');
+    expect(normalized).toContain('preserveAspectRatio="xMidYMid meet"');
+  });
 });
 
 describe("sanitizeImageDataUrl", () => {

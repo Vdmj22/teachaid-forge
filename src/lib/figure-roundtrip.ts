@@ -118,10 +118,73 @@ function parseViewBoxDims(openTag: string): { width: number; height: number } | 
   return { width: vbW, height: vbH };
 }
 
+const MIN_READABLE_SVG_FONT_PX = 12;
+const MIN_READABLE_SVG_ITALIC_FONT_PX = 12.5;
+const TINY_SVG_FONT_THRESHOLD_PX = 11.5;
+
+function parseAbsoluteSvgFontPx(raw: string): { px: number; unit: "" | "px" | "pt" } | null {
+  const m = raw.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(px|pt)?$/i);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unit = (m[2]?.toLowerCase() ?? "") as "" | "px" | "pt";
+  const px = unit === "pt" ? num * (4 / 3) : num;
+  return { px, unit };
+}
+
+function boostTinySvgFontSizeInStyle(rawStyle: string, isItalic: boolean): string {
+  const target = isItalic ? MIN_READABLE_SVG_ITALIC_FONT_PX : MIN_READABLE_SVG_FONT_PX;
+  return rawStyle.replace(
+    /(^|;\s*)(font-size\s*:\s*)([^;!]+?)(\s*!important)?(?=\s*;|\s*$)/gi,
+    (full, prefix: string, prop: string, val: string, imp: string | undefined) => {
+      const parsed = parseAbsoluteSvgFontPx(val);
+      if (!parsed || parsed.px >= TINY_SVG_FONT_THRESHOLD_PX) return full;
+      return `${prefix}${prop}${target}px${imp ?? ""}`;
+    },
+  );
+}
+
+/**
+ * Scales up tiny `<svg>` text font sizes (< 11.5px) to at least 12px (or 12.5px for italic labels)
+ * so axis values and equations remain legible in A4 print, PDF, and DOCX exports.
+ */
+export function enforceMinReadableSvgFontSizes(svg: string): string {
+  return svg.replace(/<(svg|g|text|tspan)\b([^>]*)>/gi, (full, tag: string, rawAttrs: string) => {
+    const isSelfClosing = rawAttrs.endsWith("/");
+    const attrs = isSelfClosing ? rawAttrs.slice(0, -1) : rawAttrs;
+    const isItalic =
+      /\bfont-style\s*=\s*(?:"\s*(?:italic|oblique)\s*"|'\s*(?:italic|oblique)\s*'|(?:italic|oblique)\b)/i.test(attrs) ||
+      /\bstyle\s*=\s*(?:"[^"]*font-style\s*:\s*(?:italic|oblique)[^"]*"|'[^']*font-style\s*:\s*(?:italic|oblique)[^']*')/i.test(attrs);
+    const target = isItalic ? MIN_READABLE_SVG_ITALIC_FONT_PX : MIN_READABLE_SVG_FONT_PX;
+
+    let nextAttrs = attrs.replace(
+      /(\bfont-size\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>/]+))/gi,
+      (attrMatch, prefix: string, dq: string | undefined, sq: string | undefined, uq: string | undefined) => {
+        const rawVal = dq ?? sq ?? uq ?? "";
+        const parsed = parseAbsoluteSvgFontPx(rawVal);
+        if (!parsed || parsed.px >= TINY_SVG_FONT_THRESHOLD_PX) return attrMatch;
+        const unitSuffix = parsed.unit === "px" || parsed.unit === "pt" ? "px" : "";
+        return `${prefix}"${target}${unitSuffix}"`;
+      },
+    );
+
+    nextAttrs = nextAttrs.replace(
+      /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi,
+      (_m, prefix: string, dq: string | undefined, sq: string | undefined) => {
+        const quote = dq !== undefined ? '"' : "'";
+        const styleVal = dq ?? sq ?? "";
+        return `${prefix}${quote}${boostTinySvgFontSizeInStyle(styleVal, isItalic)}${quote}`;
+      },
+    );
+
+    return `<${tag}${nextAttrs}${isSelfClosing ? "/" : ""}>`;
+  });
+}
+
 /**
  * Extracts, sanitizes, and normalizes an inline `<svg>...</svg>` block with xmlns,
- * a responsive viewBox, `preserveAspectRatio="xMidYMid meet"`, and unclipped overflow
- * so figures render proportionally at any size without cropping. Returns null if invalid.
+ * a responsive viewBox, `preserveAspectRatio="xMidYMid meet"`, unclipped overflow,
+ * and minimum readable text sizes so figures render crisply at any size without cropping. Returns null if invalid.
  */
 export function normalizeFigureSvg(rawSvg: string | null | undefined): string | null {
   if (!rawSvg) return null;
@@ -167,6 +230,7 @@ export function normalizeFigureSvg(rawSvg: string | null | undefined): string | 
   );
 
   clean = openTag + clean.slice(openEnd + 1);
+  clean = enforceMinReadableSvgFontSizes(clean);
   // Escape bare ampersands (e.g. "A & B" inside <text>) so strict XML SVG parsers never break.
   clean = clean.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, "&amp;");
   return clean;

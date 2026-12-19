@@ -214,7 +214,7 @@
   height: auto !important;
   max-height: none !important;
   overflow: visible !important;
-  padding: 8px 4px;
+  padding: 2px 4px;
 }
 
 .question-figure-svg-wrap > svg,
@@ -223,15 +223,13 @@ svg.question-figure-svg {
   display: block;
   margin: 8px auto;
   width: 100%;
-  max-width: 340px;
+  max-width: 300px;
   height: auto !important;
   max-height: none !important;
   overflow: visible !important;
+  font-size: 13px;
 }
 
-.print-sheet .question-figure-svg-wrap > svg,
-.print-sheet [data-figure-source="svg"] > svg,
-.print-sheet svg.question-figure-svg,
 .slide-figure-stage .question-figure-svg-wrap > svg,
 .slide-figure-stage [data-figure-source="svg"] > svg,
 .slide-figure-stage svg.question-figure-svg {
@@ -315,6 +313,12 @@ svg.question-figure-svg {
     page-break-inside: avoid;
     max-height: none !important;
     overflow: visible !important;
+  }
+
+  .question-figure-svg-wrap > svg,
+  [data-figure-source="svg"] > svg,
+  svg.question-figure-svg {
+    max-width: 300px !important;
   }
 
   .print-sheet h1,
