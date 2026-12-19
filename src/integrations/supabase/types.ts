@@ -75,6 +75,8 @@ export type Database = {
           question_type: string
           school_id: string
           solution: string | null
+          solution_figure_url?: string | null
+          solution_svg?: string | null
           source: string
           subject: string
           subtopic: string
@@ -108,6 +110,8 @@ export type Database = {
           question_type?: string
           school_id: string
           solution?: string | null
+          solution_figure_url?: string | null
+          solution_svg?: string | null
           source?: string
           subject?: string
           subtopic?: string
@@ -140,6 +144,8 @@ export type Database = {
           question_type?: string
           school_id?: string
           solution?: string | null
+          solution_figure_url?: string | null
+          solution_svg?: string | null
           source?: string
           subject?: string
           subtopic?: string

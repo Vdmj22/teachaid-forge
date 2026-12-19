@@ -8,6 +8,7 @@ import {
   findDuplicateIds,
   hasQuestionTag,
   hasRawBrMarkup,
+  isPossibleSpoilerFigure,
   matchesBoardFilter,
   matchesSourceFilter,
   mcqAnswerIndex,
@@ -781,4 +782,56 @@ describe("multi-subject, multi-topic, and missing metadata filtering", () => {
     expect(canon.topic).toBe("Order, Degree & Solutions; Variable Separable");
   });
 });
+
+describe("Possible Spoiler Figure detection & solution figure separation", () => {
+  const svg = '<svg viewBox="0 0 200 150"><line x1="0" y1="0" x2="200" y2="150"/></svg>';
+
+  it("flags questions with a question figure whose text asks students to draw/sketch/plot/construct/graph/shade", () => {
+    const spoilers = [
+      "Draw the graph of y = sin x on [-pi, pi].",
+      "Sketch the rough graph of f(x) = |x - 2|.",
+      "Plot the points A(1, 2), B(3, 4) on graph paper.",
+      "Construct a triangle ABC with AB = 5 cm and BC = 6 cm.",
+      "Represent on the number line: sqrt(5).",
+      "Graph the linear inequality 2x + 3y <= 6.",
+      "Shade the feasible region for the given LPP.",
+    ];
+    for (const content of spoilers) {
+      expect(isPossibleSpoilerFigure({ content, figureSvg: svg }), content).toBe(true);
+    }
+  });
+
+  it("excludes questions referencing a given/adjoining/shown figure, probability draws, or questions without a question figure", () => {
+    const safeCases = [
+      { content: "In the given figure, find angle ABC and draw a perpendicular.", figureSvg: svg },
+      { content: "In the adjoining figure, shade the triangle area.", figureSvg: svg },
+      { content: "From the graph, sketch the derivative.", figureSvg: svg },
+      { content: "In the diagram shown below, plot the midpoint.", figureSvg: svg },
+      { content: "Find the probability to draw a red ball from a bag.", figureSvg: svg },
+      { content: "A card is drawn at random from a deck of 52 cards.", figureSvg: svg },
+      { content: "Draw the graph of y = cos x.", figureSvg: undefined, diagramDataUrl: undefined, hasDiagram: false },
+    ];
+    for (const item of safeCases) {
+      expect(isPossibleSpoilerFigure(item), item.content).toBe(false);
+    }
+  });
+
+  it("treats questions with a moved solutionSvg/solutionFigureUrl as no longer needing a figure", () => {
+    expect(
+      needsFigureImage({
+        figureDescription: "Graph of y = sin x",
+        figureSvg: undefined,
+        solutionSvg: svg,
+      }),
+    ).toBe(false);
+    expect(
+      needsFigureImage({
+        figureDescription: "Graph of y = sin x",
+        figureSvg: undefined,
+        solutionFigureUrl: "data:image/png;base64,AAAA",
+      }),
+    ).toBe(false);
+  });
+});
+
 

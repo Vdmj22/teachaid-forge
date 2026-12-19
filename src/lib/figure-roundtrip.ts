@@ -321,6 +321,19 @@ export function resolveQuestionFigureUrl(q: {
   return q.diagramDataUrl || undefined;
 }
 
+/**
+ * Resolves the renderable solution diagram data URL (for Answer Key / Marking Scheme exports),
+ * prioritizing `solutionSvg` and falling back to `solutionFigureUrl`.
+ */
+export function resolveSolutionFigureUrl(q: {
+  solutionSvg?: string | null | undefined;
+  solutionFigureUrl?: string | null | undefined;
+}): string | undefined {
+  const normalizedSvg = normalizeFigureSvg(q.solutionSvg);
+  if (normalizedSvg) return svgToDataUrl(normalizedSvg);
+  return q.solutionFigureUrl?.trim() || undefined;
+}
+
 const ALLOWED_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
 export const MAX_IMAGE_UPLOAD_BYTES = 4 * 1024 * 1024;
 

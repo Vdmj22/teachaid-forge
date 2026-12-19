@@ -34,6 +34,10 @@ export interface Question {
   difficulty: Difficulty;
   questionType: QuestionType;
   solution?: string | undefined;
+  /** Optional SVG markup attached strictly to the solution / marking scheme (never shown on student question). */
+  solutionSvg?: string | undefined;
+  /** Optional raster/image data URL attached strictly to the solution / marking scheme. */
+  solutionFigureUrl?: string | undefined;
   diagramDataUrl?: string | undefined;
   diagramMimeType?: string | undefined;
   hasDiagram?: boolean | undefined;

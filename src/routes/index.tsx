@@ -9,6 +9,7 @@ import {
   hasMissingMetadata,
   hasQuestionTag,
   hasRawBrMarkup,
+  isPossibleSpoilerFigure,
   matchesBoardFilter,
   matchesChapterFilter,
   matchesSourceFilter,
@@ -44,7 +45,10 @@ import { useServerFn } from "@tanstack/react-start";
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
+  ArrowDownToLine,
   ArrowRight,
+  ArrowUpFromLine,
   BookOpen,
   BrainCircuit,
   Check,
@@ -139,6 +143,8 @@ import {
   bulkPatchQuestions,
   deleteQuestions,
   ensureDiagramsLoaded,
+  moveQuestionFiguresToSolution,
+  moveSolutionFigureToQuestion,
   restoreQuestions,
   toggleFavorite,
   updateMany,
@@ -244,6 +250,7 @@ interface Filters {
   batch: string;
   brCodeOnly: boolean;
   needsFigure: boolean;
+  possibleSpoilerFigure: boolean;
   noAnswer: boolean;
   missingMetaOnly: boolean;
   favoritesOnly: boolean;
@@ -268,6 +275,7 @@ const DEFAULT_FILTERS: Filters = {
   batch: "",
   brCodeOnly: false,
   needsFigure: false,
+  possibleSpoilerFigure: false,
   noAnswer: false,
   missingMetaOnly: false,
   favoritesOnly: false,
@@ -868,6 +876,7 @@ function BankPage() {
     batch,
     brCodeOnly,
     needsFigure,
+    possibleSpoilerFigure,
     noAnswer,
     missingMetaOnly,
     favoritesOnly,
@@ -880,6 +889,7 @@ function BankPage() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
+  const [movingFiguresBulk, setMovingFiguresBulk] = useState(false);
   const [editing, setEditing] = useState<Question | null>(null);
   const [assigningTargets, setAssigningTargets] = useState<Question[] | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -925,6 +935,7 @@ function BankPage() {
     let bestBatch: string | undefined;
     let brCount = 0;
     let figCount = 0;
+    let spoilerFigCount = 0;
     let noAnsCount = 0;
     let noTopicCount = 0;
     let noChapterCount = 0;
@@ -962,6 +973,7 @@ function BankPage() {
       if (q.importBatch && (!bestBatch || q.importBatch > bestBatch)) bestBatch = q.importBatch;
       if (hasRawBrMarkup(q)) brCount++;
       if (needsFigureImage(q)) figCount++;
+      if (isPossibleSpoilerFigure(q)) spoilerFigCount++;
       if (missingAnswer(q)) noAnsCount++;
       if (favorites.has(q.id)) favCount++;
       if (hasQuestionTag(q, UNIQUE_QUESTION_TAG)) uniqueTaggedCount++;
@@ -981,6 +993,7 @@ function BankPage() {
       latestBatchCount: bestBatchCount,
       brMarkupCount: brCount,
       needsFigureCount: figCount,
+      possibleSpoilerFigureCount: spoilerFigCount,
       noAnswerCount: noAnsCount,
       noTopicCount,
       noChapterCount,
@@ -1172,6 +1185,7 @@ function BankPage() {
       if (batch && item.importBatch !== batch) return false;
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (needsFigure && !needsFigureImage(item)) return false;
+      if (possibleSpoilerFigure && !isPossibleSpoilerFigure(item)) return false;
       if (noAnswer && !missingAnswer(item)) return false;
       if (missingMetaOnly && !hasMissingMetadata(item)) return false;
       if (favoritesOnly && !favorites.has(item.id)) return false;
@@ -1208,6 +1222,7 @@ function BankPage() {
     marks,
     brCodeOnly,
     needsFigure,
+    possibleSpoilerFigure,
     noAnswer,
     missingMetaOnly,
     favoritesOnly,
@@ -1245,6 +1260,7 @@ function BankPage() {
       ["batch", "Import batch"],
       ["brCodeOnly", "BR markup"],
       ["needsFigure", "Needs figure"],
+      ["possibleSpoilerFigure", "Possible Spoiler Figure"],
       ["noAnswer", "Missing answer"],
       ["missingMetaOnly", "Missing metadata"],
       ["favoritesOnly", "Favorites"],
@@ -1360,6 +1376,32 @@ function BankPage() {
         action: { label: "Undo", onClick: () => void bulkPatchQuestions(undoPatches) },
       });
     });
+  }
+
+  const selectedWithQuestionFigureIds = useMemo(
+    () =>
+      selectedTargets
+        .filter((q) => Boolean(q.figureSvg?.trim() || q.diagramDataUrl?.trim() || q.hasDiagram))
+        .map((q) => q.id),
+    [selectedTargets],
+  );
+
+  async function handleBulkMoveToSolution() {
+    if (!selectedWithQuestionFigureIds.length || movingFiguresBulk) return;
+    setMovingFiguresBulk(true);
+    try {
+      const { moved } = await moveQuestionFiguresToSolution(selectedWithQuestionFigureIds);
+      if (moved > 0) {
+        toast.success(
+          `Moved ${moved} figure${moved === 1 ? "" : "s"} from Question to Step-by-step Solution.`,
+        );
+        setSelected((prev) => prev.filter((id) => !selectedWithQuestionFigureIds.includes(id)));
+      } else {
+        toast.info("None of the selected questions have a question figure to move.");
+      }
+    } finally {
+      setMovingFiguresBulk(false);
+    }
   }
 
   const toggleSelect = useCallback((id: string) => {
@@ -1944,6 +1986,22 @@ function BankPage() {
           </button>
           <button
             type="button"
+            onClick={() => set({ possibleSpoilerFigure: !possibleSpoilerFigure })}
+            aria-pressed={possibleSpoilerFigure}
+            title="Questions with a diagram attached whose text asks students to draw, sketch, plot, construct, graph, or shade"
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              possibleSpoilerFigure
+                ? "border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                : stats.possibleSpoilerFigureCount > 0
+                  ? "border-amber-500/40 bg-amber-500/5 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+                  : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            <AlertTriangle className="size-3.5" />
+            Possible Spoiler Figure ({stats.possibleSpoilerFigureCount})
+          </button>
+          <button
+            type="button"
             onClick={() => set({ noAnswer: !noAnswer })}
             aria-pressed={noAnswer}
             className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
@@ -2067,6 +2125,21 @@ function BankPage() {
       {selected.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
           <strong className="tabular-nums">{selected.length} selected</strong>
+          {(possibleSpoilerFigure || selectedWithQuestionFigureIds.length > 0) && (
+            <button
+              type="button"
+              disabled={movingFiguresBulk || selectedWithQuestionFigureIds.length === 0}
+              onClick={() => void handleBulkMoveToSolution()}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-2 font-semibold text-amber-900 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-200"
+            >
+              {movingFiguresBulk ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowDownToLine className="size-4" />
+              )}
+              Move Selected to Solution ({selectedWithQuestionFigureIds.length})
+            </button>
+          )}
           <select
             defaultValue=""
             aria-label="Assign class to selected"
@@ -2471,6 +2544,14 @@ function BankPage() {
               </button>
               <button
                 type="button"
+                onClick={() => set({ possibleSpoilerFigure: true })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm font-medium tabular-nums text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+              >
+                <AlertTriangle className="size-3.5" />
+                Possible Spoiler Figure ({stats.possibleSpoilerFigureCount})
+              </button>
+              <button
+                type="button"
                 onClick={() => set({ noAnswer: true })}
                 className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium hover:border-primary hover:bg-primary/5"
               >
@@ -2773,6 +2854,8 @@ const QuestionCard = memo(function QuestionCard({
   const answerText = item.answer?.trim();
   const hasSolved = Boolean(item.solution?.trim());
   const hasFigureMedia = Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.hasDiagram);
+  const hasSolutionFigure = Boolean(item.solutionSvg?.trim() || item.solutionFigureUrl?.trim());
+  const possibleSpoiler = isPossibleSpoilerFigure(item);
   const isUniqueTagged = hasQuestionTag(item, UNIQUE_QUESTION_TAG);
   const staffCode = formatStaffQuestionId(item);
 
@@ -2833,6 +2916,14 @@ const QuestionCard = memo(function QuestionCard({
         ) : null}
         {hasRawBrMarkup(item) && (
           <span className="rounded-full bg-destructive/10 px-2 py-0.5 font-medium text-destructive">BR markup issue</span>
+        )}
+        {possibleSpoiler && (
+          <span
+            title="This question asks students to draw/sketch/plot/construct, so the attached figure may spoil the answer."
+            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle className="size-3" /> Possible spoiler figure
+          </span>
         )}
         {isUsed && (
           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
@@ -2932,12 +3023,57 @@ const QuestionCard = memo(function QuestionCard({
               diagramMimeType: undefined,
             })
           }
+          onMoveToSolution={() => {
+            void moveQuestionFiguresToSolution([item.id]).then(({ moved }) => {
+              if (moved > 0) {
+                toast.success("Moved figure to Step-by-step solution.");
+              }
+            });
+          }}
         />
       )}
-      {item.solution && (
+      {(item.solution?.trim() || hasSolutionFigure) && (
         <details className="mt-3 rounded-md border border-border p-3">
-          <summary className="cursor-pointer text-sm font-semibold text-primary">Step-by-step solution</summary>
-          <MathText className="mt-2 text-sm">{item.solution}</MathText>
+          <summary className="cursor-pointer text-sm font-semibold text-primary">
+            Step-by-step solution{hasSolutionFigure ? " (includes figure)" : ""}
+          </summary>
+          {item.solution?.trim() && <MathText className="mt-2 text-sm">{item.solution}</MathText>}
+          {hasSolutionFigure && (
+            <div className="mt-2.5 rounded-md border border-border/70 bg-muted/20 p-2">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+                <span>Solution figure (hidden from student question)</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void moveSolutionFigureToQuestion(item.id).then((ok) => {
+                        if (ok) toast.success("Moved figure back to question.");
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-input bg-card px-2 py-0.5 text-[11px] text-foreground hover:bg-muted"
+                  >
+                    <ArrowUpFromLine className="size-3" /> Move back to Question
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateQuestion(item.id, { solutionSvg: undefined, solutionFigureUrl: undefined });
+                      toast.success("Solution figure removed.");
+                    }}
+                    className="rounded border border-input bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+              <QuestionFigure
+                figureSvg={item.solutionSvg}
+                diagramDataUrl={item.solutionFigureUrl}
+                alt={item.figureDescription || "Solution diagram"}
+                className="w-full rounded-md border border-border bg-white object-contain"
+              />
+            </div>
+          )}
         </details>
       )}
 
@@ -4741,10 +4877,12 @@ function FigureDrop({
   hasImage,
   onImage,
   onRemove,
+  onMoveToSolution,
 }: {
   hasImage: boolean;
   onImage: (dataUrl: string, mime: string) => void;
   onRemove: () => void;
+  onMoveToSolution?: () => void;
 }) {
   const [svgOpen, setSvgOpen] = useState(false);
   const [svgCode, setSvgCode] = useState("");
@@ -4805,8 +4943,18 @@ function FigureDrop({
         Paste SVG code
       </button>
       {hasImage && (
-        <button onClick={onRemove} className="rounded-md border border-input px-2 py-1 hover:bg-muted">
+        <button type="button" onClick={onRemove} className="rounded-md border border-input px-2 py-1 hover:bg-muted">
           Remove image
+        </button>
+      )}
+      {hasImage && onMoveToSolution && (
+        <button
+          type="button"
+          onClick={onMoveToSolution}
+          className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+        >
+          <ArrowDownToLine className="size-3" />
+          Move figure to Solution
         </button>
       )}
       {svgOpen && (

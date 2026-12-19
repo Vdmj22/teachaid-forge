@@ -88,6 +88,39 @@ describe("word export", () => {
     expect(docXml).toContain('cy="2009775"');
   });
 
+  it("embeds solution figures strictly in answer-key DOCX exports and omits them from student question papers", async () => {
+    const solSvgUrl = svgToDataUrl(
+      '<svg viewBox="0 0 300 200"><line x1="10" y1="100" x2="290" y2="100" stroke="#111"/></svg>',
+    );
+    const basePayload = {
+      title: "Graph Sketching Test",
+      school: "Mathematics by Ved Sir",
+      instructions: "Attempt all questions.",
+      sections: [
+        {
+          heading: "SECTION A",
+          questions: [
+            {
+              number: 1,
+              content: "Sketch the graph of y = |x|.",
+              marks: 3,
+              solution: "V-shaped graph symmetric about the y-axis.",
+              solutionDiagramSvgDataUrl: solSvgUrl,
+            },
+          ],
+        },
+      ],
+    };
+
+    const studentPaper = await buildDocx(DocxInput.parse({ ...basePayload, answerKey: false }));
+    const studentZip = await JSZip.loadAsync(Buffer.from(studentPaper.base64, "base64"));
+    expect(Object.keys(studentZip.files).some((f) => f.startsWith("word/media/"))).toBe(false);
+
+    const markingScheme = await buildDocx(DocxInput.parse({ ...basePayload, answerKey: true }));
+    const keyZip = await JSZip.loadAsync(Buffer.from(markingScheme.base64, "base64"));
+    expect(Object.keys(keyZip.files).some((f) => f.startsWith("word/media/") && f.endsWith(".svg"))).toBe(true);
+  });
+
   it("cleans bare LaTeX commands outside math delimiters", () => {
     expect(mixedToPlain("(d) \\pi")).toBe("(d) π");
     expect(mixedToPlain("Find \\lim_{x \\to \\infty} or \\theta")).toContain("∞");

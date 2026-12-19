@@ -43,7 +43,7 @@ import {
 import { MathText } from "@/components/MathText";
 import { QuestionFigure } from "@/components/QuestionFigure";
 import { SlideWatermarkLayer } from "@/components/SlideWatermark";
-import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { resolveQuestionFigureUrl, resolveSolutionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import { defaultWatermarkStyleForPosition, type SlideWatermarkPosition } from "@/lib/slide-themes";
 
 const AutoSelectDialog = lazy(() =>
@@ -872,12 +872,18 @@ function DesignerPage() {
           const diagramSvgDataUrl = resolvedFigure?.startsWith("data:image/svg+xml")
             ? (sanitizeImageDataUrl(resolvedFigure)?.dataUrl ?? resolvedFigure)
             : undefined;
+          const resolvedSolutionFigure = answerKey ? resolveSolutionFigureUrl(q) : undefined;
+          const solutionDiagramSvgDataUrl = resolvedSolutionFigure?.startsWith("data:image/svg+xml")
+            ? (sanitizeImageDataUrl(resolvedSolutionFigure)?.dataUrl ?? resolvedSolutionFigure)
+            : undefined;
           return {
             number,
             content: withYear.join("\n"),
             marks: q.marks,
             diagramDataUrl: resolvedFigure,
             ...(diagramSvgDataUrl ? { diagramSvgDataUrl } : {}),
+            ...(resolvedSolutionFigure ? { solutionDiagramDataUrl: resolvedSolutionFigure } : {}),
+            ...(solutionDiagramSvgDataUrl ? { solutionDiagramSvgDataUrl } : {}),
             answer: q.answer ?? "",
             compactAnswer: extractCompactAnswer(q),
             solution: q.solution ?? "",
@@ -961,6 +967,17 @@ function DesignerPage() {
               q.diagramSvgDataUrl = sanitizeImageDataUrl(latestDiagram)?.dataUrl ?? latestDiagram;
             }
             q.diagramDataUrl = await toPngDataUrl(latestDiagram);
+          }
+          if (answerKey) {
+            const latestSolDiagram = latestQuestion
+              ? resolveSolutionFigureUrl(latestQuestion)
+              : q.solutionDiagramDataUrl;
+            if (latestSolDiagram) {
+              if (latestSolDiagram.startsWith("data:image/svg+xml")) {
+                q.solutionDiagramSvgDataUrl = sanitizeImageDataUrl(latestSolDiagram)?.dataUrl ?? latestSolDiagram;
+              }
+              q.solutionDiagramDataUrl = await toPngDataUrl(latestSolDiagram);
+            }
           }
         }
       }
@@ -2219,7 +2236,7 @@ function PaperSheet({
                         alt={q.figureDescription || "Question diagram"}
                         className="mx-auto mt-1 max-w-full object-contain"
                       />
-                    ) : q.figureDescription ? (
+                    ) : q.figureDescription && !q.solutionSvg?.trim() && !q.solutionFigureUrl?.trim() ? (
                       <p className="mt-1 text-xs italic">[Figure: {q.figureDescription}]</p>
                     ) : null}
                     {!answerKey && config.showAnswerLines && (() => {
@@ -2239,6 +2256,7 @@ function PaperSheet({
                       const ansIdx = mcqAnswerIndex(q.answer, q.options);
                       const answerDisplay =
                         ansIdx >= 0 ? formatMcqOption(q.options[ansIdx]!, ansIdx) : q.answer?.trim() || "";
+                      const hasSolutionFigure = Boolean(q.solutionSvg?.trim() || q.solutionFigureUrl?.trim());
                       return (
                         <div className="mt-2 rounded border border-foreground/15 bg-muted/60 p-2 text-[13px]">
                           {answerDisplay && (
@@ -2248,7 +2266,7 @@ function PaperSheet({
                           )}
                           {q.solution?.trim() ? (
                             <MathText>{q.solution}</MathText>
-                          ) : (
+                          ) : !hasSolutionFigure ? (
                             <span className="flex items-center gap-2 italic text-muted-foreground">
                               {answerDisplay ? "No step-by-step solution yet." : "No solution yet."}
                               {onSolve && (
@@ -2266,6 +2284,14 @@ function PaperSheet({
                                 </button>
                               )}
                             </span>
+                          ) : null}
+                          {hasSolutionFigure && (
+                            <QuestionFigure
+                              figureSvg={q.solutionSvg}
+                              diagramDataUrl={q.solutionFigureUrl}
+                              alt={q.figureDescription || "Solution diagram"}
+                              className="mx-auto mt-2 max-w-full rounded border border-border bg-white object-contain"
+                            />
                           )}
                         </div>
                       );

@@ -1066,17 +1066,50 @@ export function formatStaffQuestionId(q: { id: string; qCode?: string | null | u
   return code || shortId;
 }
 
-/** True when a question needs a figure and has neither figureSvg nor diagramDataUrl attached yet. */
+/** True when a question needs a figure and has neither a question figure nor a solution figure attached yet. */
 export function needsFigureImage(q: {
   figureDescription?: string;
   figureSvg?: string | undefined;
+  solutionSvg?: string | undefined;
+  solutionFigureUrl?: string | undefined;
   needsFigure?: boolean | undefined;
   diagramDataUrl?: string | undefined;
   hasDiagram?: boolean | undefined;
 }): boolean {
   if (q.figureSvg?.trim() || q.diagramDataUrl || q.hasDiagram) return false;
+  if (q.solutionSvg?.trim() || q.solutionFigureUrl?.trim()) return false;
   if (q.needsFigure === true) return true;
   return Boolean(q.figureDescription?.trim());
+}
+
+const SPOILER_DRAW_ACTION_RE =
+  /\b(?:draw|sketch|plot|construct|represent\s+(?:it\s+|them\s+|the\s+[a-z0-9-]+\s+)?on|graph\s+the|shade\s+the)\b/i;
+
+const SPOILER_PROBABILITY_DRAW_RE =
+  /\bdraw\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?(?:[a-z]+\s+)?(?:card|cards|ball|balls|marble|marbles|ticket|tickets|coin|coins|dice|die|lot|lots)\b/i;
+
+const SPOILER_GIVEN_FIGURE_EXCLUDE_RE =
+  /\b(?:given\s+(?:figure|fig\.?|graph|diagram)|adjoining\s+(?:figure|fig\.?|graph|diagram)|from\s+the\s+(?:graph|figure|fig\.?|diagram)|shown\s+(?:below|above|in\s+(?:the\s+)?(?:figure|fig\.?|graph|diagram))|as\s+shown)\b/i;
+
+/**
+ * Flags questions that currently have a question figure attached AND ask the student to
+ * draw/sketch/plot/construct/graph/shade something — excluding questions referencing a
+ * given/adjoining/shown figure — so teachers can audit and move spoiler diagrams to Solutions.
+ */
+export function isPossibleSpoilerFigure(q: {
+  content: string;
+  figureSvg?: string | undefined;
+  diagramDataUrl?: string | undefined;
+  hasDiagram?: boolean | undefined;
+}): boolean {
+  const hasQuestionFigure = Boolean(q.figureSvg?.trim() || q.diagramDataUrl?.trim() || q.hasDiagram);
+  if (!hasQuestionFigure) return false;
+  const text = (q.content || "").trim();
+  if (!text) return false;
+  if (SPOILER_GIVEN_FIGURE_EXCLUDE_RE.test(text)) return false;
+  // Strip probability idioms like "draw a red ball" / "draw a card" before checking drawing verbs.
+  const withoutProbDraw = text.replace(SPOILER_PROBABILITY_DRAW_RE, " ");
+  return SPOILER_DRAW_ACTION_RE.test(withoutProbDraw);
 }
 
 const SUBPART = /(?:^|\n)\s*(?=\((?:i{1,3}|iv|v|vi{0,3}|ix|x|[a-h])\)\s)/;

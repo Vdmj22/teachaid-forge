@@ -436,11 +436,18 @@ export async function buildDocx(data: DocxData) {
       if (data.answerKey) {
         const ans = (q.answer || "").trim();
         const sol = (q.solution || "").trim();
+        const solSvg = extractSvgFromDataUrl(q.solutionDiagramSvgDataUrl);
+        const solRasterMatch = q.solutionDiagramDataUrl?.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+        const solRasterBytes = solRasterMatch?.[2]
+          ? Uint8Array.from(atob(solRasterMatch[2]), (c) => c.charCodeAt(0))
+          : null;
+        const solRasterType: "png" | "jpg" = solRasterMatch?.[1]?.toLowerCase() === "png" ? "png" : "jpg";
+        const hasSolFigure = Boolean(solSvg || solRasterBytes);
         const ansSize = Math.max(18, size - 2);
         if (ans && (!sol || sol !== ans)) {
           body.push(
             new Paragraph({
-              spacing: { before: 60, after: sol ? 25 : 40, line: 260 },
+              spacing: { before: 60, after: sol || hasSolFigure ? 25 : 40, line: 260 },
               indent: { left: 200 },
               children: [makeRun("Ans. ", { bold: true, size: ansSize, color: "1B5E20" }), ...richChildren(ans, { bold: true, size: ansSize })],
             }),
@@ -462,12 +469,50 @@ export async function buildDocx(data: DocxData) {
                 }),
               ),
             );
-        } else if (!ans) {
+        } else if (!ans && !hasSolFigure) {
           body.push(
             new Paragraph({
               spacing: { before: 50, after: 30 },
               indent: { left: 200 },
               children: [makeRun("Ans. —", { italics: true, size: ansSize, color: "666666" })],
+            }),
+          );
+        }
+        if (solSvg) {
+          const vb = parseSvgViewBox(solSvg);
+          const sizedSolSvg = vb ? withSvgIntrinsicDimensions(solSvg, vb.width, vb.height) : solSvg;
+          const svgBytes = new TextEncoder().encode(sizedSolSvg);
+          const dims = vb
+            ? svgDimensions(sizedSolSvg)
+            : solRasterBytes
+              ? imageDimensions(solRasterBytes, solRasterType)
+              : svgDimensions(sizedSolSvg);
+          body.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              keepLines: true,
+              spacing: { before: 40, after: 50 },
+              children: [
+                new ImageRun({
+                  type: "svg",
+                  data: svgBytes,
+                  transformation: dims,
+                  fallback: {
+                    type: solRasterBytes ? solRasterType : "png",
+                    data: solRasterBytes ?? MINIMAL_WHITE_PNG,
+                  },
+                }),
+              ],
+            }),
+          );
+        } else if (solRasterBytes) {
+          const dims = imageDimensions(solRasterBytes, solRasterType);
+          body.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              keepLines: true,
+              spacing: { before: 40, after: 50 },
+              children: [new ImageRun({ data: solRasterBytes, transformation: dims, type: solRasterType })],
             }),
           );
         }

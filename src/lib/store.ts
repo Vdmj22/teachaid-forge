@@ -1,6 +1,6 @@
 import { clearCachedBank, readCachedBank, writeCachedBank } from "./bank-cache";
 import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
-import { normalizeFigureSvg, svgToDataUrl } from "./figure-roundtrip";
+import { extractSvgFromDataUrl, normalizeFigureSvg, svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
 import { cleanQuestionContent, dupKey, normalizeChapterTags } from "./qbank";
 import { useSyncExternalStore } from "react";
@@ -13,7 +13,59 @@ const QUESTIONS_KEY = "examforge.questions.v1";
 const WORKSHEET_KEY = "examforge.worksheet.v1";
 const FAVORITES_KEY_PREFIX = "examforge.favorites.v1:";
 const CHAPTER_TAGS_SIDECAR_KEY = "examforge.chapterTags.v1";
+const SOLUTION_FIGURES_SIDECAR_KEY = "examforge.solutionFigures.v1";
 let cloudChapterTagsSupported = true;
+let cloudSolutionFiguresSupported = true;
+let warnedSolutionFigureColumnMissing = false;
+
+interface SolutionFigureSidecarEntry {
+  solutionSvg?: string;
+  solutionFigureUrl?: string;
+}
+
+function readSolutionFiguresSidecar(): Record<string, SolutionFigureSidecarEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(SOLUTION_FIGURES_SIDECAR_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, SolutionFigureSidecarEntry> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      if (!val || typeof val !== "object") continue;
+      const rec = val as Record<string, unknown>;
+      const solutionSvg = typeof rec["solutionSvg"] === "string" && rec["solutionSvg"].trim() ? rec["solutionSvg"].trim() : undefined;
+      const solutionFigureUrl =
+        typeof rec["solutionFigureUrl"] === "string" && rec["solutionFigureUrl"].trim()
+          ? rec["solutionFigureUrl"].trim()
+          : undefined;
+      if (solutionSvg || solutionFigureUrl) {
+        out[id] = { ...(solutionSvg ? { solutionSvg } : {}), ...(solutionFigureUrl ? { solutionFigureUrl } : {}) };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeSolutionFiguresSidecar(
+  updates: ReadonlyArray<{ id: string; solutionSvg?: string | undefined; solutionFigureUrl?: string | undefined }>,
+) {
+  if (typeof window === "undefined" || !updates.length) return;
+  try {
+    const cur = readSolutionFiguresSidecar();
+    for (const u of updates) {
+      const svg = u.solutionSvg?.trim() || undefined;
+      const url = u.solutionFigureUrl?.trim() || undefined;
+      if (svg || url) cur[u.id] = { ...(svg ? { solutionSvg: svg } : {}), ...(url ? { solutionFigureUrl: url } : {}) };
+      else delete cur[u.id];
+    }
+    window.localStorage.setItem(SOLUTION_FIGURES_SIDECAR_KEY, JSON.stringify(cur));
+  } catch {
+    /* ignore storage quota */
+  }
+}
 
 function readChapterTagsSidecar(): Record<string, ChapterTag[]> {
   if (typeof window === "undefined") return {};
@@ -150,11 +202,15 @@ function readLocal(): Question[] {
     const q = window.localStorage.getItem(QUESTIONS_KEY);
     const parsed = q ? (JSON.parse(q) as Question[]) : [];
     const sidecar = readChapterTagsSidecar();
+    const solFigSidecar = readSolutionFiguresSidecar();
     return parsed.map((item) => {
       const tags = normalizeChapterTags(item.chapterTags ?? sidecar[item.id]);
+      const solFig = solFigSidecar[item.id];
       return {
         ...item,
         chapterTags: tags.length ? tags : undefined,
+        solutionSvg: item.solutionSvg?.trim() || solFig?.solutionSvg,
+        solutionFigureUrl: item.solutionFigureUrl?.trim() || solFig?.solutionFigureUrl,
         hasDiagram: Boolean(item.figureSvg?.trim() || item.diagramDataUrl || item.diagramMimeType || item.hasDiagram),
       };
     });
@@ -239,6 +295,8 @@ type Row = {
   difficulty: string;
   question_type: string;
   solution: string | null;
+  solution_svg?: string | null;
+  solution_figure_url?: string | null;
   diagram_data_url: string | null;
   diagram_mime_type: string | null;
   created_at: string;
@@ -257,6 +315,17 @@ type Row = {
 function fromRow(r: Row): Question {
   const diagramDataUrl = repairSvgDataUrl(r.diagram_data_url);
   const figureSvg = r.figure_svg?.trim() ? (normalizeFigureSvg(r.figure_svg) ?? r.figure_svg.trim()) : undefined;
+  const solSidecar =
+    !cloudSolutionFiguresSupported || (r.solution_svg === undefined && r.solution_figure_url === undefined)
+      ? readSolutionFiguresSidecar()[r.id]
+      : undefined;
+  const rawSolutionSvg = r.solution_svg !== undefined ? r.solution_svg : solSidecar?.solutionSvg;
+  const solutionSvg = rawSolutionSvg?.trim()
+    ? (normalizeFigureSvg(rawSolutionSvg) ?? rawSolutionSvg.trim())
+    : undefined;
+  const rawSolutionUrl =
+    r.solution_figure_url !== undefined ? r.solution_figure_url : solSidecar?.solutionFigureUrl;
+  const solutionFigureUrl = repairSvgDataUrl(rawSolutionUrl);
   const sidecarTags = !cloudChapterTagsSupported || r.chapter_tags === undefined ? readChapterTagsSidecar()[r.id] : undefined;
   const chapterTags = normalizeChapterTags(r.chapter_tags !== undefined ? r.chapter_tags : sidecarTags);
   return {
@@ -277,6 +346,8 @@ function fromRow(r: Row): Question {
     difficulty: r.difficulty as Difficulty,
     questionType: r.question_type as QuestionType,
     solution: r.solution ?? undefined,
+    solutionSvg,
+    solutionFigureUrl,
     diagramDataUrl,
     diagramMimeType: r.diagram_mime_type ?? undefined,
     hasDiagram: Boolean(figureSvg || diagramDataUrl || r.diagram_mime_type),
@@ -292,7 +363,11 @@ function fromRow(r: Row): Question {
   };
 }
 
-function toRow(q: Partial<Question>, includeChapterTags = cloudChapterTagsSupported) {
+function toRow(
+  q: Partial<Question>,
+  includeChapterTags = cloudChapterTagsSupported,
+  includeSolutionFigures = cloudSolutionFiguresSupported,
+) {
   const out: Record<string, unknown> = {};
   if (q.id !== undefined) out["id"] = q.id;
   if ("qCode" in q) out["q_code"] = q.qCode ?? null;
@@ -311,6 +386,8 @@ function toRow(q: Partial<Question>, includeChapterTags = cloudChapterTagsSuppor
   if (q.difficulty !== undefined) out["difficulty"] = q.difficulty;
   if (q.questionType !== undefined) out["question_type"] = q.questionType;
   if ("solution" in q) out["solution"] = q.solution ?? null;
+  if (includeSolutionFigures && "solutionSvg" in q) out["solution_svg"] = q.solutionSvg ?? null;
+  if (includeSolutionFigures && "solutionFigureUrl" in q) out["solution_figure_url"] = q.solutionFigureUrl ?? null;
   if ("diagramDataUrl" in q) out["diagram_data_url"] = q.diagramDataUrl ?? null;
   if ("diagramMimeType" in q) out["diagram_mime_type"] = q.diagramMimeType ?? null;
   const str: [keyof Question, string][] = [
@@ -540,14 +617,36 @@ export async function setCloudSchool(
   const PAGE = 1000;
   const MAX_CLIENT_ROWS = IDB_CACHE_ROW_LIMIT;
   const fetchPage = async (from: number) => {
-    const res = await supabase
+    let res = await supabase
       .from("questions")
       .select(activeListColumns)
       .eq("school_id", schoolId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
-    if (res.error && activeListColumns === LIST_COLUMNS && /chapter_tags|column|schema cache/i.test(res.error.message)) {
+    if (
+      res.error &&
+      activeListColumns === LIST_COLUMNS &&
+      /solution_svg|solution_figure_url|column|schema cache/i.test(res.error.message)
+    ) {
+      if (/solution_svg|solution_figure_url/i.test(res.error.message)) {
+        cloudSolutionFiguresSupported = false;
+      }
+      activeListColumns = LIST_COLUMNS_NO_SOLUTION_FIGURES;
+      res = await supabase
+        .from("questions")
+        .select(activeListColumns)
+        .eq("school_id", schoolId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (!res.error) return res;
+    }
+    if (
+      res.error &&
+      activeListColumns === LIST_COLUMNS_NO_SOLUTION_FIGURES &&
+      /chapter_tags|column|schema cache/i.test(res.error.message)
+    ) {
       cloudChapterTagsSupported = false;
       activeListColumns = LIST_COLUMNS_NO_CHAPTER_TAGS;
       const retry = await supabase
@@ -570,7 +669,11 @@ export async function setCloudSchool(
       }
       return retry;
     }
-    if (res.error && activeListColumns !== LEGACY_LIST_COLUMNS && /q_code|figure_svg|needs_figure|column|schema cache/i.test(res.error.message)) {
+    if (
+      res.error &&
+      activeListColumns !== LEGACY_LIST_COLUMNS &&
+      /q_code|figure_svg|needs_figure|column|schema cache/i.test(res.error.message)
+    ) {
       activeListColumns = LEGACY_LIST_COLUMNS;
       return supabase
         .from("questions")
@@ -692,8 +795,10 @@ export async function setCloudSchool(
   scheduleLegacyDiagramCheck(schoolId, seq);
 }
 
-// Diagrams can be multi-MB images; load metadata (including lightweight SVG figures, q_code & chapter_tags) first and fetch raster payloads lazily on demand.
+// Diagrams can be multi-MB images; load metadata (including lightweight SVG figures, solution figures, q_code & chapter_tags) first and fetch raster payloads lazily on demand.
 const LIST_COLUMNS =
+  "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,chapter_tags,marks,difficulty,question_type,solution,solution_svg,solution_figure_url,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
+const LIST_COLUMNS_NO_SOLUTION_FIGURES =
   "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,chapter_tags,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
 const LIST_COLUMNS_NO_CHAPTER_TAGS =
   "id,q_code,content,options,figure_description,figure_svg,needs_figure,subject,class_level,board,year,chapter,marks,difficulty,question_type,solution,diagram_mime_type,created_at,updated_at,topic,subtopic,source,syllabus,chapter_key,answer,tags,import_batch";
@@ -929,16 +1034,27 @@ async function insertCloud(items: Question[]) {
   writeChapterTagsSidecar(
     items.filter((q) => (q.chapterTags?.length ?? 0) > 0).map((q) => ({ id: q.id, chapterTags: q.chapterTags })),
   );
+  writeSolutionFiguresSidecar(
+    items
+      .filter((q) => Boolean(q.solutionSvg?.trim() || q.solutionFigureUrl?.trim()))
+      .map((q) => ({ id: q.id, solutionSvg: q.solutionSvg, solutionFigureUrl: q.solutionFigureUrl })),
+  );
   for (let i = 0; i < items.length; i += 250) {
     const slice = items.slice(i, i + 250);
     let { error } = await supabase
       .from("questions")
       .insert(slice.map((q) => ({ ...toRow(q), school_id: schoolId })) as never);
-    if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
-      cloudChapterTagsSupported = false;
+    if (error && /solution_svg|solution_figure_url|chapter_tags|column|schema cache/i.test(error.message)) {
+      if (/solution_svg|solution_figure_url/i.test(error.message)) cloudSolutionFiguresSupported = false;
+      if (/chapter_tags/i.test(error.message)) cloudChapterTagsSupported = false;
       ({ error } = await supabase
         .from("questions")
-        .insert(slice.map((q) => ({ ...toRow(q, false), school_id: schoolId })) as never));
+        .insert(
+          slice.map((q) => ({
+            ...toRow(q, cloudChapterTagsSupported, cloudSolutionFiguresSupported),
+            school_id: schoolId,
+          })) as never,
+        ));
     }
     if (error) {
       cloudError(error, "save questions");
@@ -1113,6 +1229,18 @@ export function updateQuestion(id: string, patch: Partial<Question>) {
     normalizedPatch.chapterTags = cleanTags.length ? cleanTags : undefined;
     writeChapterTagsSidecar([{ id, chapterTags: normalizedPatch.chapterTags }]);
   }
+  if ("solutionSvg" in normalizedPatch || "solutionFigureUrl" in normalizedPatch) {
+    const existing = questions.find((q) => q.id === id);
+    const nextSolSvg =
+      "solutionSvg" in normalizedPatch ? normalizedPatch.solutionSvg?.trim() || undefined : existing?.solutionSvg;
+    const nextSolUrl =
+      "solutionFigureUrl" in normalizedPatch
+        ? normalizedPatch.solutionFigureUrl?.trim() || undefined
+        : existing?.solutionFigureUrl;
+    if ("solutionSvg" in normalizedPatch) normalizedPatch.solutionSvg = nextSolSvg;
+    if ("solutionFigureUrl" in normalizedPatch) normalizedPatch.solutionFigureUrl = nextSolUrl;
+    writeSolutionFiguresSidecar([{ id, solutionSvg: nextSolSvg, solutionFigureUrl: nextSolUrl }]);
+  }
   questions = questions.map((q) => (q.id === id ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
   const schoolId = cloudSchoolId;
@@ -1124,9 +1252,18 @@ export function updateQuestion(id: string, patch: Partial<Question>) {
         .update(rowPayload as never)
         .eq("id", id)
         .then(async ({ error }) => {
-          if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
-            cloudChapterTagsSupported = false;
-            const fallbackRow = toRow(normalizedPatch, false);
+          if (error && /solution_svg|solution_figure_url|chapter_tags|column|schema cache/i.test(error.message)) {
+            if (/solution_svg|solution_figure_url/i.test(error.message)) {
+              cloudSolutionFiguresSupported = false;
+              if (!warnedSolutionFigureColumnMissing) {
+                warnedSolutionFigureColumnMissing = true;
+                toast.info(
+                  "Saved locally. Apply migration 0018_solution_figures.sql in Supabase to sync solution figures across devices.",
+                );
+              }
+            }
+            if (/chapter_tags/i.test(error.message)) cloudChapterTagsSupported = false;
+            const fallbackRow = toRow(normalizedPatch, cloudChapterTagsSupported, cloudSolutionFiguresSupported);
             if (Object.keys(fallbackRow).length === 0) return;
             const retry = await supabase.from("questions").update(fallbackRow as never).eq("id", id);
             if (!retry.error) return;
@@ -1153,6 +1290,15 @@ export function updateMany(ids: string[], patch: Partial<Question>) {
     normalizedPatch.chapterTags = cleanTags.length ? cleanTags : undefined;
     writeChapterTagsSidecar(ids.map((id) => ({ id, chapterTags: normalizedPatch.chapterTags })));
   }
+  if ("solutionSvg" in normalizedPatch || "solutionFigureUrl" in normalizedPatch) {
+    writeSolutionFiguresSidecar(
+      ids.map((id) => ({
+        id,
+        solutionSvg: normalizedPatch.solutionSvg,
+        solutionFigureUrl: normalizedPatch.solutionFigureUrl,
+      })),
+    );
+  }
   const set = new Set(ids);
   questions = questions.map((q) => (set.has(q.id) ? { ...q, ...normalizedPatch } : q));
   persistQuestions();
@@ -1165,9 +1311,10 @@ export function updateMany(ids: string[], patch: Partial<Question>) {
         .update(rowPayload as never)
         .in("id", ids)
         .then(async ({ error }) => {
-          if (error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(error.message)) {
-            cloudChapterTagsSupported = false;
-            const fallbackRow = toRow(normalizedPatch, false);
+          if (error && /solution_svg|solution_figure_url|chapter_tags|column|schema cache/i.test(error.message)) {
+            if (/solution_svg|solution_figure_url/i.test(error.message)) cloudSolutionFiguresSupported = false;
+            if (/chapter_tags/i.test(error.message)) cloudChapterTagsSupported = false;
+            const fallbackRow = toRow(normalizedPatch, cloudChapterTagsSupported, cloudSolutionFiguresSupported);
             if (Object.keys(fallbackRow).length === 0) return;
             const retry = await supabase.from("questions").update(fallbackRow as never).in("id", ids);
             if (!retry.error) return;
@@ -1187,14 +1334,41 @@ export function updateMany(ids: string[], patch: Partial<Question>) {
 export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Partial<Question> }>): Promise<number> {
   if (!patches.length) return 0;
   const sidecarUpdates: Array<{ id: string; chapterTags: ChapterTag[] | undefined }> = [];
+  const solFigSidecarUpdates: Array<{
+    id: string;
+    solutionSvg?: string | undefined;
+    solutionFigureUrl?: string | undefined;
+  }> = [];
+  const existingById = new Map(questions.map((q) => [q.id, q]));
   const normalizedPatches = patches.map(({ id, patch }) => {
-    if (!("chapterTags" in patch)) return { id, patch };
-    const cleanTags = normalizeChapterTags(patch.chapterTags);
-    const nextPatch: Partial<Question> = { ...patch, chapterTags: cleanTags.length ? cleanTags : undefined };
-    sidecarUpdates.push({ id, chapterTags: nextPatch.chapterTags });
+    const nextPatch: Partial<Question> = { ...patch };
+    if ("chapterTags" in nextPatch) {
+      const cleanTags = normalizeChapterTags(nextPatch.chapterTags);
+      nextPatch.chapterTags = cleanTags.length ? cleanTags : undefined;
+      sidecarUpdates.push({ id, chapterTags: nextPatch.chapterTags });
+    }
+    if ("solutionSvg" in nextPatch || "solutionFigureUrl" in nextPatch) {
+      const existing = existingById.get(id);
+      const nextSolSvg =
+        "solutionSvg" in nextPatch ? nextPatch.solutionSvg?.trim() || undefined : existing?.solutionSvg;
+      const nextSolUrl =
+        "solutionFigureUrl" in nextPatch
+          ? nextPatch.solutionFigureUrl?.trim() || undefined
+          : existing?.solutionFigureUrl;
+      if ("solutionSvg" in nextPatch) nextPatch.solutionSvg = nextSolSvg;
+      if ("solutionFigureUrl" in nextPatch) nextPatch.solutionFigureUrl = nextSolUrl;
+      solFigSidecarUpdates.push({ id, solutionSvg: nextSolSvg, solutionFigureUrl: nextSolUrl });
+    }
+    if ("diagramDataUrl" in nextPatch || "figureSvg" in nextPatch) {
+      const existing = existingById.get(id);
+      const nextDiagram = "diagramDataUrl" in nextPatch ? nextPatch.diagramDataUrl : existing?.diagramDataUrl;
+      const nextSvg = "figureSvg" in nextPatch ? nextPatch.figureSvg : existing?.figureSvg;
+      nextPatch.hasDiagram = Boolean(nextSvg?.trim() || nextDiagram);
+    }
     return { id, patch: nextPatch };
   });
   writeChapterTagsSidecar(sidecarUpdates);
+  writeSolutionFiguresSidecar(solFigSidecarUpdates);
 
   const byId = new Map(normalizedPatches.map((p) => [p.id, p.patch]));
   let updated = 0;
@@ -1218,9 +1392,18 @@ export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Par
           const payload = toRow(item.patch);
           if (Object.keys(payload).length === 0) return { error: null };
           const res = await supabase.from("questions").update(payload as never).eq("id", item.id);
-          if (res.error && cloudChapterTagsSupported && /chapter_tags|column|schema cache/i.test(res.error.message)) {
-            cloudChapterTagsSupported = false;
-            const fallback = toRow(item.patch, false);
+          if (res.error && /solution_svg|solution_figure_url|chapter_tags|column|schema cache/i.test(res.error.message)) {
+            if (/solution_svg|solution_figure_url/i.test(res.error.message)) {
+              cloudSolutionFiguresSupported = false;
+              if (!warnedSolutionFigureColumnMissing) {
+                warnedSolutionFigureColumnMissing = true;
+                toast.info(
+                  "Saved locally. Apply migration 0018_solution_figures.sql in Supabase to sync solution figures across devices.",
+                );
+              }
+            }
+            if (/chapter_tags/i.test(res.error.message)) cloudChapterTagsSupported = false;
+            const fallback = toRow(item.patch, cloudChapterTagsSupported, cloudSolutionFiguresSupported);
             if (Object.keys(fallback).length === 0) return { error: null };
             return supabase.from("questions").update(fallback as never).eq("id", item.id);
           }
@@ -1241,6 +1424,93 @@ export async function bulkPatchQuestions(patches: Array<{ id: string; patch: Par
     }
   }
   return updated;
+}
+
+/**
+ * Moves attached question figures (`figureSvg` / `diagramDataUrl`) into the solution figure slot
+ * (`solutionSvg` / `solutionFigureUrl`) for one or more questions without losing lazy-loaded raster data.
+ */
+export async function moveQuestionFiguresToSolution(
+  ids: readonly string[],
+): Promise<{ moved: number; skipped: number }> {
+  const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
+  if (!uniqueIds.length) return { moved: 0, skipped: 0 };
+
+  // Ensure any lazily-loaded raster diagram_data_url payloads are fetched before moving so nothing is lost.
+  await ensureDiagramsLoaded(uniqueIds);
+
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  const patches: Array<{ id: string; patch: Partial<Question> }> = [];
+  let skipped = 0;
+
+  for (const id of uniqueIds) {
+    const q = byId.get(id);
+    if (!q) {
+      skipped++;
+      continue;
+    }
+    const rawSvg = q.figureSvg?.trim() || undefined;
+    const rawUrl = q.diagramDataUrl?.trim() || undefined;
+    if (!rawSvg && !rawUrl) {
+      skipped++;
+      continue;
+    }
+    const extractedSvg = !rawSvg && rawUrl ? (extractSvgFromDataUrl(rawUrl) ?? undefined) : undefined;
+    const nextSolutionSvg = rawSvg ?? extractedSvg ?? q.solutionSvg;
+    const nextSolutionFigureUrl = rawSvg
+      ? (rawUrl && !rawUrl.startsWith("data:image/svg+xml") ? rawUrl : q.solutionFigureUrl)
+      : extractedSvg
+        ? q.solutionFigureUrl
+        : (rawUrl ?? q.solutionFigureUrl);
+
+    patches.push({
+      id,
+      patch: {
+        figureSvg: undefined,
+        diagramDataUrl: undefined,
+        diagramMimeType: undefined,
+        hasDiagram: false,
+        needsFigure: false,
+        solutionSvg: nextSolutionSvg,
+        solutionFigureUrl: nextSolutionFigureUrl,
+      },
+    });
+  }
+
+  if (!patches.length) return { moved: 0, skipped };
+  const moved = await bulkPatchQuestions(patches);
+  return { moved, skipped };
+}
+
+/** Moves a solution figure (`solutionSvg` / `solutionFigureUrl`) back onto the question slot. */
+export async function moveSolutionFigureToQuestion(id: string): Promise<boolean> {
+  const q = questions.find((item) => item.id === id);
+  if (!q) return false;
+  const solSvg = q.solutionSvg?.trim() || undefined;
+  const solUrl = q.solutionFigureUrl?.trim() || undefined;
+  if (!solSvg && !solUrl) return false;
+
+  const updated = await bulkPatchQuestions([
+    {
+      id,
+      patch: {
+        figureSvg: solSvg ?? q.figureSvg,
+        diagramDataUrl: solUrl ?? q.diagramDataUrl,
+        diagramMimeType: solSvg
+          ? "image/svg+xml"
+          : solUrl?.startsWith("data:image/png")
+            ? "image/png"
+            : solUrl?.startsWith("data:image/jpeg")
+              ? "image/jpeg"
+              : q.diagramMimeType,
+        hasDiagram: true,
+        needsFigure: false,
+        solutionSvg: undefined,
+        solutionFigureUrl: undefined,
+      },
+    },
+  ]);
+  return updated > 0;
 }
 
 /**
