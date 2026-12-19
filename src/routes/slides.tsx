@@ -1333,7 +1333,7 @@ function SlideView({
           </div>
           {(slide.figureSvg?.trim() || (slide.diagramDataUrl && brokenDiagramSrc !== slide.diagramDataUrl)) ? (
             <div
-              className={`ml-auto flex h-auto w-2/5 self-start items-center justify-center overflow-visible rounded-2xl p-3 transition-all ${
+              className={`slide-figure-stage ml-auto flex h-auto w-2/5 self-start items-center justify-center overflow-visible rounded-2xl p-3 transition-all ${
                 appearance.isDark
                   ? "bg-white/95 shadow-lg"
                   : "border border-black/10 bg-white/92 shadow-sm"

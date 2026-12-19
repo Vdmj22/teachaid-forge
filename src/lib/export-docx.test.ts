@@ -83,6 +83,9 @@ describe("word export", () => {
     expect(fileNames.some((f) => f.startsWith("word/media/") && f.endsWith(".png"))).toBe(true);
     const docXml = (await zip.file("word/document.xml")?.async("string")) ?? "";
     expect(docXml).toContain("svgBlip");
+    // 420x300 viewBox scales to 340x243 px (3238500 x 2314575 EMUs at 9525 EMU/px)
+    expect(docXml).toContain('cx="3238500"');
+    expect(docXml).toContain('cy="2314575"');
   });
 
   it("cleans bare LaTeX commands outside math delimiters", () => {

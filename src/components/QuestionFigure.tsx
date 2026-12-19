@@ -232,16 +232,15 @@ function domNodeToReact(node: ChildNode, key: string, isRootSvg = false): React.
   }
 
   if (isRootSvg) {
-    props["className"] = "question-figure-svg block w-full max-w-[240px] h-auto max-h-none overflow-visible mx-auto my-1.5";
+    props["className"] = "question-figure-svg block w-full max-w-[340px] h-auto max-h-none overflow-visible mx-auto my-2";
     props["role"] = "img";
     props["preserveAspectRatio"] = "xMidYMid meet";
     props["overflow"] = "visible";
     props["style"] = {
       ...(rootInlineStyle ?? {}),
       display: "block",
-      margin: "6px auto",
+      margin: "8px auto",
       width: "100%",
-      maxWidth: "240px",
       height: "auto",
       maxHeight: "none",
       overflow: "visible",

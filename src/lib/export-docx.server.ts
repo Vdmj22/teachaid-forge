@@ -6,8 +6,8 @@ import { latexToUnicode, replaceBareLatex } from "./latex-unicode";
 
 export type DocxData = z.infer<typeof DocxInput>;
 
-const DOC_MAX_IMG_W = 240;
-const DOC_MAX_IMG_H = 210;
+const DOC_MAX_IMG_W = 340;
+const DOC_MAX_IMG_H = 280;
 // Minimal valid 1x1 white PNG fallback used only if an SVG is supplied without a pre-rasterized PNG.
 const MINIMAL_WHITE_PNG = Uint8Array.from(
   atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"),
@@ -30,7 +30,7 @@ function normalizeLatexForOmml(src: string): string {
     .replace(/\\textstyle\b/g, "");
 }
 
-/** Read intrinsic PNG or JPEG dimensions so high-res raster figures downscale to crisp ~210-240px print size. */
+/** Read intrinsic PNG or JPEG dimensions so high-res raster figures downscale to crisp ~320-340px print size. */
 function imageDimensions(bytes: Uint8Array, type: "png" | "jpg"): { width: number; height: number } {
   const MAX_W = DOC_MAX_IMG_W;
   const MAX_H = DOC_MAX_IMG_H;
@@ -70,12 +70,12 @@ function imageDimensions(bytes: Uint8Array, type: "png" | "jpg"): { width: numbe
       height: Math.max(24, Math.round(h * scale)),
     };
   }
-  return { width: 220, height: 165 };
+  return { width: 320, height: 240 };
 }
 
 function svgDimensions(svg: string): { width: number; height: number } {
   const vb = parseSvgViewBox(svg);
-  if (!vb) return { width: 220, height: 165 };
+  if (!vb) return { width: 320, height: 240 };
   const scale = Math.min(DOC_MAX_IMG_W / vb.width, DOC_MAX_IMG_H / vb.height);
   return {
     width: Math.max(24, Math.round(vb.width * scale)),
@@ -398,7 +398,11 @@ export async function buildDocx(data: DocxData) {
         const vb = parseSvgViewBox(cleanSvg);
         const sizedSvg = vb ? withSvgIntrinsicDimensions(cleanSvg, vb.width, vb.height) : cleanSvg;
         const svgBytes = new TextEncoder().encode(sizedSvg);
-        const dims = rasterBytes ? imageDimensions(rasterBytes, rasterType) : svgDimensions(sizedSvg);
+        const dims = vb
+          ? svgDimensions(sizedSvg)
+          : rasterBytes
+            ? imageDimensions(rasterBytes, rasterType)
+            : svgDimensions(sizedSvg);
         body.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
