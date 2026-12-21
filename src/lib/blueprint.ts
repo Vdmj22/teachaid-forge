@@ -1,6 +1,7 @@
 import {
   buildInstructions,
   dupKey,
+  isDeletedSyllabusQuestion,
   normaliseText,
   orderSectionA,
   questionMatchesScope,
@@ -31,7 +32,7 @@ export const SECTION_MARKS: Record<SectionKey, number> = {
 };
 
 export const SECTION_SHORT_LABEL: Record<SectionKey, { code: string; label: string; marks: number }> = {
-  A: { code: "Sec A", label: "1M MCQ", marks: 1 },
+  A: { code: "Sec A", label: "1M MCQ / VSA", marks: 1 },
   B: { code: "Sec B", label: "2M VSA", marks: 2 },
   C: { code: "Sec C", label: "3M SA", marks: 3 },
   D: { code: "Sec D", label: "5M LA", marks: 5 },
@@ -88,6 +89,7 @@ export interface BlueprintConfig {
   showAnswerLines: boolean;
   answerLineCount: number;
   includeAnswerKeyAtEnd?: boolean | undefined;
+  includeDeletedSyllabus?: boolean | undefined;
   rows: BlueprintRow[];
   seed: number;
 }
@@ -238,6 +240,7 @@ export function computeMatrixAvailability(
     subject: string;
     chapters: readonly string[];
     usedIds: ReadonlySet<string>;
+    includeDeletedSyllabus?: boolean | undefined;
   },
 ): AvailabilityMatrix {
   const matrix: AvailabilityMatrix = {};
@@ -253,6 +256,7 @@ export function computeMatrixAvailability(
   }
 
   for (const q of bank) {
+    if (!params.includeDeletedSyllabus && isDeletedSyllabusQuestion(q)) continue;
     const sec = SECTION_KEYS.find((k) => SECTION_MARKS[k] === q.marks);
     if (!sec) continue;
     for (const ch of chapterList) {
@@ -318,6 +322,7 @@ export function generateBlueprintSets(
     subject: config.subject,
     chapters,
     usedIds,
+    includeDeletedSyllabus: config.includeDeletedSyllabus,
   });
 
   const preset = DIFFICULTY_PRESETS[config.difficultyMix] ?? DIFFICULTY_PRESETS.balanced;
@@ -526,6 +531,7 @@ export function findSwapCandidates(
     chapter?: string | undefined;
     excludeIds: ReadonlySet<string>;
     usedIds?: ReadonlySet<string> | undefined;
+    includeDeletedSyllabus?: boolean | undefined;
   },
 ): Question[] {
   const effectiveChapter = params.chapter?.trim() || targetQuestion.chapter;
@@ -533,6 +539,7 @@ export function findSwapCandidates(
   const targetKey = normaliseText(targetQuestion.content) ? dupKey(targetQuestion) : "";
 
   const candidates = bank.filter((q) => {
+    if (!params.includeDeletedSyllabus && isDeletedSyllabusQuestion(q)) return false;
     if (q.id === targetQuestion.id || params.excludeIds.has(q.id)) return false;
     if (q.marks !== targetQuestion.marks) return false;
     if (targetKey && normaliseText(q.content) && dupKey(q) === targetKey) return false;

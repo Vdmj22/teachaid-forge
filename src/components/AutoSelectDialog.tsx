@@ -3,9 +3,12 @@ import { toast } from "sonner";
 import { AlertTriangle, ArrowDown, ArrowUp, Gem, RefreshCw, Shuffle, Star, Trash2, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import { QUESTION_TYPES } from "@/lib/markdown";
+import { useDeletedSyllabusUnlocked } from "@/lib/admin-settings";
 import {
   ALL_BOARDS,
   NO_SOURCE,
+  ONE_MARK_NON_MCQ_FILTER,
+  ONE_MARK_NON_MCQ_LABEL,
   UNIQUE_QUESTION_TAG,
   autoSelect,
   buildInstructionsFromSections,
@@ -13,7 +16,9 @@ import {
   dupKey,
   eligiblePool,
   filterChaptersForStrictSubject,
+  formatQuestionTypeLabel,
   hasQuestionTag,
+  isDeletedSyllabusQuestion,
   matchesBoardFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
@@ -38,7 +43,6 @@ import {
   SUBJECTS,
   type Difficulty,
   type Question,
-  type QuestionType,
 } from "@/lib/types";
 import { useSchool } from "@/lib/school";
 import {
@@ -77,8 +81,9 @@ export function AutoSelectDialog({
     return perms.subjects.length && !perms.subjects.includes(want) ? perms.subjects[0]! : want;
   });
   const { usedIds } = useUsedQuestionIds({ classLevel, subject });
+  const deletedSyllabusUnlocked = useDeletedSyllabusUnlocked();
   const [chapters, setChapters] = useState<string[]>([]);
-  const [types, setTypes] = useState<QuestionType[]>([]);
+  const [types, setTypes] = useState<string[]>([]);
   const [source, setSource] = useState("");
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
@@ -89,15 +94,28 @@ export function AutoSelectDialog({
   const [allowRepeats, setAllowRepeats] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
+  const [includeDeletedSyllabus, setIncludeDeletedSyllabus] = useState(false);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000));
   const [picked, setPicked] = useState<Question[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [acceptedShortfall, setAcceptedShortfall] = useState(false);
   const [grouping, setGrouping] = useState<"question" | "topic">("question");
 
+  const allowDeletedNow = deletedSyllabusUnlocked && includeDeletedSyllabus;
+
+  const deletedInScopeCount = useMemo(
+    () =>
+      bank.filter(
+        (q) =>
+          isDeletedSyllabusQuestion(q) &&
+          questionMatchesScope(q, { board, classLevel, subject }),
+      ).length,
+    [bank, board, classLevel, subject],
+  );
+
   const uniqueTaggedCount = useMemo(
-    () => bank.filter((q) => hasQuestionTag(q, UNIQUE_QUESTION_TAG)).length,
-    [bank],
+    () => bank.filter((q) => (allowDeletedNow || !isDeletedSyllabusQuestion(q)) && hasQuestionTag(q, UNIQUE_QUESTION_TAG)).length,
+    [bank, allowDeletedNow],
   );
 
   const sourceOptions = useMemo(
@@ -108,13 +126,14 @@ export function AutoSelectDialog({
   const sourceBank = useMemo(
     () =>
       bank.filter((q) => {
+        if (!allowDeletedNow && isDeletedSyllabusQuestion(q)) return false;
         if (favoritesOnly && !favorites.has(q.id)) return false;
         if (uniqueTaggedOnly && !hasQuestionTag(q, UNIQUE_QUESTION_TAG)) return false;
         if (diffFilter && q.difficulty !== diffFilter) return false;
         if (source && !matchesSourceFilter(q.source, source)) return false;
         return true;
       }),
-    [bank, favoritesOnly, uniqueTaggedOnly, diffFilter, source, favorites],
+    [bank, allowDeletedNow, favoritesOnly, uniqueTaggedOnly, diffFilter, source, favorites],
   );
 
   const yearOptions = useMemo(() => {
@@ -193,10 +212,11 @@ export function AutoSelectDialog({
     difficulty: useDiff ? diff : null,
     excludeIds: excludedIds,
     seed,
+    includeDeletedSyllabus: allowDeletedNow,
   };
   const pool = useMemo(
     () => eligiblePool(sourceBank, criteria),
-    [sourceBank, board, classLevel, subject, chapters, types, yearFrom, yearTo, excludedIds], // eslint-disable-line react-hooks/exhaustive-deps
+    [sourceBank, board, classLevel, subject, chapters, types, yearFrom, yearTo, excludedIds, allowDeletedNow], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const availability = useMemo(() => {
     const m: Record<number, number> = {};
@@ -516,9 +536,27 @@ export function AutoSelectDialog({
             <div className="rounded-md border border-border p-2">
               <p className="mb-1 text-xs font-semibold">Question types (optional)</p>
               <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTypes(
+                      types.includes(ONE_MARK_NON_MCQ_FILTER)
+                        ? types.filter((x) => x !== ONE_MARK_NON_MCQ_FILTER)
+                        : [...types, ONE_MARK_NON_MCQ_FILTER],
+                    )
+                  }
+                  className={`rounded-full border px-2 py-0.5 text-xs ${
+                    types.includes(ONE_MARK_NON_MCQ_FILTER)
+                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                      : "border-border"
+                  }`}
+                >
+                  {ONE_MARK_NON_MCQ_LABEL}
+                </button>
                 {QUESTION_TYPES.map((t) => (
                   <button
                     key={t}
+                    type="button"
                     onClick={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])}
                     className={`rounded-full border px-2 py-0.5 text-xs ${
                       types.includes(t) ? "border-primary bg-primary/10 text-primary" : "border-border"
@@ -621,6 +659,18 @@ export function AutoSelectDialog({
                   )}
                 </span>
               </label>
+              {deletedSyllabusUnlocked && (
+                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={includeDeletedSyllabus}
+                    onChange={(e) => setIncludeDeletedSyllabus(e.target.checked)}
+                  />
+                  <span>
+                    Include Deleted Syllabus ({deletedInScopeCount})
+                  </span>
+                </label>
+              )}
               <label className="mt-2 flex items-center gap-2 text-xs">
                 Seed{" "}
                 <input
@@ -733,6 +783,9 @@ export function AutoSelectDialog({
                       <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
                         <strong>{i + 1}.</strong>
                         <span className="rounded-full bg-primary/10 px-2 text-primary">{q.marks}m</span>
+                        <span className="rounded-full border border-border bg-card px-2 text-foreground">
+                          {formatQuestionTypeLabel(q)}
+                        </span>
                         <span className="rounded-full bg-muted px-2">{q.difficulty}</span>
                         <span className="text-muted-foreground">{q.chapter}</span>
                         <span className="ml-auto flex gap-1">

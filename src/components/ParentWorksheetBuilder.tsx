@@ -39,7 +39,16 @@ import {
   PARENT_DEFAULT_WATERMARK,
   parentAssignedClassList,
 } from "@/lib/parent-portal";
-import { autoSelect, formatMcqOption, mcqAnswerIndex, orderSectionA, scaleDistribution } from "@/lib/qbank";
+import {
+  autoSelect,
+  filterChaptersForStrictSubject,
+  formatMcqOption,
+  mcqAnswerIndex,
+  normalizeChapterForComparison,
+  orderSectionA,
+  questionChaptersInScope,
+  scaleDistribution,
+} from "@/lib/qbank";
 import { refreshSchool, useSchool } from "@/lib/school";
 import {
   clearWorksheet,
@@ -60,7 +69,7 @@ import {
   verifyStudentPin,
   type StudentWorksheetRecord,
 } from "@/lib/student-worksheets";
-import { chaptersFor, useCustomChapters } from "@/lib/syllabus";
+import { chaptersFor, matchChapter, useCustomChapters } from "@/lib/syllabus";
 import { SECTION_KEYS, SECTION_META, subjectList, type PaperConfig, type Question, type SectionKey } from "@/lib/types";
 import { notifySavedPapersChanged, useUsedQuestionIds } from "@/lib/used-questions";
 
@@ -169,7 +178,8 @@ export function ParentWorksheetBuilder() {
   );
 
   const subjectOptions = useMemo(() => {
-    if (perms.subjects.length) return perms.subjects;
+    const assigned = perms.subjects.length ? subjectList(perms.subjects.join(", ")) : [];
+    if (assigned.length) return assigned;
     const fromBank = Array.from(new Set(classBoardBank.flatMap((q) => subjectList(q.subject)))).sort();
     return fromBank.length ? fromBank : ["Mathematics"];
   }, [perms.subjects, classBoardBank]);
@@ -245,24 +255,71 @@ export function ParentWorksheetBuilder() {
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds]);
 
+  const syllabusChapterObjects = useMemo(() => {
+    if (!activeClass || !assignedBoard) return [];
+    return chaptersFor(assignedBoard, activeClass, subject, customChapters);
+  }, [assignedBoard, activeClass, subject, customChapters]);
+
+  const syllabusChapters = useMemo(
+    () => syllabusChapterObjects.map((c) => c.name),
+    [syllabusChapterObjects],
+  );
+
+  const resolveCanonicalChapter = useMemo(() => {
+    const normMap = new Map<string, string>();
+    for (const name of syllabusChapters) {
+      const exact = name.trim().toLowerCase();
+      if (exact && !normMap.has(exact)) normMap.set(exact, name);
+      const norm = normalizeChapterForComparison(name);
+      if (norm && !normMap.has(norm)) normMap.set(norm, name);
+    }
+    return (rawChapter: string): string => {
+      const clean = rawChapter.trim();
+      if (!clean) return "";
+      const byExact = normMap.get(clean.toLowerCase());
+      if (byExact) return byExact;
+      const byNorm = normMap.get(normalizeChapterForComparison(clean));
+      if (byNorm) return byNorm;
+      const matched = matchChapter(clean, null, syllabusChapterObjects);
+      if (matched?.name) return matched.name;
+      return clean;
+    };
+  }, [syllabusChapters, syllabusChapterObjects]);
+
   const chapterOptions = useMemo(() => {
     if (!activeClass || !assignedBoard) return [];
-    const syl = chaptersFor(assignedBoard, activeClass, subject, customChapters).map((c) => c.name);
-    const fromBank = scopedBank.map((q) => q.chapter).filter(Boolean);
-    return [...new Set([...syl, ...fromBank])];
-  }, [assignedBoard, activeClass, subject, customChapters, scopedBank]);
+    const fromBankRaw = scopedBank.flatMap((q) =>
+      questionChaptersInScope(q, { classLevel: activeClass, subject }).map(resolveCanonicalChapter),
+    );
+    const filteredBank = filterChaptersForStrictSubject(fromBankRaw.filter(Boolean), {
+      board: assignedBoard,
+      classLevels: [activeClass],
+      subjects: [subject],
+      custom: customChapters,
+    });
+    return [...new Set([...syllabusChapters, ...filteredBank])];
+  }, [assignedBoard, activeClass, subject, customChapters, scopedBank, syllabusChapters, resolveCanonicalChapter]);
 
   const chapterStats = useMemo(() => {
     const fresh = new Map<string, number>();
     const total = new Map<string, number>();
     for (const q of scopedBank) {
-      total.set(q.chapter, (total.get(q.chapter) ?? 0) + 1);
-      if (!excludedSet.has(q.id)) {
-        fresh.set(q.chapter, (fresh.get(q.chapter) ?? 0) + 1);
+      const chapters = Array.from(
+        new Set(
+          questionChaptersInScope(q, { classLevel: activeClass, subject })
+            .map(resolveCanonicalChapter)
+            .filter(Boolean),
+        ),
+      );
+      for (const ch of chapters) {
+        total.set(ch, (total.get(ch) ?? 0) + 1);
+        if (!excludedSet.has(q.id)) {
+          fresh.set(ch, (fresh.get(ch) ?? 0) + 1);
+        }
       }
     }
     return { fresh, total };
-  }, [scopedBank, excludedSet]);
+  }, [scopedBank, excludedSet, activeClass, subject, resolveCanonicalChapter]);
 
   const totalFreshAvailable = useMemo(
     () => scopedBank.filter((q) => !excludedSet.has(q.id)).length,
@@ -272,6 +329,11 @@ export function ParentWorksheetBuilder() {
   const practicedInScope = useMemo(
     () => scopedBank.filter((q) => ownUsedIds.has(q.id)).length,
     [scopedBank, ownUsedIds],
+  );
+
+  const excludedByTeacherCount = useMemo(
+    () => (excludeTeacherUsed ? scopedBank.filter((q) => teacherUsedIds.has(q.id)).length : 0),
+    [scopedBank, excludeTeacherUsed, teacherUsedIds],
   );
 
   const readyChaptersCount = useMemo(
@@ -1120,6 +1182,36 @@ export function ParentWorksheetBuilder() {
                     : `Found ${allQuestions.length} school question(s), but none match Class "${activeClass}", Board "${assignedBoard}", and Subject "${subject}". Ask your school admin to check your assigned class, board, or subjects.`}
                 </p>
               </div>
+            </div>
+          </div>
+        ) : totalFreshAvailable === 0 ? (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm shadow-paper">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Info className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                <div className="space-y-1">
+                  <p className="font-semibold text-foreground">
+                    All {scopedBank.length} questions in {activeClass} ({subject}) are currently filtered out
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {practicedInScope > 0 && !includePracticed
+                      ? `${practicedInScope} question(s) have already been practiced.`
+                      : null}
+                    {excludedByTeacherCount > 0
+                      ? ` ${excludedByTeacherCount} question(s) are reserved by teacher papers.`
+                      : null}
+                  </p>
+                </div>
+              </div>
+              {practicedInScope > 0 && !includePracticed && (
+                <button
+                  type="button"
+                  onClick={() => setIncludePracticed(true)}
+                  className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                >
+                  Include practiced ({practicedInScope})
+                </button>
+              )}
             </div>
           </div>
         ) : null}

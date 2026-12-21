@@ -1,17 +1,22 @@
 import { useWebMCP } from "use-webmcp-tool";
 import { runWebMCPTool } from "@/lib/webmcp-telemetry";
+import { useDeletedSyllabusUnlocked } from "@/lib/admin-settings";
 import {
   dedupeUniqueQuestions,
   filterChaptersForStrictSubject,
   formatMcqOption,
+  formatQuestionTypeLabel,
   formatStaffQuestionId,
   formatYearList,
   hasMissingMetadata,
   hasQuestionTag,
   hasRawBrMarkup,
+  isDeletedSyllabusQuestion,
+  isOneMarkNonMcq,
   isPossibleSpoilerFigure,
   matchesBoardFilter,
   matchesChapterFilter,
+  matchesQuestionTypeFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
   matchesTopicFilter,
@@ -28,6 +33,9 @@ import {
   NO_TOPIC,
   NO_YEAR,
   normalizeChapterTags,
+  normalizeQuestionType,
+  ONE_MARK_NON_MCQ_FILTER,
+  ONE_MARK_NON_MCQ_LABEL,
   questionChaptersInScope,
   questionMatchesScope,
   toggleQuestionTag,
@@ -173,6 +181,7 @@ import {
   type ChapterTag,
   type Difficulty,
   type Question,
+  type QuestionType,
 } from "@/lib/types";
 
 export const Route = createFileRoute("/")({
@@ -255,6 +264,8 @@ interface Filters {
   missingMetaOnly: boolean;
   favoritesOnly: boolean;
   uniqueTaggedOnly: boolean;
+  oneMarkNonMcqOnly: boolean;
+  includeDeletedSyllabus: boolean;
   uniqueOnly: boolean;
   unusedOnly: boolean;
   showAll: boolean;
@@ -280,6 +291,8 @@ const DEFAULT_FILTERS: Filters = {
   missingMetaOnly: false,
   favoritesOnly: false,
   uniqueTaggedOnly: false,
+  oneMarkNonMcqOnly: false,
+  includeDeletedSyllabus: false,
   uniqueOnly: false,
   unusedOnly: false,
   showAll: false,
@@ -306,6 +319,7 @@ function normaliseStoredFilters(raw: unknown): Filters {
     subject: normaliseMultiFilter(r["subject"]),
     classLevel: normaliseMultiFilter(r["classLevel"]),
     topic: normaliseMultiFilter(r["topic"]),
+    includeDeletedSyllabus: false,
   };
 }
 
@@ -861,6 +875,7 @@ function BankPage() {
     setPage(1);
   }, []);
 
+  const deletedSyllabusUnlocked = useDeletedSyllabusUnlocked();
   const {
     query,
     board,
@@ -881,10 +896,13 @@ function BankPage() {
     missingMetaOnly,
     favoritesOnly,
     uniqueTaggedOnly,
+    oneMarkNonMcqOnly,
+    includeDeletedSyllabus,
     uniqueOnly,
     unusedOnly,
     showAll,
   } = f;
+  const allowDeletedNow = deletedSyllabusUnlocked && includeDeletedSyllabus;
 
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
@@ -925,6 +943,16 @@ function BankPage() {
   const syncStatus = useBankSyncStatus();
   const loading = !filtersLoaded || questionsLoading;
 
+  const deletedSyllabusCount = useMemo(
+    () => questions.filter((q) => isDeletedSyllabusQuestion(q)).length,
+    [questions],
+  );
+
+  const visibleBank = useMemo(
+    () => (allowDeletedNow ? questions : questions.filter((q) => !isDeletedSyllabusQuestion(q))),
+    [questions, allowDeletedNow],
+  );
+
   // Single-pass memoized bank statistics (replaces O(N^2) latestBatch and repeated filter passes).
   const stats = useMemo(() => {
     const chapterSet = new Set<string>();
@@ -944,8 +972,9 @@ function BankPage() {
     let missingMetaCount = 0;
     let favCount = 0;
     let uniqueTaggedCount = 0;
+    let oneMarkNonMcqCount = 0;
 
-    for (const q of questions) {
+    for (const q of visibleBank) {
       if (q.chapter.trim()) chapterSet.add(q.chapter);
       else noChapterCount++;
 
@@ -977,10 +1006,11 @@ function BankPage() {
       if (missingAnswer(q)) noAnsCount++;
       if (favorites.has(q.id)) favCount++;
       if (hasQuestionTag(q, UNIQUE_QUESTION_TAG)) uniqueTaggedCount++;
+      if (isOneMarkNonMcq(q)) oneMarkNonMcqCount++;
     }
     let bestBatchCount = 0;
     if (bestBatch) {
-      for (const q of questions) if (q.importBatch === bestBatch) bestBatchCount++;
+      for (const q of visibleBank) if (q.importBatch === bestBatch) bestBatchCount++;
     }
     const sortEntries = (m: Map<string, number>) =>
       Array.from(m.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
@@ -1002,6 +1032,8 @@ function BankPage() {
       missingMetaCount,
       favoritesCount: favCount,
       uniqueTaggedCount,
+      oneMarkNonMcqCount,
+      deletedSyllabusCount,
       classCountMap: classMap,
       subjectCountMap: subjectMap,
       boards: sortEntries(boardMap),
@@ -1009,7 +1041,7 @@ function BankPage() {
       classes: sortEntries(classMap),
       subjects: sortEntries(subjectMap),
     };
-  }, [questions, favorites]);
+  }, [visibleBank, favorites, deletedSyllabusCount]);
 
   const {
     bankDuplicates,
@@ -1017,46 +1049,46 @@ function BankPage() {
     scanning: dupScanning,
     scanDeferred: dupScanDeferred,
     triggerScan: triggerDupScan,
-  } = useDuplicateScan(questions, allowDelete);
+  } = useDuplicateScan(visibleBank, allowDelete);
 
   const searchIndex = useMemo(() => {
     const map = new Map<string, string>();
-    for (const q of questions) map.set(q.id, buildSearchText(q));
+    for (const q of visibleBank) map.set(q.id, buildSearchText(q));
     return map;
-  }, [questions]);
+  }, [visibleBank]);
 
   const years = useMemo(
-    () => [NO_YEAR, ...Array.from(new Set(questions.flatMap((q) => yearList(q.year)))).sort()],
-    [questions],
+    () => [NO_YEAR, ...Array.from(new Set(visibleBank.flatMap((q) => yearList(q.year)))).sort()],
+    [visibleBank],
   );
 
   const boardOptions = useMemo(() => {
-    const customBoards = questions.flatMap((q) => boardList(q.board));
+    const customBoards = visibleBank.flatMap((q) => boardList(q.board));
     return Array.from(new Set([...BOARDS, ...customBoards]));
-  }, [questions]);
+  }, [visibleBank]);
 
   const sourceOptions = useMemo(() => {
-    const customSources = questions.flatMap((q) => sourceList(q.source));
+    const customSources = visibleBank.flatMap((q) => sourceList(q.source));
     return Array.from(new Set([...BOOK_SOURCES, ...customSources]));
-  }, [questions]);
+  }, [visibleBank]);
 
   const subjectOptions = useMemo(() => {
-    const customSubjects = questions.flatMap((q) => subjectList(q.subject));
+    const customSubjects = visibleBank.flatMap((q) => subjectList(q.subject));
     return Array.from(new Set([...SUBJECTS, ...customSubjects]));
-  }, [questions]);
+  }, [visibleBank]);
 
   const allBankTopics = useMemo(
-    () => Array.from(new Set(questions.flatMap((q) => topicList(q.topic)))).sort(),
-    [questions],
+    () => Array.from(new Set(visibleBank.flatMap((q) => topicList(q.topic)))).sort(),
+    [visibleBank],
   );
 
   /** Questions matching board/class/subject (including multi-chapter tags) — the scope chapter & topic options come from. */
   const scoped = useMemo(
     () =>
-      questions.filter((q) =>
+      visibleBank.filter((q) =>
         questionMatchesScope(q, { board, classLevel, subject }),
       ),
-    [questions, board, classLevel, subject],
+    [visibleBank, board, classLevel, subject],
   );
 
   const realSelectedClasses = useMemo(
@@ -1181,7 +1213,8 @@ function BankPage() {
       }
       if (!matchesTopicFilter(item.topic, topic)) return false;
       if (difficulty !== "All" && item.difficulty !== difficulty) return false;
-      if (qtype !== "All" && item.questionType !== qtype) return false;
+      if (qtype !== "All" && !matchesQuestionTypeFilter(item, qtype)) return false;
+      if (oneMarkNonMcqOnly && !isOneMarkNonMcq(item)) return false;
       if (batch && item.importBatch !== batch) return false;
       if (brCodeOnly && !hasRawBrMarkup(item)) return false;
       if (needsFigure && !needsFigureImage(item)) return false;
@@ -1218,6 +1251,7 @@ function BankPage() {
     topic,
     difficulty,
     qtype,
+    oneMarkNonMcqOnly,
     batch,
     marks,
     brCodeOnly,
@@ -1265,6 +1299,8 @@ function BankPage() {
       ["missingMetaOnly", "Missing metadata"],
       ["favoritesOnly", "Favorites"],
       ["uniqueTaggedOnly", "Unique tagged"],
+      ["oneMarkNonMcqOnly", "1M Non-MCQ"],
+      ["includeDeletedSyllabus", "Include Deleted Syllabus"],
       ["uniqueOnly", "Hide duplicates"],
       ["unusedOnly", "Unused only"],
     ];
@@ -1817,7 +1853,7 @@ function BankPage() {
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard
           label="Questions"
-          value={questions.length}
+          value={visibleBank.length}
           hint={school ? "School bank" : "On this device"}
           onClick={() => set({ showAll: true })}
           active={showAll && activeFilters === 0}
@@ -1901,7 +1937,12 @@ function BankPage() {
             options={DIFFICULTIES}
             label="Difficulty"
           />
-          <Facet value={qtype} onChange={(v) => set({ qtype: v })} options={QUESTION_TYPES} label="Type" />
+          <Facet
+            value={qtype}
+            onChange={(v) => set({ qtype: v })}
+            options={[{ value: ONE_MARK_NON_MCQ_FILTER, label: ONE_MARK_NON_MCQ_LABEL }, ...QUESTION_TYPES]}
+            label="Type"
+          />
           {batch && (
             <button
               type="button"
@@ -1953,6 +1994,36 @@ function BankPage() {
             <Gem className="size-3.5" />
             Unique tagged ({stats.uniqueTaggedCount})
           </button>
+          <button
+            type="button"
+            onClick={() => set({ oneMarkNonMcqOnly: !oneMarkNonMcqOnly })}
+            aria-pressed={oneMarkNonMcqOnly}
+            title="1-mark VSA, Assertion-Reasoning, Fill-in-the-Blanks, and True/False (excludes MCQs)"
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              oneMarkNonMcqOnly
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-input bg-background hover:bg-muted"
+            }`}
+          >
+            {ONE_MARK_NON_MCQ_LABEL} ({stats.oneMarkNonMcqCount})
+          </button>
+          {deletedSyllabusUnlocked && (
+            <label
+              title="Opt-in to include questions tagged DELETED (RD SHARMA) or Deleted(Syllabus) for this session"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                includeDeletedSyllabus
+                  ? "border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  : "border-input bg-background hover:bg-muted"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={includeDeletedSyllabus}
+                onChange={(e) => set({ includeDeletedSyllabus: e.target.checked })}
+              />
+              Include Deleted Syllabus ({stats.deletedSyllabusCount})
+            </label>
+          )}
           <button
             type="button"
             onClick={() => set({ uniqueOnly: !uniqueOnly })}
@@ -2516,6 +2587,13 @@ function BankPage() {
               </button>
               <button
                 type="button"
+                onClick={() => set({ oneMarkNonMcqOnly: true })}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-medium tabular-nums hover:border-primary hover:bg-primary/5"
+              >
+                {ONE_MARK_NON_MCQ_LABEL} ({stats.oneMarkNonMcqCount})
+              </button>
+              <button
+                type="button"
                 onClick={() => set({ difficulty: "HOTS" })}
                 className="rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-500/15 dark:text-violet-300"
               >
@@ -2932,7 +3010,14 @@ const QuestionCard = memo(function QuestionCard({
         )}
         <span className={`rounded-full px-2 py-0.5 font-medium ${diffColor[item.difficulty]}`}>{item.difficulty}</span>
         {item.chapter && <span className="rounded-full border border-border px-2 py-0.5">{item.chapter}</span>}
-        <span className="rounded-full bg-muted px-2 py-0.5">{item.questionType}</span>
+        <span className="rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground">
+          {formatQuestionTypeLabel(item)}
+        </span>
+        {isDeletedSyllabusQuestion(item) && (
+          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+            Deleted syllabus
+          </span>
+        )}
         {bankDuplicates.has(item.id) && (() => {
           const dup = bankDuplicates.get(item.id)!;
           return (
@@ -3157,16 +3242,20 @@ function Facet({
   label: string;
   value: string;
   onChange: (v: string) => void;
-  options: readonly string[];
+  options: readonly (string | { value: string; label: string })[];
 }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} className={fieldClass}>
       <option value="All">{label}: All</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {label}: {o}
-        </option>
-      ))}
+      {options.map((o) => {
+        const val = typeof o === "string" ? o : o.value;
+        const lbl = typeof o === "string" ? o : o.label;
+        return (
+          <option key={val} value={val}>
+            {label}: {lbl}
+          </option>
+        );
+      })}
     </select>
   );
 }
@@ -4409,7 +4498,10 @@ function EditDialog({
   onClose: () => void;
 }) {
   const custom = useCustomChapters();
-  const [draft, setDraft] = useState(question);
+  const [draft, setDraft] = useState<Question>(() => ({
+    ...question,
+    questionType: normalizeQuestionType(question.questionType, question.marks, question.options),
+  }));
   const [selectedClasses, setSelectedClasses] = useState<string[]>(() => classList(question.classLevel));
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>(() => subjectList(question.subject));
   const [selectedTopics, setSelectedTopics] = useState<string[]>(() => topicList(question.topic));
@@ -4684,7 +4776,7 @@ function EditDialog({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div>
             <input
               list="edit-chapter-suggestions"
@@ -4706,6 +4798,18 @@ function EditDialog({
             onChange={(e) => setDraft({ ...draft, marks: Math.max(1, Number(e.target.value) || 1) })}
             className={`${fieldClass} w-full`}
           />
+          <select
+            aria-label="Question type"
+            value={draft.questionType}
+            onChange={(e) => setDraft({ ...draft, questionType: e.target.value as QuestionType })}
+            className={`${fieldClass} w-full`}
+          >
+            {QUESTION_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
           <select
             value={draft.difficulty}
             onChange={(e) => setDraft({ ...draft, difficulty: e.target.value as Difficulty })}

@@ -3,7 +3,7 @@
  * transfer helpers (applying smart case-study splitting, sub-question formatting,
  * metadata carry-over, and reliable in-memory + localStorage handoff).
  */
-import { resolveQuestionFigureUrl } from "./figure-roundtrip";
+import { resolveQuestionFigureUrl, resolveSolutionFigureUrl } from "./figure-roundtrip";
 import type { Difficulty, PaperConfig, Question, QuestionType } from "./types";
 import type { QuestionLayout } from "./slide-layout";
 import { splitQuestionForSlides } from "./slide-split";
@@ -19,6 +19,10 @@ export interface Slide {
   year?: string | undefined;
   answer?: string | undefined;
   solution?: string | undefined;
+  /** Teacher-only solution diagram markup (never rendered on student question slide or PPTX question card). */
+  solutionSvg?: string | undefined;
+  /** Teacher-only solution diagram URL (never rendered on student question slide or PPTX question card). */
+  solutionFigureUrl?: string | undefined;
   partLabel?: string | undefined;
   content: string;
   options: string[];
@@ -126,6 +130,8 @@ export function slidesFromWorksheetQuestions(
     figureSvg: q.figureSvg?.trim() || undefined,
     diagramDataUrl: resolveQuestionFigureUrl(q),
     diagramMimeType: q.figureSvg?.trim() ? "image/svg+xml" : q.diagramMimeType,
+    ...(q.solutionSvg?.trim() ? { solutionSvg: q.solutionSvg.trim() } : {}),
+    ...(resolveSolutionFigureUrl(q) ? { solutionFigureUrl: resolveSolutionFigureUrl(q) } : {}),
   }));
 
   const slides = splitSlideList(rawSlides);
@@ -160,6 +166,7 @@ export function saveTransferredSlides(slides: Slide[], meta: SlideDeckMeta): boo
         ...s,
         diagramDataUrl: undefined,
         diagramMimeType: undefined,
+        solutionFigureUrl: undefined,
       }));
       window.localStorage.setItem(SLIDES_STORAGE_KEY, JSON.stringify(compact));
       window.localStorage.setItem(SLIDES_META_STORAGE_KEY, JSON.stringify(meta));

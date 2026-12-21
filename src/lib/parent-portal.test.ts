@@ -107,4 +107,35 @@ describe("parent portal policy", () => {
     expect(sections).toEqual({ A: ["q1"], B: ["q2"], C: ["q3"], D: ["q5"], E: ["q4"] });
     expect(generateFreshParentSeed()).toBeGreaterThan(0);
   });
+
+  it("matches multi-subject strings, aliases, and cross-grade chapterTags while excluding deleted syllabus items", () => {
+    const bank = [
+      makeQ("alias-subj", { classLevel: "Class 12", board: "CBSE", subject: "Maths, Applied Maths" }),
+      makeQ("tag-match", {
+        classLevel: "Class 11",
+        board: "CBSE",
+        subject: "Physics",
+        chapter: "Kinematics",
+        chapterTags: [{ classLevel: "Class 12", subject: "Mathematics", chapter: "Vectors" }],
+      }),
+      makeQ("deleted-tag", {
+        classLevel: "Class 12",
+        board: "CBSE",
+        subject: "Mathematics",
+        tags: ["DELETED (RD SHARMA)"],
+      }),
+      makeQ("deleted-syl", {
+        classLevel: "Class 12",
+        board: "CBSE",
+        subject: "Mathematics",
+        syllabus: "Deleted(Syllabus)",
+      }),
+    ];
+    const filtered = filterParentEligibleBank(bank, {
+      assignedClass: "Class 12",
+      assignedBoard: "CBSE",
+      subjects: ["Mathematics"],
+    });
+    expect(filtered.map((q) => q.id)).toEqual(["alias-subj", "tag-match"]);
+  });
 });

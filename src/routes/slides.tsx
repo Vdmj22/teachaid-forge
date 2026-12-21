@@ -33,15 +33,20 @@ import { QuestionLayoutToolbar } from "@/components/QuestionLayoutToolbar";
 import { InkLayer, InkToolbar, type InkTool } from "@/components/SlideInk";
 import { SlideStudioBar } from "@/components/SlideStudioBar";
 import { SlideWatermarkLayer } from "@/components/SlideWatermark";
+import { useDeletedSyllabusUnlocked } from "@/lib/admin-settings";
 import { extractQuestions, generateQuestionDiagram } from "@/lib/ai.functions";
-import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { resolveQuestionFigureUrl, resolveSolutionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import { QUESTION_TYPES } from "@/lib/markdown";
 import {
   dedupeUniqueQuestions,
   dupKey,
   formatMcqOption,
+  formatQuestionTypeLabel,
   formatYearList,
   hasQuestionTag,
+  isDeletedSyllabusQuestion,
   matchesBoardFilter,
+  matchesQuestionTypeFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
   matchesYear,
@@ -49,6 +54,8 @@ import {
   mergeYearLists,
   NO_SOURCE,
   NO_YEAR,
+  ONE_MARK_NON_MCQ_FILTER,
+  ONE_MARK_NON_MCQ_LABEL,
   UNIQUE_QUESTION_TAG,
   yearList,
 } from "@/lib/qbank";
@@ -228,6 +235,8 @@ function SlidesPage() {
         figureSvg: q.figureSvg?.trim() || undefined,
         diagramDataUrl: resolveQuestionFigureUrl(q),
         diagramMimeType: q.figureSvg?.trim() ? "image/svg+xml" : q.diagramMimeType,
+        ...(q.solutionSvg?.trim() ? { solutionSvg: q.solutionSvg.trim() } : {}),
+        ...(resolveSolutionFigureUrl(q) ? { solutionFigureUrl: resolveSolutionFigureUrl(q) } : {}),
       })),
     );
     if (opts?.meta?.board) setBoard(opts.meta.board);
@@ -1278,7 +1287,7 @@ function SlideView({
               )}
               <span aria-hidden="true">·</span>
               <span className="whitespace-nowrap">
-                {slide.questionType} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}
+                {formatQuestionTypeLabel(slide)} · {slide.marks} mark{slide.marks === 1 ? "" : "s"}
               </span>
             </div>
           ) : (
@@ -1289,7 +1298,7 @@ function SlideView({
           </span>
         </div>
 
-        <div className="flex min-h-0 flex-1 gap-6">
+        <div className="flex min-h-0 flex-1 gap-6 pb-[14%]">
           <div
             ref={boxRef}
             data-testid="slide-question"
@@ -1333,7 +1342,7 @@ function SlideView({
           </div>
           {(slide.figureSvg?.trim() || (slide.diagramDataUrl && brokenDiagramSrc !== slide.diagramDataUrl)) ? (
             <div
-              className={`slide-figure-stage ml-auto flex h-auto w-2/5 self-start items-center justify-center overflow-visible rounded-2xl p-3 transition-all ${
+              className={`slide-figure-stage ml-auto flex h-auto w-2/5 max-w-[380px] self-start items-center justify-center overflow-visible rounded-2xl p-3 transition-all ${
                 appearance.isDark
                   ? "bg-white/95 shadow-lg"
                   : "border border-black/10 bg-white/92 shadow-sm"
@@ -1358,7 +1367,7 @@ function SlideView({
             </div>
           ) : slide.figureDescription ? (
             <div
-              className="ml-auto max-h-[72%] w-2/5 self-start rounded-2xl border border-dashed p-3 text-sm italic"
+              className="ml-auto max-h-[75%] w-2/5 self-start rounded-2xl border border-dashed p-3 text-sm italic"
               style={{
                 borderColor: appearance.glassEnabled ? appearance.cardBorderCss : `#${appearance.mutedHex}55`,
                 backgroundColor: appearance.glassEnabled ? appearance.glassBgRgba : undefined,
@@ -1398,6 +1407,7 @@ function SlideAnswerOverlay({
 }) {
   const hasAnswer = Boolean(slide.answer?.trim());
   const hasSolution = Boolean(slide.solution?.trim());
+  const hasSolutionFigure = Boolean(slide.solutionSvg?.trim() || slide.solutionFigureUrl?.trim());
   const matchedIdx = hasAnswer && slide.options.length > 0 ? mcqAnswerIndex(slide.answer, slide.options) : -1;
   const displayAnswer =
     matchedIdx >= 0 ? formatMcqOption(slide.options[matchedIdx]!, matchedIdx) : slide.answer?.trim() ?? "";
@@ -1405,7 +1415,7 @@ function SlideAnswerOverlay({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute inset-x-4 z-40 max-h-[46%] overflow-y-auto rounded-lg border p-4 text-left shadow-lg backdrop-blur-md ${
+      className={`absolute inset-x-4 z-40 max-h-[54%] overflow-y-auto rounded-lg border p-4 text-left shadow-lg backdrop-blur-md ${
         isDark
           ? "border-emerald-400/40 bg-slate-950/92 text-slate-100"
           : "border-emerald-600/35 bg-card/95 text-foreground"
@@ -1432,7 +1442,7 @@ function SlideAnswerOverlay({
           <X className="size-3.5" />
         </button>
       </div>
-      {!hasAnswer && !hasSolution ? (
+      {!hasAnswer && !hasSolution && !hasSolutionFigure ? (
         <p className={`text-xs ${isDark ? "text-slate-300" : "text-muted-foreground"}`}>
           No answer or solution is saved for this slide yet. Solve it in Paper Designer or add it in the Question Bank.
         </p>
@@ -1454,6 +1464,21 @@ function SlideAnswerOverlay({
             >
               <MathText>{slide.solution!}</MathText>
             </div>
+          )}
+          {hasSolutionFigure && (
+            <details className="rounded-md border border-border/70 bg-background/60 p-2">
+              <summary className="cursor-pointer text-xs font-semibold">
+                Solution diagram (teacher reference)
+              </summary>
+              <div className="mt-2 flex justify-center rounded border border-border bg-white p-2">
+                <QuestionFigure
+                  figureSvg={slide.solutionSvg}
+                  diagramDataUrl={slide.solutionFigureUrl}
+                  alt={slide.figureDescription || "Solution diagram"}
+                  className="max-w-full object-contain"
+                />
+              </div>
+            </details>
           )}
         </div>
       )}
@@ -1609,6 +1634,7 @@ function BankPicker({
     [bank, worksheets],
   );
 
+  const deletedSyllabusUnlocked = useDeletedSyllabusUnlocked();
   const [board, setBoard] = useState("");
   const [q, setQ] = useState("");
   const [cls, setCls] = useState("");
@@ -1616,15 +1642,18 @@ function BankPicker({
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
   const [marks, setMarks] = useState("");
+  const [qtype, setQtype] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [year, setYear] = useState("");
   const [source, setSource] = useState("");
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
+  const [includeDeletedSyllabus, setIncludeDeletedSyllabus] = useState(false);
   const [limit, setLimit] = useState(50);
   const [pickedBank, setPickedBank] = useState<Set<string>>(new Set());
   const [pickedWorksheetQ, setPickedWorksheetQ] = useState<string[]>([]);
+  const allowDeletedNow = deletedSyllabusUnlocked && includeDeletedSyllabus;
 
   const deferredQ = useDeferredValue(q);
 
@@ -1716,15 +1745,27 @@ function BankPicker({
   }
 
   // Individual Question Bank tab filtering
+  const deletedInBankCount = useMemo(
+    () =>
+      bank.filter(
+        (b) =>
+          isDeletedSyllabusQuestion(b) &&
+          (!board || matchesBoardFilter(b.board, board)) &&
+          (!cls || matchesClassFilter(b.classLevel, cls)) &&
+          (!subject || matchesSubjectFilter(b.subject, subject)),
+      ).length,
+    [bank, board, cls, subject],
+  );
   const base = useMemo(
     () =>
       bank.filter(
         (b) =>
+          (allowDeletedNow || !isDeletedSyllabusQuestion(b)) &&
           (!board || matchesBoardFilter(b.board, board)) &&
           (!cls || matchesClassFilter(b.classLevel, cls)) &&
           (!subject || matchesSubjectFilter(b.subject, subject)),
       ),
-    [bank, board, cls, subject],
+    [bank, board, cls, subject, allowDeletedNow],
   );
   const chapters = useMemo(() => uniq(base.map((b) => b.chapter)), [base]);
   const topics = useMemo(
@@ -1737,8 +1778,8 @@ function BankPicker({
     [bank],
   );
   const uniqueTaggedCount = useMemo(
-    () => bank.filter((b) => hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
-    [bank],
+    () => bank.filter((b) => (allowDeletedNow || !isDeletedSyllabusQuestion(b)) && hasQuestionTag(b, UNIQUE_QUESTION_TAG)).length,
+    [bank, allowDeletedNow],
   );
   const shown = useMemo(() => {
     const needle = deferredQ.trim().toLowerCase();
@@ -1747,6 +1788,7 @@ function BankPicker({
         (!chapter || b.chapter === chapter) &&
         (!topic || b.topic === topic) &&
         (!marks || (marks === "5+" ? b.marks >= 5 : b.marks === Number(marks))) &&
+        (!qtype || matchesQuestionTypeFilter(b, qtype)) &&
         (!difficulty || b.difficulty === difficulty) &&
         (!year || matchesYear(b.year, year)) &&
         (!source || matchesSourceFilter(b.source, source)) &&
@@ -1758,7 +1800,7 @@ function BankPicker({
           (b.source ?? "").toLowerCase().includes(needle)),
     );
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [base, chapter, topic, marks, difficulty, year, source, deferredQ, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
+  }, [base, chapter, topic, marks, qtype, difficulty, year, source, deferredQ, favoritesOnly, uniqueTaggedOnly, uniqueOnly, favorites]);
 
   useEffect(() => setLimit(50), [shown]);
   const visible = useMemo(() => shown.slice(0, limit), [shown, limit]);
@@ -1927,7 +1969,7 @@ function BankPicker({
 
           {sourceTab === "questions" && (
             <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
                 {sel(
                   "Chapter filter",
                   chapter,
@@ -1940,6 +1982,20 @@ function BankPicker({
                 )}
                 {sel("Topic filter", topic, setTopic, topics, "All topics")}
                 {sel("Marks filter", marks, setMarks, ["1", "2", "3", "4", "5+"], "Any marks")}
+                <select
+                  className={`${fieldClass} w-full`}
+                  value={qtype}
+                  onChange={(e) => setQtype(e.target.value)}
+                  aria-label="Question type filter"
+                >
+                  <option value="">Any type</option>
+                  <option value={ONE_MARK_NON_MCQ_FILTER}>{ONE_MARK_NON_MCQ_LABEL}</option>
+                  {QUESTION_TYPES.map((qt) => (
+                    <option key={qt} value={qt}>
+                      {qt}
+                    </option>
+                  ))}
+                </select>
                 {sel("Difficulty filter", difficulty, setDifficulty, DIFFICULTIES, "Any level")}
                 {sel("Year filter", year, setYear, years, "Any year")}
                 {sel("Book / Source filter", source, setSource, sources, "All sources")}
@@ -1966,6 +2022,16 @@ function BankPicker({
                   />
                   <Gem className="size-3.5 text-primary" /> Unique tagged ({uniqueTaggedCount})
                 </label>
+                {deletedSyllabusUnlocked && (
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={includeDeletedSyllabus}
+                      onChange={(e) => setIncludeDeletedSyllabus(e.target.checked)}
+                    />
+                    Include Deleted Syllabus ({deletedInBankCount})
+                  </label>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -2180,7 +2246,7 @@ const PickerRow = memo(function PickerRow({
           <MathText>{b.content}</MathText>
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
-          {b.classLevel} · {b.chapter || "No chapter"} · {b.marks} {b.marks === 1 ? "mark" : "marks"}
+          {b.classLevel} · {b.chapter || "No chapter"} · {formatQuestionTypeLabel(b)} · {b.marks} {b.marks === 1 ? "mark" : "marks"}
           {b.source ? ` · ${b.source}` : ""}
           {b.year ? ` · ${b.year}` : ""}
           {b.figureSvg?.trim() || b.diagramDataUrl || b.hasDiagram ? " · has diagram" : ""}

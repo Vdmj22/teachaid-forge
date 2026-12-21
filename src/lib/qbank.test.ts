@@ -834,4 +834,104 @@ describe("Possible Spoiler Figure detection & solution figure separation", () =>
   });
 });
 
+describe("1M Non-MCQ separation, Deleted Syllabus gating, and solution slide isolation", () => {
+  it("normalizes legacy vsa / assertion_reason / fill_blank / true_false types and isolates 1M Non-MCQ", async () => {
+    const {
+      ONE_MARK_NON_MCQ_FILTER,
+      formatQuestionTypeLabel,
+      isOneMarkNonMcq,
+      matchesQuestionTypeFilter,
+      normalizeQuestionType,
+    } = await import("./qbank");
+
+    expect(normalizeQuestionType("vsa", 1)).toBe("Short Answer");
+    expect(normalizeQuestionType("assertion_reason", 1)).toBe("Assertion-Reasoning");
+    expect(normalizeQuestionType("fill_blank", 1)).toBe("Fill in the Blanks");
+    expect(normalizeQuestionType("true_false", 1)).toBe("True/False");
+    expect(normalizeQuestionType("mcq", 1, ["a", "b"])).toBe("MCQ");
+    // Unlabelled 1M question with no options stays Short Answer (VSA), never misclassified as MCQ
+    expect(normalizeQuestionType("", 1, [])).toBe("Short Answer");
+
+    const oneMcq: Question = { ...q("m1", "Matrices", 1), questionType: "MCQ", options: ["1", "2"] };
+    const oneVsa: Question = { ...q("v1", "Matrices", 1), questionType: "Short Answer", options: [] };
+    const oneAr: Question = { ...q("ar1", "Matrices", 1), questionType: "Assertion-Reasoning", options: [] };
+    const twoSa: Question = { ...q("s2", "Matrices", 2), questionType: "Short Answer", options: [] };
+
+    expect(formatQuestionTypeLabel(oneVsa)).toBe("VSA");
+    expect(formatQuestionTypeLabel(twoSa)).toBe("Short Answer");
+    expect(formatQuestionTypeLabel(oneMcq)).toBe("MCQ");
+
+    expect(isOneMarkNonMcq(oneMcq)).toBe(false);
+    expect(isOneMarkNonMcq(oneVsa)).toBe(true);
+    expect(isOneMarkNonMcq(oneAr)).toBe(true);
+    expect(isOneMarkNonMcq(twoSa)).toBe(false);
+
+    expect(matchesQuestionTypeFilter(oneVsa, ONE_MARK_NON_MCQ_FILTER)).toBe(true);
+    expect(matchesQuestionTypeFilter(oneAr, ONE_MARK_NON_MCQ_FILTER)).toBe(true);
+    expect(matchesQuestionTypeFilter(oneMcq, ONE_MARK_NON_MCQ_FILTER)).toBe(false);
+    expect(matchesQuestionTypeFilter(twoSa, ONE_MARK_NON_MCQ_FILTER)).toBe(false);
+    expect(matchesQuestionTypeFilter(oneVsa, "MCQ")).toBe(false);
+  });
+
+  it("excludes DELETED (RD SHARMA) and Deleted(Syllabus) questions from eligiblePool unless explicitly opted in", async () => {
+    const { isDeletedSyllabusQuestion } = await import("./qbank");
+    const active: Question = { ...q("ok", "Matrices", 2), tags: ["CBSE 2024"] };
+    const delTag: Question = { ...q("d1", "Matrices", 2), tags: ["DELETED (RD SHARMA)"] };
+    const delSyl: Question = { ...q("d2", "Matrices", 2), syllabus: "Deleted(Syllabus)" };
+
+    expect(isDeletedSyllabusQuestion(active)).toBe(false);
+    expect(isDeletedSyllabusQuestion(delTag)).toBe(true);
+    expect(isDeletedSyllabusQuestion(delSyl)).toBe(true);
+
+    const baseCriteria = {
+      board: "CBSE",
+      classLevel: "Class 12",
+      subject: "Mathematics",
+      chapters: ["Matrices"],
+      topics: [],
+      types: [],
+      yearFrom: "",
+      yearTo: "",
+      distribution: { 2: 5 },
+      difficulty: null,
+      excludeIds: [],
+      seed: 1,
+    };
+
+    expect(eligiblePool([active, delTag, delSyl], baseCriteria).map((x) => x.id)).toEqual(["ok"]);
+    expect(
+      eligiblePool([active, delTag, delSyl], { ...baseCriteria, includeDeletedSyllabus: true }).map((x) => x.id),
+    ).toEqual(["ok", "d1", "d2"]);
+  });
+
+  it("keeps solutionSvg and solutionFigureUrl strictly isolated from question slide figures", async () => {
+    const { slidesFromWorksheetQuestions } = await import("./slide-transfer");
+    const solOnly: Question = {
+      ...q("sol-1", "Matrices", 3),
+      figureSvg: undefined,
+      diagramDataUrl: undefined,
+      solutionSvg: '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="20"/></svg>',
+    };
+    const { slides } = slidesFromWorksheetQuestions([solOnly], {
+      board: "CBSE",
+      subject: "Mathematics",
+      classLevel: "Class 12",
+      examTitle: "Test",
+    });
+    expect(slides).toHaveLength(1);
+    expect(slides[0]!.figureSvg).toBeUndefined();
+    expect(slides[0]!.diagramDataUrl).toBeUndefined();
+    expect(slides[0]!.solutionSvg).toContain("<svg");
+  });
+
+  it("matches numbered chapter prefixes cleanly in matchesChapterFilter and Blueprint Section A uses 1M MCQ / VSA", async () => {
+    const { matchesChapterFilter } = await import("./qbank");
+    const { SECTION_SHORT_LABEL } = await import("./blueprint");
+    expect(matchesChapterFilter("Chapter 3: Matrices", "Matrices")).toBe(true);
+    expect(matchesChapterFilter("3. Matrices", "Matrices")).toBe(true);
+    expect(SECTION_SHORT_LABEL.A.label).toBe("1M MCQ / VSA");
+  });
+});
+
+
 

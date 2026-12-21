@@ -2,18 +2,25 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Gem, Star, X } from "lucide-react";
 import { MathText } from "@/components/MathText";
 import { QuestionFigure } from "@/components/QuestionFigure";
+import { useDeletedSyllabusUnlocked } from "@/lib/admin-settings";
+import { QUESTION_TYPES } from "@/lib/markdown";
 import {
   ALL_BOARDS,
   NO_SOURCE,
   NO_YEAR,
+  ONE_MARK_NON_MCQ_FILTER,
+  ONE_MARK_NON_MCQ_LABEL,
   UNIQUE_QUESTION_TAG,
   dedupeUniqueQuestions,
   defaultQuestionPickerBoard,
   dupKey,
   filterChaptersForStrictSubject,
   formatMcqOption,
+  formatQuestionTypeLabel,
   formatStaffQuestionId,
   hasQuestionTag,
+  isDeletedSyllabusQuestion,
+  matchesQuestionTypeFilter,
   matchesSourceFilter,
   matchesSubjectFilter,
   matchesTopicFilter,
@@ -81,6 +88,7 @@ export function BankBrowserDialog({
     () => (perms.subjects.length ? all.filter((q) => matchesSubjectFilter(q.subject, perms.subjects)) : all),
     [all, perms.subjects],
   );
+  const deletedSyllabusUnlocked = useDeletedSyllabusUnlocked();
   const [board, setBoard] = useState(defaultQuestionPickerBoard(worksheet.config.board));
   const [text, setText] = useState("");
   const [cls, setCls] = useState(worksheet.config.classLevel || "");
@@ -92,6 +100,7 @@ export function BankBrowserDialog({
   const [chapter, setChapter] = useState("");
   const [topic, setTopic] = useState("");
   const [marks, setMarks] = useState(effectiveSection ? String(MARKS_FOR[effectiveSection][0]) : "");
+  const [qtype, setQtype] = useState("");
   const [diff, setDiff] = useState("");
   const [year, setYear] = useState("");
   const [source, setSource] = useState("");
@@ -99,9 +108,11 @@ export function BankBrowserDialog({
   const [uniqueOnly, setUniqueOnly] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uniqueTaggedOnly, setUniqueTaggedOnly] = useState(false);
+  const [includeDeletedSyllabus, setIncludeDeletedSyllabus] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [displayLimit, setDisplayLimit] = useState(200);
   const deferredText = useDeferredValue(text);
+  const allowDeletedNow = deletedSyllabusUnlocked && includeDeletedSyllabus;
 
   const inPaper = useMemo(() => new Set(SECTION_KEYS.flatMap((k) => worksheet.sections[k])), [worksheet.sections]);
   const inPaperTexts = useMemo(() => {
@@ -117,16 +128,31 @@ export function BankBrowserDialog({
 
   const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.filter(Boolean) as string[])).sort();
   const classes = useMemo(() => uniq(bank.flatMap((q) => classList(q.classLevel))), [bank]);
+  const deletedInScopeCount = useMemo(
+    () =>
+      bank.filter(
+        (q) =>
+          isDeletedSyllabusQuestion(q) &&
+          questionMatchesScope(q, {
+            board,
+            classLevel: cls || undefined,
+            subject: subject || undefined,
+          }),
+      ).length,
+    [bank, board, cls, subject],
+  );
   const scoped = useMemo(
     () =>
-      bank.filter((q) =>
-        questionMatchesScope(q, {
-          board,
-          classLevel: cls || undefined,
-          subject: subject || undefined,
-        }),
+      bank.filter(
+        (q) =>
+          (allowDeletedNow || !isDeletedSyllabusQuestion(q)) &&
+          questionMatchesScope(q, {
+            board,
+            classLevel: cls || undefined,
+            subject: subject || undefined,
+          }),
       ),
-    [bank, board, cls, subject],
+    [bank, board, cls, subject, allowDeletedNow],
   );
   const subjects = useMemo(
     () => uniq(bank.filter((q) => !cls || matchesClassFilter(q.classLevel, cls)).flatMap((q) => subjectList(q.subject))),
@@ -195,6 +221,7 @@ export function BankBrowserDialog({
           })) &&
         (!topic || matchesTopicFilter(q.topic, topic)) &&
         marksOk &&
+        (!qtype || matchesQuestionTypeFilter(q, qtype)) &&
         (!diff || q.difficulty === diff) &&
         (!year || matchesYear(q.year, year)) &&
         (!source || matchesSourceFilter(q.source, source)) &&
@@ -205,11 +232,11 @@ export function BankBrowserDialog({
       );
     });
     return uniqueOnly ? dedupeUniqueQuestions(list) : list;
-  }, [scoped, cls, subject, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
+  }, [scoped, cls, subject, chapter, topic, marks, qtype, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, favorites, usedIds, usedTexts]);
 
   useEffect(() => {
     setDisplayLimit(200);
-  }, [board, cls, subject, chapter, topic, marks, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly]);
+  }, [board, cls, subject, chapter, topic, marks, qtype, diff, year, source, deferredText, allowUsed, uniqueOnly, favoritesOnly, uniqueTaggedOnly, allowDeletedNow]);
 
   const visible = useMemo(() => shown.slice(0, displayLimit), [shown, displayLimit]);
 
@@ -353,6 +380,15 @@ export function BankBrowserDialog({
             ))}
             <option value="5+">5+ marks</option>
           </select>
+          <select aria-label="Question type" value={qtype} onChange={(e) => setQtype(e.target.value)} className={sel}>
+            <option value="">Any type</option>
+            <option value={ONE_MARK_NON_MCQ_FILTER}>{ONE_MARK_NON_MCQ_LABEL}</option>
+            {QUESTION_TYPES.map((qt) => (
+              <option key={qt} value={qt}>
+                {qt}
+              </option>
+            ))}
+          </select>
           <select aria-label="Difficulty" value={diff} onChange={(e) => setDiff(e.target.value)} className={sel}>
             <option value="">Any difficulty</option>
             {DIFFICULTIES.map((d) => (
@@ -393,6 +429,16 @@ export function BankBrowserDialog({
               <input type="checkbox" checked={allowUsed} onChange={(e) => setAllowUsed(e.target.checked)} />
               Include used ({usedIds.size})
             </label>
+            {deletedSyllabusUnlocked && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-foreground">
+                <input
+                  type="checkbox"
+                  checked={includeDeletedSyllabus}
+                  onChange={(e) => setIncludeDeletedSyllabus(e.target.checked)}
+                />
+                Include Deleted Syllabus ({deletedInScopeCount})
+              </label>
+            )}
           </div>
           {!swapTarget && (
             <button
@@ -461,6 +507,9 @@ export function BankBrowserDialog({
                       {formatStaffQuestionId(q)}
                     </span>
                     <span className="rounded bg-muted px-1.5">{q.marks}M</span>
+                    <span className="rounded border border-border bg-card px-1.5 font-medium text-foreground">
+                      {formatQuestionTypeLabel(q)}
+                    </span>
                     <span
                       className={`rounded px-1.5 ${
                         q.difficulty === "HOTS"

@@ -50,10 +50,13 @@ import {
   type GeneratedBlueprintSet,
   type SetLabel,
 } from "@/lib/blueprint";
+import { useDeletedSyllabusUnlocked } from "@/lib/admin-settings";
 import {
   cleanQuestionContent,
   filterChaptersForStrictSubject,
   formatMcqOption,
+  formatQuestionTypeLabel,
+  isDeletedSyllabusQuestion,
   matchesSubjectFilter,
   questionChaptersInScope,
   questionMatchesScope,
@@ -146,16 +149,34 @@ function BlueprintPage() {
   const [showAnswerLines, setShowAnswerLines] = useState<boolean>(true);
   const [answerLineCount, setAnswerLineCount] = useState<number>(0); // 0 = auto scaled by marks
   const [includeAnswerKeyAtEnd, setIncludeAnswerKeyAtEnd] = useState<boolean>(true);
+  const deletedSyllabusUnlocked = useDeletedSyllabusUnlocked();
+  const [includeDeletedSyllabus, setIncludeDeletedSyllabus] = useState<boolean>(false);
   const [seed, setSeed] = useState<number>(() => Math.floor(Math.random() * 100000) + 1);
+  const allowDeletedNow = deletedSyllabusUnlocked && includeDeletedSyllabus;
 
   const { usedIds } = useUsedQuestionIds({ classLevel, subject });
+
+  const deletedInScopeCount = useMemo(
+    () =>
+      bank.filter(
+        (q) =>
+          isDeletedSyllabusQuestion(q) &&
+          questionMatchesScope(q, { board, classLevel, subject }),
+      ).length,
+    [bank, board, classLevel, subject],
+  );
+
+  const activeBank = useMemo(
+    () => (allowDeletedNow ? bank : bank.filter((q) => !isDeletedSyllabusQuestion(q))),
+    [bank, allowDeletedNow],
+  );
 
   // Strictly isolated chapter list for the active (board, classLevel, subject).
   const availableChapters = useMemo(() => {
     const syl = chaptersFor(board, classLevel, subject, customChapters).map((c) => c.name);
     const sylLower = new Set(syl.map((n) => n.toLowerCase()));
     const bankChapters = new Set<string>();
-    for (const q of bank) {
+    for (const q of activeBank) {
       if (!questionMatchesScope(q, { board, classLevel, subject })) continue;
       for (const ch of questionChaptersInScope(q, { classLevel, subject })) {
         if (!sylLower.has(ch.toLowerCase())) bankChapters.add(ch);
@@ -168,19 +189,19 @@ function BlueprintPage() {
       custom: customChapters,
     });
     return [...syl, ...extra];
-  }, [bank, board, classLevel, subject, customChapters]);
+  }, [activeBank, board, classLevel, subject, customChapters]);
 
   // Quick bank count per chapter so teachers can see which chapters have questions before adding.
   const bankChapterCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const q of bank) {
+    for (const q of activeBank) {
       if (!questionMatchesScope(q, { board, classLevel, subject })) continue;
       for (const ch of questionChaptersInScope(q, { classLevel, subject })) {
         counts.set(ch, (counts.get(ch) ?? 0) + 1);
       }
     }
     return counts;
-  }, [bank, board, classLevel, subject]);
+  }, [activeBank, board, classLevel, subject]);
 
   const [rows, setRows] = useState<BlueprintRow[]>([]);
   const [generatedSets, setGeneratedSets] = useState<GeneratedBlueprintSet[]>([]);
@@ -218,14 +239,15 @@ function BlueprintPage() {
 
   const availability = useMemo(
     () =>
-      computeMatrixAvailability(bank, {
+      computeMatrixAvailability(activeBank, {
         board,
         classLevel,
         subject,
         chapters: rows.map((r) => r.chapter),
         usedIds,
+        includeDeletedSyllabus: allowDeletedNow,
       }),
-    [bank, board, classLevel, subject, rows, usedIds],
+    [activeBank, board, classLevel, subject, rows, usedIds, allowDeletedNow],
   );
 
   const activeSet = useMemo(
@@ -274,6 +296,7 @@ function BlueprintPage() {
       showAnswerLines,
       answerLineCount,
       includeAnswerKeyAtEnd,
+      includeDeletedSyllabus: allowDeletedNow,
       rows,
       seed,
     }),
@@ -291,6 +314,7 @@ function BlueprintPage() {
       showAnswerLines,
       answerLineCount,
       includeAnswerKeyAtEnd,
+      allowDeletedNow,
       rows,
       seed,
     ],
@@ -487,7 +511,7 @@ function BlueprintPage() {
     }
 
     const sets = generateBlueprintSets(
-      bank,
+      activeBank,
       { ...blueprintConfig, seed: nextSeed },
       { usedIds, lockedBySet },
     );
@@ -585,15 +609,16 @@ function BlueprintPage() {
       ...SECTION_KEYS.flatMap((sec) => activeSet.sections[sec].map((q) => q.id)),
       ...Object.values(activeSet.internalChoices).map((q) => q.id),
     ]);
-    return findSwapCandidates(bank, swapState.question, {
+    return findSwapCandidates(activeBank, swapState.question, {
       board,
       classLevel,
       subject,
       chapter: swapState.chapter,
       excludeIds,
       usedIds,
+      includeDeletedSyllabus: allowDeletedNow,
     });
-  }, [swapState, activeSet, bank, board, classLevel, subject, usedIds]);
+  }, [swapState, activeSet, activeBank, board, classLevel, subject, usedIds, allowDeletedNow]);
 
   if (role === "parent") {
     return (
@@ -934,7 +959,17 @@ function BlueprintPage() {
                   Showing chapters isolated strictly to <span className="font-medium text-foreground">{classLevel} · {subject}</span> ({usedIds.size} question{usedIds.size === 1 ? "" : "s"} previously used in this scope).
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {deletedSyllabusUnlocked && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1 font-medium hover:bg-muted">
+                    <input
+                      type="checkbox"
+                      checked={includeDeletedSyllabus}
+                      onChange={(e) => setIncludeDeletedSyllabus(e.target.checked)}
+                    />
+                    Include Deleted Syllabus ({deletedInScopeCount})
+                  </label>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1557,7 +1592,7 @@ function BlueprintPage() {
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span>
-                        {cand.difficulty} · {cand.questionType} · {usedIds.has(cand.id) ? "Previously used" : "Fresh"}
+                        {cand.difficulty} · {formatQuestionTypeLabel(cand)} · {usedIds.has(cand.id) ? "Previously used" : "Fresh"}
                         {cand.year ? ` · ${cand.year}` : ""}
                       </span>
                       <button

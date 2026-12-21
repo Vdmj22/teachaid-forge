@@ -7,6 +7,7 @@ import {
   type Question,
   type QuestionType,
 } from "./types";
+import { tryNormalizeQuestionType } from "./qbank";
 import { chaptersFor, classList, formatClassList, matchChapter, type Chapter } from "./syllabus";
 
 export const QUESTION_TYPES: QuestionType[] = [
@@ -122,8 +123,7 @@ function inferType(content: string, options: string[], marks: number): QuestionT
 }
 
 function pickType(v: string | undefined): QuestionType | undefined {
-  if (!v) return undefined;
-  return QUESTION_TYPES.find((t) => t.toLowerCase() === v.trim().toLowerCase());
+  return tryNormalizeQuestionType(v);
 }
 function pickDiff(v: string | undefined): Difficulty | undefined {
   if (!v) return undefined;

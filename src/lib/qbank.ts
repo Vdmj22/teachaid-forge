@@ -583,6 +583,112 @@ export function resolvePaperSubject(
   return best;
 }
 
+export const ONE_MARK_NON_MCQ_FILTER = "__1m_non_mcq__";
+export const ONE_MARK_NON_MCQ_LABEL = "1M Non-MCQ";
+
+const TYPE_ALIAS_MAP: Record<string, QuestionType> = {
+  mcq: "MCQ",
+  "multiple choice": "MCQ",
+  "multiple-choice": "MCQ",
+  "single choice": "MCQ",
+  vsa: "Short Answer",
+  "very short answer": "Short Answer",
+  "very-short answer": "Short Answer",
+  "short answer": "Short Answer",
+  sa: "Short Answer",
+  subjective: "Short Answer",
+  numerical: "Short Answer",
+  "assertion-reasoning": "Assertion-Reasoning",
+  "assertion reasoning": "Assertion-Reasoning",
+  assertion_reason: "Assertion-Reasoning",
+  "assertion reason": "Assertion-Reasoning",
+  ar: "Assertion-Reasoning",
+  "a/r": "Assertion-Reasoning",
+  "long answer": "Long Answer",
+  la: "Long Answer",
+  "case study": "Case Study",
+  "case-study": "Case Study",
+  case_study: "Case Study",
+  "source based": "Case Study",
+  "fill in the blanks": "Fill in the Blanks",
+  "fill in the blank": "Fill in the Blanks",
+  "fill-in-the-blanks": "Fill in the Blanks",
+  fill_blank: "Fill in the Blanks",
+  fib: "Fill in the Blanks",
+  "true/false": "True/False",
+  "true or false": "True/False",
+  true_false: "True/False",
+  "t/f": "True/False",
+};
+
+/** Maps legacy / snake_case / abbreviated question types (vsa, mcq, assertion_reason, fill_blank, true_false) to canonical QuestionType. */
+export function tryNormalizeQuestionType(raw: string | undefined | null): QuestionType | undefined {
+  const key = (raw ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!key) return undefined;
+  return TYPE_ALIAS_MAP[key];
+}
+
+/** Normalizes a question's type, falling back safely from marks/options without misclassifying 1M VSA as MCQ. */
+export function normalizeQuestionType(
+  raw: string | undefined | null,
+  marks?: number,
+  options?: readonly string[],
+): QuestionType {
+  const matched = tryNormalizeQuestionType(raw);
+  if (matched) return matched;
+  if ((options?.length ?? 0) >= 2) return "MCQ";
+  if (marks === 4) return "Case Study";
+  if ((marks ?? 0) >= 5) return "Long Answer";
+  return "Short Answer";
+}
+
+/** True when a 1-mark question is non-MCQ (VSA / Assertion-Reasoning / Fill in the Blanks / True/False). */
+export function isOneMarkNonMcq(
+  q: Pick<Question, "marks" | "questionType"> & Partial<Pick<Question, "options">>,
+): boolean {
+  if (q.marks !== 1) return false;
+  return normalizeQuestionType(q.questionType, q.marks, q.options) !== "MCQ";
+}
+
+/** Distinct display label separating 1-mark VSA from MCQ and other question types. */
+export function formatQuestionTypeLabel(
+  q: Pick<Question, "questionType" | "marks"> & Partial<Pick<Question, "options">>,
+): string {
+  const canonical = normalizeQuestionType(q.questionType, q.marks, q.options);
+  if (canonical === "Short Answer" && q.marks === 1) return "VSA";
+  return canonical;
+}
+
+/** Matches a question type filter ("All", ONE_MARK_NON_MCQ_FILTER, or any canonical/legacy type). */
+export function matchesQuestionTypeFilter(
+  q: Pick<Question, "questionType" | "marks"> & Partial<Pick<Question, "options">>,
+  filter: string | undefined | null,
+): boolean {
+  const clean = (filter ?? "").trim();
+  if (!clean || clean.toLowerCase() === "all") return true;
+  if (clean === ONE_MARK_NON_MCQ_FILTER) return isOneMarkNonMcq(q);
+  const wanted = tryNormalizeQuestionType(clean);
+  if (!wanted) return (q.questionType ?? "").trim().toLowerCase() === clean.toLowerCase();
+  return normalizeQuestionType(q.questionType, q.marks, q.options) === wanted;
+}
+
+const DELETED_SYLLABUS_TAG_RE = /\bdeleted\b|\bout\s+of\s+syllabus\b|\brationali[sz]ed\s+out\b/i;
+
+/**
+ * True when a question's metadata (`tags`, `syllabus`, `source`, `topic`) explicitly marks it
+ * as deleted/rationalised from syllabus (e.g. "DELETED (RD SHARMA)", "Deleted(Syllabus)").
+ */
+export function isDeletedSyllabusQuestion(
+  q: Partial<Pick<Question, "tags" | "syllabus" | "source" | "topic">> | null | undefined,
+): boolean {
+  if (!q) return false;
+  const fields = [...(q.tags ?? []), q.syllabus ?? "", q.source ?? "", q.topic ?? ""];
+  return fields.some((value) => {
+    const clean = typeof value === "string" ? value.trim() : "";
+    return clean.length > 0 && DELETED_SYLLABUS_TAG_RE.test(clean);
+  });
+}
+
 // ---------------- auto selection ----------------
 
 export interface AutoSelectCriteria {
@@ -591,7 +697,7 @@ export interface AutoSelectCriteria {
   subject: string;
   chapters: string[]; // chapter names; must be non-empty
   topics: string[]; // optional
-  types: QuestionType[]; // optional
+  types: string[]; // optional (canonical QuestionType or ONE_MARK_NON_MCQ_FILTER)
   source?: string; // "All" or "" allowed
   yearFrom: string;
   yearTo: string;
@@ -601,6 +707,8 @@ export interface AutoSelectCriteria {
   difficulty: Partial<Record<Difficulty, number>> | null;
   excludeIds: string[]; // e.g. already in paper or used in previous papers when repeats are not allowed
   seed: number;
+  /** Opt-in override (only when unlocked & explicitly requested per run) to include Deleted-Syllabus items. */
+  includeDeletedSyllabus?: boolean | undefined;
 }
 
 export interface AutoSelectResult {
@@ -684,7 +792,18 @@ export function matchesSubjectFilter(
   return wanted.some((w) => w !== NO_SUBJECT.toLowerCase() && target.includes(w));
 }
 
-/** Chapter filter match: "", "All", "No Chapter", or exact chapter name(s). */
+export function normalizeChapterForComparison(raw: string | undefined | null): string {
+  return (raw ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/^(?:chapter|ch\.?)\s*\d+\s*[:.\-–—]?\s*/i, "")
+    .replace(/^\d+\s*[.)\-–—:]\s*/, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Chapter filter match: "", "All", "No Chapter", exact match, or normalized chapter-number-agnostic match. */
 export function matchesChapterFilter(
   questionChapter: string | undefined | null,
   filter: string | readonly string[] | undefined | null,
@@ -696,7 +815,13 @@ export function matchesChapterFilter(
   if (!wanted.length) return true;
   const target = (questionChapter ?? "").trim().toLowerCase();
   if (wanted.includes(NO_CHAPTER.toLowerCase()) && !target) return true;
-  return wanted.some((w) => w !== NO_CHAPTER.toLowerCase() && target === w);
+  const targetNorm = normalizeChapterForComparison(questionChapter);
+  return wanted.some((w) => {
+    if (w === NO_CHAPTER.toLowerCase()) return false;
+    if (target === w) return true;
+    const wNorm = normalizeChapterForComparison(w);
+    return Boolean(targetNorm && wNorm && targetNorm === wNorm);
+  });
 }
 
 /** Topic filter match: "", "All", "No Topic", delimited topic list, or string[]. */
@@ -892,7 +1017,7 @@ export function filterChaptersForStrictSubject(
 
 export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
   const topics = c.topics.filter(Boolean);
-  const types = new Set(c.types);
+  const selectedTypes = c.types.filter(Boolean);
   const exclude = new Set(c.excludeIds);
   const excludeKeys = new Set<string>();
   if (exclude.size) {
@@ -901,6 +1026,7 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
     }
   }
   return bank.filter((q) => {
+    if (!c.includeDeletedSyllabus && isDeletedSyllabusQuestion(q)) return false;
     if (exclude.has(q.id) || (excludeKeys.size && normaliseText(q.content) && excludeKeys.has(dupKey(q)))) return false;
     if (
       !questionMatchesScope(q, {
@@ -913,7 +1039,7 @@ export function eligiblePool(bank: Question[], c: AutoSelectCriteria) {
       return false;
     }
     if (topics.length && !matchesTopicFilter(q.topic, topics)) return false;
-    if (types.size && !types.has(q.questionType)) return false;
+    if (selectedTypes.length && !selectedTypes.some((t) => matchesQuestionTypeFilter(q, t))) return false;
     if (c.source && !matchesSourceFilter(q.source, c.source)) return false;
     if (c.yearFrom || c.yearTo) {
       const ys = yearList(q.year);

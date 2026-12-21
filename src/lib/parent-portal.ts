@@ -1,5 +1,5 @@
-import { matchesBoardFilter, matchesSubjectFilter, timeForMarks } from "./qbank";
-import { classList, matchesClassFilter } from "./syllabus";
+import { isDeletedSyllabusQuestion, questionMatchesScope, timeForMarks } from "./qbank";
+import { classList } from "./syllabus";
 import { CLASS_LEVELS, type PaperConfig, type Question, type SectionKey } from "./types";
 
 export const PARENT_DEFAULT_INSTITUTION = "Mathematics by Ved Sir";
@@ -33,10 +33,12 @@ export function filterParentEligibleBank(
   if (!cls || !board) return [];
   const allowedSubjects = scope.subjects.map((s) => s.trim()).filter(Boolean);
   return bank.filter((q) => {
-    if (!matchesClassFilter(q.classLevel, cls)) return false;
-    if (!matchesBoardFilter(q.board, board)) return false;
-    if (allowedSubjects.length > 0 && !matchesSubjectFilter(q.subject, allowedSubjects)) return false;
-    return true;
+    if (isDeletedSyllabusQuestion(q)) return false;
+    return questionMatchesScope(q, {
+      board,
+      classLevel: cls,
+      subject: allowedSubjects.length > 0 ? allowedSubjects : undefined,
+    });
   });
 }
 

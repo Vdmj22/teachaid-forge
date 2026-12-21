@@ -12,6 +12,10 @@ import {
   ANSWER_KEY_POLICY_OPTIONS,
   type AnswerKeyPolicy,
 } from "@/lib/answer-key-policy";
+import {
+  setAllowDeletedSyllabus,
+  useDeletedSyllabusUnlocked,
+} from "@/lib/admin-settings";
 import { sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
 import { createParentAccount } from "@/lib/parent-accounts.functions";
 import { PARENT_DEFAULT_SIGNATURE } from "@/lib/parent-portal";
@@ -410,6 +414,7 @@ function SchoolAdmin({
           {isAdmin && (
             <AnswerKeyPolicyCard schoolId={school.id} policy={school.answerKeyPolicy} />
           )}
+          {isAdmin && <DeletedSyllabusAccessCard />}
           {isAdmin && <SchoolLogoCard schoolId={school.id} logoDataUrl={school.logoDataUrl ?? null} />}
           <PasswordCard email={user?.email ?? ""} />
         </div>
@@ -1419,6 +1424,46 @@ function ParentPinControl({
           Clear PIN
         </button>
       )}
+    </div>
+  );
+}
+
+function DeletedSyllabusAccessCard() {
+  const unlocked = useDeletedSyllabusUnlocked();
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="font-display text-lg font-bold">Deleted / Out-of-Syllabus Questions</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Questions tagged <span className="font-mono text-xs">DELETED (RD SHARMA)</span> or{" "}
+            <span className="font-mono text-xs">Deleted(Syllabus)</span> stay hidden from recommendations,
+            Auto-Select, Blueprint generation, Slides, and Parent Worksheets by default.
+          </p>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            {unlocked
+              ? "Unlocked on this browser: staff still have to tick the explicit per-run \"Include Deleted Syllabus\" checkbox in a tool before deleted items appear."
+              : "Locked (default): staff never accidentally pull deleted or rationalised syllabus questions."}
+          </p>
+        </div>
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold hover:bg-muted/50">
+          <input
+            type="checkbox"
+            checked={unlocked}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setAllowDeletedSyllabus(next);
+              toast.success(
+                next
+                  ? "Deleted-syllabus opt-in unlocked on this browser (still requires per-run opt-in)."
+                  : "Deleted-syllabus questions locked and hidden everywhere.",
+              );
+            }}
+          />
+          <span>Unlock opt-in access</span>
+        </label>
+      </div>
     </div>
   );
 }

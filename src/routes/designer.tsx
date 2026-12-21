@@ -68,12 +68,14 @@ import {
   cleanQuestionContent,
   dominantClass,
   formatMcqOption,
+  formatQuestionTypeLabel,
   formatStaffQuestionId,
   hasQuestionTag,
   isPlaceholderQuestion,
   matchesPaperFilters,
   mcqAnswerIndex,
   needsFigureImage,
+  normalizeQuestionType,
   orderSectionA,
   paperBoards,
   resolvePaperSubject,
@@ -84,7 +86,7 @@ import {
 import { classList } from "@/lib/syllabus";
 import { saveTransferredSlides, slidesFromWorksheetQuestions } from "@/lib/slide-transfer";
 import { solveQuestionFree } from "@/lib/solve.functions";
-import { downloadTextFile } from "@/lib/markdown";
+import { downloadTextFile, QUESTION_TYPES } from "@/lib/markdown";
 import {
   clearWorksheet,
   ensureDiagramsLoaded,
@@ -114,6 +116,7 @@ import {
   type Difficulty,
   type PaperConfig,
   type Question,
+  type QuestionType,
   type SectionKey,
 } from "@/lib/types";
 import { useSchool } from "@/lib/school";
@@ -1812,9 +1815,14 @@ function DesignerPage() {
                         </div>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                          {q.marks} m
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                            {formatQuestionTypeLabel(q)}
+                          </span>
+                          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                            {q.marks} m
+                          </span>
+                        </div>
                         <select
                           value={key}
                           disabled={isTeacherLocked}
@@ -2495,6 +2503,9 @@ function EditWorksheetQuestionDialog({
   const [content, setContent] = useState(question.content);
   const [optionsText, setOptionsText] = useState(question.options.join("\n"));
   const [marks, setMarks] = useState(String(question.marks));
+  const [questionType, setQuestionType] = useState<QuestionType>(() =>
+    normalizeQuestionType(question.questionType, question.marks, question.options),
+  );
   const [answer, setAnswer] = useState(question.answer ?? "");
   const [solution, setSolution] = useState(question.solution ?? "");
 
@@ -2513,6 +2524,7 @@ function EditWorksheetQuestionDialog({
       content: cleaned,
       options: nextOptions,
       marks: Math.max(1, Number(marks) || question.marks),
+      questionType,
       answer: answer.trim() || undefined,
       solution: solution.trim() || undefined,
     });
@@ -2567,7 +2579,7 @@ function EditWorksheetQuestionDialog({
               className={`${fieldClass} font-mono`}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Marks</label>
               <input
@@ -2578,6 +2590,21 @@ function EditWorksheetQuestionDialog({
                 onChange={(e) => setMarks(e.target.value)}
                 className={fieldClass}
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Question type</label>
+              <select
+                aria-label="Question type"
+                value={questionType}
+                onChange={(e) => setQuestionType(e.target.value as QuestionType)}
+                className={fieldClass}
+              >
+                {QUESTION_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Answer key</label>

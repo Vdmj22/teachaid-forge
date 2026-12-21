@@ -2,11 +2,11 @@ import { clearCachedBank, readCachedBank, writeCachedBank } from "./bank-cache";
 import { chooseSyncStrategy, IDB_CACHE_ROW_LIMIT, mergeQuestionDeltas } from "./bank-scale";
 import { extractSvgFromDataUrl, normalizeFigureSvg, svgToDataUrl } from "./figure-roundtrip";
 import { compressDiagram, needsCompression } from "./image-compress";
-import { cleanQuestionContent, dupKey, normalizeChapterTags } from "./qbank";
+import { cleanQuestionContent, dupKey, normalizeChapterTags, normalizeQuestionType } from "./qbank";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import type { ChapterTag, Question, WorksheetState, SectionKey, Difficulty, QuestionType } from "./types";
+import type { ChapterTag, Question, WorksheetState, SectionKey, Difficulty } from "./types";
 import { SECTION_KEYS } from "./types";
 
 const QUESTIONS_KEY = "examforge.questions.v1";
@@ -344,7 +344,11 @@ function fromRow(r: Row): Question {
     chapterTags: chapterTags.length ? chapterTags : undefined,
     marks: r.marks,
     difficulty: r.difficulty as Difficulty,
-    questionType: r.question_type as QuestionType,
+    questionType: normalizeQuestionType(
+      r.question_type,
+      r.marks,
+      Array.isArray(r.options) ? (r.options as string[]) : [],
+    ),
     solution: r.solution ?? undefined,
     solutionSvg,
     solutionFigureUrl,
