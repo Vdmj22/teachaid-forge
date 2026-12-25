@@ -137,6 +137,8 @@ import {
   refineQuestions,
   suggestSimilar,
 } from "@/lib/ai.functions";
+import { deriveSolvePatch, questionsMissingSolution, runBatchSolveQueue, type BatchSolveProgress } from "@/lib/batch-solve";
+import { solveQuestionFree } from "@/lib/solve.functions";
 import { isQuestionUsedInContext, useUsedQuestionIds } from "@/lib/used-questions";
 import { recordImportLog } from "@/lib/import-logs";
 import {
@@ -847,6 +849,10 @@ function BankPage() {
   const custom = useCustomChapters();
   const { school, role } = useSchool();
   const allowDelete = !school || role === "admin";
+  const canBatchSolve = Boolean(school && (role === "admin" || role === "teacher"));
+  const runFreeSolve = useServerFn(solveQuestionFree);
+  const [batchSolveProgress, setBatchSolveProgress] = useState<BatchSolveProgress | null>(null);
+  const batchSolveAbortRef = useRef(false);
   const [f, setF] = useState<Filters>(DEFAULT_FILTERS);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
 
@@ -1344,6 +1350,8 @@ function BankPage() {
     () => (selected.length ? questions.filter((q) => selectedSet.has(q.id)) : []),
     [questions, selected.length, selectedSet],
   );
+  const selectedMissingSolutions = useMemo(() => questionsMissingSolution(selectedTargets), [selectedTargets]);
+  const filteredMissingSolutions = useMemo(() => questionsMissingSolution(filtered), [filtered]);
 
   const bulkTopicQuickOptions = useMemo(() => {
     if (!selectedTargets.length) return [];
@@ -1564,6 +1572,61 @@ function BankPage() {
     },
     [busyAction, runDiagram],
   );
+
+  async function handleBatchSolveMissing(targets: Question[]) {
+    if (batchSolveProgress || batchBusy) return;
+    if (!targets.length) {
+      toast.info("All target questions already have solutions.");
+      return;
+    }
+    if (!canBatchSolve) {
+      toast.error("Sign in as a teacher or school admin to run batch AI solve.");
+      return;
+    }
+    batchSolveAbortRef.current = false;
+    setBatchSolveProgress({ done: 0, total: targets.length, solved: 0, failed: 0 });
+    try {
+      const res = await runBatchSolveQueue(
+        targets,
+        async (item) => {
+          const solution = await runFreeSolve({
+            data: {
+              content: item.content,
+              options: item.options,
+              subject: item.subject || "Mathematics",
+              classLevel: item.classLevel || "",
+              marks: item.marks,
+            },
+          });
+          updateQuestion(item.id, deriveSolvePatch(item, solution));
+        },
+        {
+          isAborted: () => batchSolveAbortRef.current,
+          onProgress: (p) => setBatchSolveProgress(p),
+        },
+      );
+      if (res.status === "rate_limited") {
+        toast.warning(
+          `Solved ${res.solved} of ${res.total}; paused due to Gemini rate/daily limit (${res.remaining} remaining).`,
+        );
+      } else if (res.status === "stopped") {
+        toast.info(
+          `Batch solve stopped: saved ${res.solved} solution${res.solved === 1 ? "" : "s"} (${res.remaining} remaining).`,
+        );
+      } else if (res.status === "key_error") {
+        toast.error(res.errorMessage || "Gemini key is not set up or invalid.");
+      } else if (res.solved > 0) {
+        toast.success(
+          `Added ${res.solved} step-by-step solution${res.solved === 1 ? "" : "s"}.${res.failed > 0 ? ` ${res.failed} could not be solved.` : ""}`,
+        );
+      } else if (res.errorMessage) {
+        toast.error(res.errorMessage);
+      }
+    } finally {
+      batchSolveAbortRef.current = false;
+      setBatchSolveProgress(null);
+    }
+  }
 
   async function handleBatchRefine() {
     if (batchBusy) return;
@@ -2389,12 +2452,27 @@ function BankPage() {
           </button>
           <button
             onClick={() => void handleBatchRefine()}
-            disabled={batchBusy}
+            disabled={batchBusy || Boolean(batchSolveProgress)}
             className="inline-flex items-center gap-2 rounded-md border border-input bg-card px-3 py-2 hover:bg-muted disabled:opacity-60"
           >
             {batchBusy ? <Loader2 className="size-4 animate-spin" /> : <BrainCircuit className="size-4" />}
             AI refine text
           </button>
+          {canBatchSolve && selectedMissingSolutions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleBatchSolveMissing(selectedMissingSolutions)}
+              disabled={batchBusy || Boolean(batchSolveProgress)}
+              className="inline-flex items-center gap-2 rounded-md border border-primary/40 bg-card px-3 py-2 font-medium text-primary hover:bg-muted disabled:opacity-60"
+            >
+              {batchSolveProgress ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Sparkles className="size-4" />
+              )}
+              Solve missing ({selectedMissingSolutions.length})
+            </button>
+          )}
           {allowDelete && selected.length >= 2 && (
             <button
               type="button"
@@ -2459,6 +2537,61 @@ function BankPage() {
               </option>
             ))}
           </select>
+          {canBatchSolve && filteredMissingSolutions.length > 0 && !batchSolveProgress && (
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void handleBatchSolveMissing(filteredMissingSolutions)}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5 font-medium text-primary hover:bg-primary/10 disabled:opacity-60"
+            >
+              <Sparkles className="size-4" />
+              Solve missing ({filteredMissingSolutions.length})
+            </button>
+          )}
+        </div>
+      )}
+
+      {batchSolveProgress && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 px-4 py-3 text-sm"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 text-xs font-medium">
+                <span>
+                  Solving missing solutions with school Gemini key ({batchSolveProgress.done} /{" "}
+                  {batchSolveProgress.total})…
+                </span>
+                <span className="tabular-nums text-muted-foreground">
+                  {batchSolveProgress.solved} saved
+                  {batchSolveProgress.failed > 0 ? ` · ${batchSolveProgress.failed} failed` : ""}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-300"
+                  style={{
+                    width: `${
+                      batchSolveProgress.total > 0
+                        ? Math.round((batchSolveProgress.done / batchSolveProgress.total) * 100)
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              batchSolveAbortRef.current = true;
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-destructive/40 bg-card px-3 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10"
+          >
+            <X className="size-3.5" /> Stop &amp; keep saved
+          </button>
         </div>
       )}
 

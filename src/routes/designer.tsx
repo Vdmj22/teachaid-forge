@@ -62,6 +62,12 @@ import { exportDocx } from "@/lib/export.functions";
 import { generateQuestionDiagram } from "@/lib/ai.functions";
 import { CompactAnswerKeyBlock } from "@/components/CompactAnswerKeyBlock";
 import { buildCompactAnswerKeyEntries, extractCompactAnswer } from "@/lib/answer-key-policy";
+import {
+  advanceDraftEpoch,
+  isDraftWriteCurrent,
+  resolveSaveOperationTarget,
+  type DraftEpochState,
+} from "@/lib/paper-save-target";
 import { nextCopyTitle, resolveWorksheetEditPolicy } from "@/lib/paper-versioning";
 import {
   buildInstructionsFromSections,
@@ -85,6 +91,7 @@ import {
 } from "@/lib/qbank";
 import { classList } from "@/lib/syllabus";
 import { saveTransferredSlides, slidesFromWorksheetQuestions } from "@/lib/slide-transfer";
+import { deriveSolvePatch, runBatchSolveQueue, type BatchSolveProgress } from "@/lib/batch-solve";
 import { solveQuestionFree } from "@/lib/solve.functions";
 import { downloadTextFile, QUESTION_TYPES } from "@/lib/markdown";
 import {
@@ -182,6 +189,8 @@ function DesignerPage() {
   const runDiagram = useServerFn(generateQuestionDiagram);
   const runSolve = useServerFn(solveQuestionFree);
   const [solving, setSolving] = useState<Set<string>>(new Set());
+  const [solveBatchProgress, setSolveBatchProgress] = useState<BatchSolveProgress | null>(null);
+  const solveBatchAbortRef = useRef(false);
   const [drawing, setDrawing] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [browse, setBrowse] = useState<{ section?: SectionKey | undefined } | null>(null);
@@ -260,6 +269,8 @@ function DesignerPage() {
   const activePaperIdRef = useRef<string | null>(worksheet.activePaperId ?? null);
   const suppressAutoSaveRef = useRef(false);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const draftEpochRef = useRef<DraftEpochState>({ epoch: 0 });
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isTeacher = school.role === "teacher";
   // Track whether this worksheet has already been saved once or reopened (starts true if an existing saved ID is already loaded)
@@ -274,6 +285,18 @@ function DesignerPage() {
   });
   const isTeacherLocked = editPolicy.isLocked;
   const isTeacherFinalSession = editPolicy.mode === "teacher_final_session";
+
+  function clearPendingAutoSaveTimer() {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  }
+
+  function invalidateQueuedSaves() {
+    clearPendingAutoSaveTimer();
+    advanceDraftEpoch(draftEpochRef.current);
+  }
 
   function setActivePaper(id: string | null) {
     activePaperIdRef.current = id;
@@ -292,17 +315,33 @@ function DesignerPage() {
 
   useEffect(() => {
     const reset = () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      advanceDraftEpoch(draftEpochRef.current);
       setActivePaper(null);
       setIsPostSavePhase(false);
       setUsedPostSaveMutation(false);
       setAutoState("idle");
     };
     window.addEventListener("examforge:new-paper", reset);
-    return () => window.removeEventListener("examforge:new-paper", reset);
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      window.removeEventListener("examforge:new-paper", reset);
+    };
   }, []);
 
   function newPaper() {
-    window.dispatchEvent(new Event("examforge:new-paper"));
+    invalidateQueuedSaves();
+    suppressAutoSaveRef.current = true;
+    setActivePaper(null);
+    setIsPostSavePhase(false);
+    setUsedPostSaveMutation(false);
+    setAutoState("idle");
     clearWorksheet();
     setPaperConfig({
       examTitle: "New Paper",
@@ -344,11 +383,21 @@ function DesignerPage() {
       sectionsOverride?: Record<SectionKey, string[]>;
     },
   ): Promise<void> {
+    const capturedEpoch = draftEpochRef.current.epoch;
+    const capturedSections = opts?.sectionsOverride ?? worksheet.sections;
+    const capturedBaseConfig: PaperConfig = { ...worksheet.config, ...opts?.configOverride };
+    const capturedSaveAsCopy = Boolean(opts?.saveAsCopy);
+    const capturedSchool = school.school;
+    const capturedUser = school.user;
+    const capturedRole = school.role;
+
     const run = async () => {
-      if (school.role === "parent") return;
-      const saveAsCopy = Boolean(opts?.saveAsCopy);
-      const effectiveSections = opts?.sectionsOverride ?? worksheet.sections;
-      const baseConfig: PaperConfig = { ...worksheet.config, ...opts?.configOverride };
+      if (capturedRole === "parent") return;
+      if (!isDraftWriteCurrent(draftEpochRef.current, capturedEpoch)) return;
+
+      const saveAsCopy = capturedSaveAsCopy;
+      const effectiveSections = capturedSections;
+      const baseConfig = capturedBaseConfig;
       const rawTitle = baseConfig.examTitle || "Untitled paper";
       const title = saveAsCopy
         ? nextCopyTitle(
@@ -399,26 +448,26 @@ function DesignerPage() {
       };
 
       if (saveAsCopy) {
+        suppressAutoSaveRef.current = true;
         setPaperConfig({ examTitle: title });
       }
 
-      // Guest localStorage persistence (per AGENTS.md)
-      if (!school.school || !school.user) {
-        let currentId = saveAsCopy ? null : activePaperIdRef.current;
-        if (!currentId && !saveAsCopy) {
-          const existing = savedPapers.find((p) => p.title.trim().toLowerCase() === title.trim().toLowerCase());
-          if (existing) currentId = existing.id;
-        }
-        const finalId = currentId ?? crypto.randomUUID();
+      // Guest localStorage persistence (per AGENTS.md) — identity resolved strictly via active ID
+      if (!capturedSchool || !capturedUser) {
+        const target = resolveSaveOperationTarget({
+          activePaperId: activePaperIdRef.current,
+          saveAsCopy,
+          createId: () => crypto.randomUUID(),
+        });
         const entry: SavedPaper = {
-          id: finalId,
+          id: target.id,
           title,
           createdAt: new Date().toISOString(),
           config: nextConfig,
           sections: effectiveSections,
         };
         setSavedPapers((prev) => {
-          const next = [entry, ...prev.filter((p) => p.id !== finalId)];
+          const next = [entry, ...prev.filter((p) => p.id !== target.id)];
           try {
             localStorage.setItem(PAPERS_KEY, JSON.stringify(next));
           } catch {
@@ -426,7 +475,9 @@ function DesignerPage() {
           }
           return next;
         });
-        setActivePaper(finalId);
+        if (isDraftWriteCurrent(draftEpochRef.current, capturedEpoch)) {
+          setActivePaper(target.id);
+        }
         notifySavedPapersChanged();
         if (!silent) {
           toast.success(saveAsCopy ? `Saved copy as "${title}".` : `"${title}" saved on this device.`);
@@ -434,19 +485,11 @@ function DesignerPage() {
         return;
       }
 
-      let currentId = saveAsCopy ? null : activePaperIdRef.current;
-      if (!currentId && !saveAsCopy && school.school) {
-        const { data: found } = await supabase
-          .from("saved_papers")
-          .select("id")
-          .eq("school_id", school.school.id)
-          .eq("created_by", school.user.id)
-          .ilike("title", title)
-          .limit(1);
-        if (found && found.length > 0 && found[0]) {
-          currentId = found[0].id;
-        }
-      }
+      const target = resolveSaveOperationTarget({
+        activePaperId: activePaperIdRef.current,
+        saveAsCopy,
+        createId: () => crypto.randomUUID(),
+      });
 
       const payload = {
         title,
@@ -455,11 +498,11 @@ function DesignerPage() {
         sections: effectiveSections,
       };
       let savedEntry: SavedPaper | undefined;
-      if (currentId) {
+      if (!target.isNew) {
         const { data, error } = await supabase
           .from("saved_papers")
           .update(payload as never)
-          .eq("id", currentId)
+          .eq("id", target.id)
           .select("id, title, config, sections, created_by, created_at")
           .single();
         if (error) throw error;
@@ -467,14 +510,16 @@ function DesignerPage() {
       } else {
         const { data, error } = await supabase
           .from("saved_papers")
-          .insert({ ...payload, school_id: school.school.id, created_by: school.user.id } as never)
+          .insert({ ...payload, school_id: capturedSchool.id, created_by: capturedUser.id } as never)
           .select("id, title, config, sections, created_by, created_at")
           .single();
         if (error) throw error;
         savedEntry = mapRows([data])[0];
       }
       if (savedEntry) {
-        setActivePaper(savedEntry.id);
+        if (isDraftWriteCurrent(draftEpochRef.current, capturedEpoch)) {
+          setActivePaper(savedEntry.id);
+        }
         setSavedPapers((prev) => [savedEntry, ...prev.filter((p) => p.id !== savedEntry.id)]);
       }
       notifySavedPapersChanged();
@@ -515,6 +560,7 @@ function DesignerPage() {
   }
 
   async function saveAsCopy() {
+    clearPendingAutoSaveTimer();
     setSavingPaper(true);
     try {
       await writePaper(false, { saveAsCopy: true });
@@ -599,7 +645,11 @@ function DesignerPage() {
     if (!school.school || !school.user || school.role === "parent") return;
     const hasQs = SECTION_KEYS.some((k) => worksheet.sections[k].length > 0);
     if (!hasQs && !activePaperIdRef.current) return;
-    const t = setTimeout(() => {
+    clearPendingAutoSaveTimer();
+    const scheduledEpoch = draftEpochRef.current.epoch;
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (!isDraftWriteCurrent(draftEpochRef.current, scheduledEpoch)) return;
       setAutoState("saving");
       writePaper(
         true,
@@ -607,16 +657,21 @@ function DesignerPage() {
           ? { configOverride: { postSaveEditUsed: true } }
           : undefined,
       ).then(
-        () => setAutoState("saved"),
-        () => setAutoState("error"),
+        () => {
+          if (isDraftWriteCurrent(draftEpochRef.current, scheduledEpoch)) setAutoState("saved");
+        },
+        () => {
+          if (isDraftWriteCurrent(draftEpochRef.current, scheduledEpoch)) setAutoState("error");
+        },
       );
     }, 1500);
-    return () => clearTimeout(t);
+    return () => clearPendingAutoSaveTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoKey, schoolId]);
 
   function loadPaper(p: SavedPaper) {
-    // Bind existing paper ID BEFORE mutating config/sections so reopen always updates in-place
+    // Invalidate any queued writes from previous draft BEFORE switching active ID and sections
+    invalidateQueuedSaves();
     suppressAutoSaveRef.current = true;
     setActivePaper(p.id);
     setIsPostSavePhase(true);
@@ -667,7 +722,10 @@ function DesignerPage() {
       const list = savedPapers.filter((x) => x.id !== p.id);
       localStorage.setItem(PAPERS_KEY, JSON.stringify(list));
     }
-    if (activePaperIdRef.current === p.id) setActivePaper(null);
+    if (activePaperIdRef.current === p.id) {
+      invalidateQueuedSaves();
+      setActivePaper(null);
+    }
     setSavedPapers((list) => list.filter((x) => x.id !== p.id));
     notifySavedPapersChanged();
     toast.success("Paper deleted.");
@@ -777,23 +835,84 @@ function DesignerPage() {
   async function solveOne(q: Question) {
     setSolving((s) => new Set(s).add(q.id));
     try {
-      const solution = await runSolve({ data: { content: q.content, options: q.options, subject: q.subject || worksheet.config.subject, classLevel: q.classLevel || worksheet.config.classLevel, marks: q.marks } });
-      updateQuestion(q.id, { solution });
+      const solution = await runSolve({
+        data: {
+          content: q.content,
+          options: q.options,
+          subject: q.subject || worksheet.config.subject,
+          classLevel: q.classLevel || worksheet.config.classLevel,
+          marks: q.marks,
+        },
+      });
+      updateQuestion(q.id, deriveSolvePatch(q, solution));
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not solve this question.");
       return false;
     } finally {
-      setSolving((s) => { const n = new Set(s); n.delete(q.id); return n; });
+      setSolving((s) => {
+        const n = new Set(s);
+        n.delete(q.id);
+        return n;
+      });
     }
   }
+
   async function solveAllMissing() {
-    let done = 0;
-    for (const q of missingSolutions) {
-      if (!(await solveOne(q))) break;
-      done++;
+    if (!missingSolutions.length || solveBatchProgress) return;
+    solveBatchAbortRef.current = false;
+    const queue = [...missingSolutions];
+    setSolveBatchProgress({ done: 0, total: queue.length, solved: 0, failed: 0 });
+    try {
+      const res = await runBatchSolveQueue(
+        queue,
+        async (q) => {
+          setSolving((s) => new Set(s).add(q.id));
+          try {
+            const solution = await runSolve({
+              data: {
+                content: q.content,
+                options: q.options,
+                subject: q.subject || worksheet.config.subject,
+                classLevel: q.classLevel || worksheet.config.classLevel,
+                marks: q.marks,
+              },
+            });
+            updateQuestion(q.id, deriveSolvePatch(q, solution));
+          } finally {
+            setSolving((s) => {
+              const n = new Set(s);
+              n.delete(q.id);
+              return n;
+            });
+          }
+        },
+        {
+          isAborted: () => solveBatchAbortRef.current,
+          onProgress: (p) => setSolveBatchProgress(p),
+        },
+      );
+      if (res.status === "rate_limited") {
+        toast.warning(
+          `Solved ${res.solved} of ${res.total}; paused due to Gemini rate/daily limit (${res.remaining} remaining).`,
+        );
+      } else if (res.status === "stopped") {
+        toast.info(
+          `Batch solve stopped after ${res.solved} solution${res.solved === 1 ? "" : "s"} (${res.remaining} remaining).`,
+        );
+      } else if (res.status === "key_error") {
+        toast.error(res.errorMessage || "Gemini key is not configured or invalid.");
+      } else if (res.solved > 0) {
+        toast.success(
+          `${res.solved} solution${res.solved === 1 ? "" : "s"} added.${res.failed > 0 ? ` ${res.failed} could not be solved.` : ""}`,
+        );
+      } else if (res.errorMessage) {
+        toast.error(res.errorMessage);
+      }
+    } finally {
+      solveBatchAbortRef.current = false;
+      setSolveBatchProgress(null);
     }
-    if (done) toast.success(`${done} solution${done === 1 ? "" : "s"} added.`);
   }
 
   function printAs(key: boolean) {
@@ -1197,15 +1316,34 @@ function DesignerPage() {
               </button>
             )}
             {missingSolutions.length > 0 && totalQuestions > 0 && (
-              <button
-                type="button"
-                onClick={() => void solveAllMissing()}
-                disabled={solving.size > 0}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-60"
-              >
-                {solving.size > 0 ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-primary" />}
-                Solve missing ({missingSolutions.length})
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void solveAllMissing()}
+                  disabled={solving.size > 0 || Boolean(solveBatchProgress)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                >
+                  {solving.size > 0 || solveBatchProgress ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-3.5 text-primary" />
+                  )}
+                  {solveBatchProgress
+                    ? `Solving ${solveBatchProgress.done}/${solveBatchProgress.total}…`
+                    : `Solve missing (${missingSolutions.length})`}
+                </button>
+                {solveBatchProgress && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      solveBatchAbortRef.current = true;
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/20"
+                  >
+                    <X className="size-3.5" /> Stop
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

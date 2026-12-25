@@ -2,8 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
+  Award,
   BookOpenCheck,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
   Clock,
   Download,
   FilePlus,
@@ -11,11 +16,15 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  PlayCircle,
   Printer,
   RotateCcw,
+  Send,
   ShieldCheck,
   Sparkles,
+  Target,
   UserCog,
+  XCircle,
 } from "lucide-react";
 import { CompactAnswerKeyBlock } from "@/components/CompactAnswerKeyBlock";
 import { MathText } from "@/components/MathText";
@@ -29,7 +38,11 @@ import {
 } from "@/lib/answer-key-policy";
 import { toPngDataUrl } from "@/lib/diagram";
 import { exportDocx } from "@/lib/export.functions";
-import { resolveQuestionFigureUrl, sanitizeImageDataUrl } from "@/lib/figure-roundtrip";
+import {
+  resolveQuestionFigureUrl,
+  resolveSolutionFigureUrl,
+  sanitizeImageDataUrl,
+} from "@/lib/figure-roundtrip";
 import {
   bucketParentQuestions,
   buildParentWorksheetConfig,
@@ -39,6 +52,19 @@ import {
   PARENT_DEFAULT_WATERMARK,
   parentAssignedClassList,
 } from "@/lib/parent-portal";
+import {
+  buildFallbackAttemptKey,
+  buildPracticeSummary,
+  classifyInteractiveQuestion,
+  createInitialPracticeAttempt,
+  formatPracticeDuration,
+  listPracticeAttempts,
+  loadPracticeAttempt,
+  savePracticeAttempt,
+  type QuestionAttemptResponse,
+  type SelfReviewMark,
+  type StoredPracticeAttempt,
+} from "@/lib/parent-practice";
 import {
   autoSelect,
   filterChaptersForStrictSubject,
@@ -192,15 +218,188 @@ export function ParentWorksheetBuilder() {
   const [dist, setDist] = useState<Record<number, number>>(() => scaleDistribution(30));
   const [teacherUsedIds, setTeacherUsedIds] = useState<Set<string>>(new Set());
   const [generated, setGenerated] = useState<GeneratedWorksheet | null>(null);
-  const [view, setView] = useState<"worksheet" | "key">("worksheet");
+  const [view, setView] = useState<"practice" | "worksheet" | "key">("practice");
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [attempt, setAttempt] = useState<StoredPracticeAttempt | null>(null);
+  const [openSolutions, setOpenSolutions] = useState<Set<string>>(new Set());
+  const [recentAttempts, setRecentAttempts] = useState<StoredPracticeAttempt[]>([]);
+
+  const attemptScope = useMemo(
+    () => ({ schoolId: school?.id, userId: user?.id }),
+    [school?.id, user?.id],
+  );
+
+  const refreshRecentAttempts = useCallback(() => {
+    setRecentAttempts(listPracticeAttempts(attemptScope));
+  }, [attemptScope]);
+
+  useEffect(() => {
+    refreshRecentAttempts();
+  }, [refreshRecentAttempts]);
+
+  const attemptByKey = useMemo(
+    () => new Map(recentAttempts.map((a) => [a.attemptKey, a])),
+    [recentAttempts],
+  );
 
   useEffect(() => {
     if (!allowAnswerKey && view === "key") {
-      setView("worksheet");
+      setView("practice");
     }
   }, [allowAnswerKey, view]);
+
+  // Increment active practice timer while working interactively before submission
+  const hasActiveAttempt = Boolean(attempt && !attempt.submitted);
+  const activeAttemptKey = attempt?.attemptKey ?? "";
+  useEffect(() => {
+    if (!generated || !hasActiveAttempt || !activeAttemptKey || view !== "practice") return;
+    const timer = window.setInterval(() => {
+      setAttempt((prev) => {
+        if (!prev || prev.submitted) return prev;
+        const next: StoredPracticeAttempt = {
+          ...prev,
+          elapsedSeconds: prev.elapsedSeconds + 1,
+        };
+        if (next.elapsedSeconds % 10 === 0) {
+          savePracticeAttempt(attemptScope, next);
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [generated, hasActiveAttempt, activeAttemptKey, view, attemptScope]);
+
+  const practiceSummary = useMemo(() => {
+    if (!generated || !attempt) return null;
+    return buildPracticeSummary(generated.sections, attempt);
+  }, [generated, attempt]);
+
+  function initOrLoadAttempt(params: {
+    attemptKey: string;
+    title: string;
+    subject: string;
+    classLevel: string;
+    studentName: string;
+    questionIds: string[];
+  }) {
+    const existing = loadPracticeAttempt(attemptScope, params.attemptKey);
+    const next =
+      existing ??
+      createInitialPracticeAttempt({
+        attemptKey: params.attemptKey,
+        worksheetTitle: params.title,
+        subject: params.subject,
+        classLevel: params.classLevel,
+        studentName: params.studentName,
+        questionIds: params.questionIds,
+      });
+    if (!existing) {
+      savePracticeAttempt(attemptScope, next);
+      refreshRecentAttempts();
+    }
+    setAttempt(next);
+    setOpenSolutions(new Set());
+  }
+
+  function updateAttemptResponse(questionId: string, patch: Partial<QuestionAttemptResponse>) {
+    setAttempt((prev) => {
+      if (!prev || prev.submitted) return prev;
+      const cur = prev.responses[questionId] ?? {};
+      const next: StoredPracticeAttempt = {
+        ...prev,
+        responses: {
+          ...prev.responses,
+          [questionId]: { ...cur, ...patch },
+        },
+      };
+      savePracticeAttempt(attemptScope, next);
+      return next;
+    });
+  }
+
+  function updateReviewMark(questionId: string, mark: SelfReviewMark) {
+    if (!allowAnswerKey) return;
+    setAttempt((prev) => {
+      if (!prev) return prev;
+      const next: StoredPracticeAttempt = {
+        ...prev,
+        reviewMarks: {
+          ...prev.reviewMarks,
+          [questionId]: mark,
+        },
+      };
+      savePracticeAttempt(attemptScope, next);
+      refreshRecentAttempts();
+      return next;
+    });
+  }
+
+  function handleSubmitPractice() {
+    if (!generated || !attempt) return;
+    const finalized: StoredPracticeAttempt = {
+      ...attempt,
+      submitted: true,
+      submittedAt: new Date().toISOString(),
+    };
+    savePracticeAttempt(attemptScope, finalized);
+    setAttempt(finalized);
+    refreshRecentAttempts();
+    toast.success(
+      allowAnswerKey
+        ? "Practice submitted! Review your score and solutions below."
+        : "Practice submitted! Ask your parent to switch to Parent Review to check answers.",
+    );
+  }
+
+  function handleReopenPracticeForRetry() {
+    if (!attempt) return;
+    const reopened: StoredPracticeAttempt = {
+      ...attempt,
+      submitted: false,
+      submittedAt: undefined,
+    };
+    savePracticeAttempt(attemptScope, reopened);
+    setAttempt(reopened);
+    refreshRecentAttempts();
+    toast.info("Practice re-opened for editing.");
+  }
+
+  function handleResetPracticeResponses() {
+    if (!generated || !attempt) return;
+    const reset = createInitialPracticeAttempt({
+      attemptKey: attempt.attemptKey,
+      worksheetTitle: attempt.worksheetTitle,
+      subject: attempt.subject,
+      classLevel: attempt.classLevel,
+      studentName: attempt.studentName,
+      questionIds: attempt.questionIds,
+    });
+    savePracticeAttempt(attemptScope, reset);
+    setAttempt(reset);
+    setOpenSolutions(new Set());
+    refreshRecentAttempts();
+    toast.info("Cleared interactive responses.");
+  }
+
+  function handlePracticeWeakChapters(weakChapters: string[]) {
+    if (pendingWorksheet) {
+      toast.info("Mark the current pending worksheet as Done first to generate a weak-chapter drill.");
+      return;
+    }
+    const matching = weakChapters.filter((ch) => (chapterStats.fresh.get(ch) ?? 0) > 0);
+    setGenerated(null);
+    setAttempt(null);
+    setPortalMode("student");
+    if (matching.length > 0) {
+      setSelectedChapters(matching);
+      toast.success(`Selected ${matching.length} weak chapter${matching.length === 1 ? "" : "s"} for practice.`);
+    } else if (weakChapters.length > 0) {
+      setIncludePracticed(true);
+      setSelectedChapters(weakChapters);
+      toast.success("Enabled practiced questions and selected weak chapters for review.");
+    }
+  }
 
   // Ensure parent sessions do not carry over local teacher Paper Designer drafts.
   useEffect(() => {
@@ -352,8 +551,11 @@ export function ParentWorksheetBuilder() {
 
   const targetMarks = MARK_VALUES.reduce((sum, m) => sum + m * (dist[m] ?? 0), 0);
 
-  /** Rehydrates a lightweight `student_worksheets` record (`question_ids` only) so the student or parent can view/print/download it. */
-  async function openWorksheetRecord(record: StudentWorksheetRecord) {
+  /** Rehydrates a lightweight `student_worksheets` record (`question_ids` only) so the student or parent can practice, review, print, or download it. */
+  async function openWorksheetRecord(
+    record: StudentWorksheetRecord,
+    targetView: "practice" | "worksheet" = "practice",
+  ) {
     if (!record.questionIds.length) {
       toast.error("No questions recorded for this worksheet.");
       return;
@@ -399,7 +601,15 @@ export function ParentWorksheetBuilder() {
         saved: true,
         worksheetRecordId: record.id,
       });
-      setView("worksheet");
+      initOrLoadAttempt({
+        attemptKey: record.id,
+        title: config.examTitle,
+        subject: config.subject,
+        classLevel: config.classLevel,
+        studentName: record.studentName || childName,
+        questionIds: SECTION_KEYS.flatMap((k) => sections[k].map((q) => q.id)),
+      });
+      setView(targetView);
     } finally {
       setBusy(false);
     }
@@ -635,7 +845,15 @@ export function ParentWorksheetBuilder() {
         saved,
         worksheetRecordId: createdRecordId,
       });
-      setView("worksheet");
+      initOrLoadAttempt({
+        attemptKey: createdRecordId ?? buildFallbackAttemptKey(orderedIds),
+        title: config.examTitle,
+        subject: config.subject,
+        classLevel: config.classLevel,
+        studentName: childName,
+        questionIds: orderedIds,
+      });
+      setView("practice");
       if (res.warnings.length) {
         toast.info(`Generated ${hydratedPicked.length} questions (${totalMarks} marks).`);
       } else {
@@ -858,14 +1076,29 @@ export function ParentWorksheetBuilder() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {!generated && (
-          <button
-            type="button"
-            disabled={busy || questionsLoading}
-            onClick={() => void openWorksheetRecord(pendingWorksheet)}
-            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50"
-          >
-            View / Print Active Worksheet
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={busy || questionsLoading}
+              onClick={() => void openWorksheetRecord(pendingWorksheet, "practice")}
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50"
+            >
+              <PlayCircle className="size-3.5" />
+              {attemptByKey.get(pendingWorksheet.id)?.submitted
+                ? portalMode === "parent"
+                  ? "Review Attempt"
+                  : "View Submission"
+                : "Practice Now"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || questionsLoading}
+              onClick={() => void openWorksheetRecord(pendingWorksheet, "worksheet")}
+              className="rounded-md border border-input bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+            >
+              View / Print
+            </button>
+          </>
         )}
         {portalMode === "parent" && (
           <>
@@ -982,7 +1215,15 @@ export function ParentWorksheetBuilder() {
                   <button
                     type="button"
                     disabled={busy || questionsLoading}
-                    onClick={() => void openWorksheetRecord(pendingWorksheet)}
+                    onClick={() => void openWorksheetRecord(pendingWorksheet, "practice")}
+                    className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/15"
+                  >
+                    <ClipboardCheck className="size-3.5" /> Review Attempt
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || questionsLoading}
+                    onClick={() => void openWorksheetRecord(pendingWorksheet, "worksheet")}
                     className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
                   >
                     View / Print
@@ -1006,6 +1247,21 @@ export function ParentWorksheetBuilder() {
                   </button>
                 </div>
               </div>
+              {(() => {
+                const pendingAttempt = attemptByKey.get(pendingWorksheet.id);
+                if (!pendingAttempt) return null;
+                const answered = Object.keys(pendingAttempt.responses).length;
+                return (
+                  <p className="mt-2 border-t border-amber-500/20 pt-2 text-xs text-muted-foreground tabular-nums">
+                    Interactive status:{" "}
+                    <strong className="text-foreground">
+                      {pendingAttempt.submitted ? "Submitted by student" : "In progress"}
+                    </strong>{" "}
+                    · {answered}/{pendingAttempt.questionIds.length} answered ·{" "}
+                    {formatPracticeDuration(pendingAttempt.elapsedSeconds)}
+                  </p>
+                );
+              })()}
             </div>
           )}
 
@@ -1015,20 +1271,34 @@ export function ParentWorksheetBuilder() {
                 Completed Worksheets (Latest {completedWorksheets.length} of 25)
               </h3>
               <ul className="mt-2 max-h-60 divide-y divide-border/70 overflow-auto text-xs">
-                {completedWorksheets.map((w) => (
-                  <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground">{w.title}</span>
-                      <span className="text-muted-foreground tabular-nums">
-                        {" "}
-                        · {w.questionIds.length} Qs · {w.totalMarks}M
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-muted-foreground tabular-nums">
-                      Done {w.completedAt ? new Date(w.completedAt).toLocaleDateString() : ""}
-                    </span>
-                  </li>
-                ))}
+                {completedWorksheets.map((w) => {
+                  const pastAttempt = attemptByKey.get(w.id);
+                  return (
+                    <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <div className="min-w-0">
+                        <span className="font-medium text-foreground">{w.title}</span>
+                        <span className="text-muted-foreground tabular-nums">
+                          {" "}
+                          · {w.questionIds.length} Qs · {w.totalMarks}M
+                          {pastAttempt?.submitted ? ` · ${formatPracticeDuration(pastAttempt.elapsedSeconds)}` : ""}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy || questionsLoading}
+                          onClick={() => void openWorksheetRecord(w, "practice")}
+                          className="rounded border border-input px-2 py-0.5 text-[11px] font-medium hover:bg-muted"
+                        >
+                          Open
+                        </button>
+                        <span className="text-muted-foreground tabular-nums">
+                          Done {w.completedAt ? new Date(w.completedAt).toLocaleDateString() : ""}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -1406,12 +1676,21 @@ export function ParentWorksheetBuilder() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setView("practice")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+              view === "practice" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
+            }`}
+          >
+            <PlayCircle className="size-4" /> Interactive Practice
+          </button>
+          <button
+            type="button"
             onClick={() => setView("worksheet")}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${
               view === "worksheet" ? "bg-primary text-primary-foreground" : "border border-input hover:bg-muted"
             }`}
           >
-            Practice Worksheet
+            Printable Sheet
           </button>
           {allowAnswerKey && (
             <button
@@ -1440,8 +1719,9 @@ export function ParentWorksheetBuilder() {
           <button
             type="button"
             onClick={() => {
+              if (view === "practice") setView("worksheet");
               toast.dismiss();
-              window.print();
+              setTimeout(() => window.print(), 60);
             }}
             className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
           >
@@ -1461,6 +1741,7 @@ export function ParentWorksheetBuilder() {
             title={pendingWorksheet ? STUDENT_LOCK_BANNER_TEXT : "Generate Next Worksheet"}
             onClick={() => {
               setGenerated(null);
+              setAttempt(null);
               setSelectedChapters([]);
             }}
             className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
@@ -1470,6 +1751,474 @@ export function ParentWorksheetBuilder() {
         </div>
       </div>
 
+      {view === "practice" && attempt && practiceSummary && (
+        <div className="no-print space-y-4">
+          {/* Interactive Progress & Timer HUD */}
+          <div className="rounded-xl border border-border bg-card p-4 shadow-paper">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-foreground">{generated.config.examTitle}</h2>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {childName} · {generated.config.classLevel} ({generated.config.subject}) ·{" "}
+                  <strong>{practiceSummary.answeredCount}</strong> / {practiceSummary.totalQuestions} answered · Time:{" "}
+                  <strong className="font-mono">{formatPracticeDuration(attempt.elapsedSeconds)}</strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!attempt.submitted ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleResetPracticeResponses}
+                      className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+                    >
+                      <RotateCcw className="size-3.5" /> Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmitPractice}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-95"
+                    >
+                      <Send className="size-3.5" /> Submit Practice
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {portalMode === "parent" &&
+                      pendingWorksheet &&
+                      pendingWorksheet.id === generated.worksheetRecordId && (
+                        <button
+                          type="button"
+                          disabled={reviewBusyId === pendingWorksheet.id}
+                          onClick={() => void handleParentMarkDone(pendingWorksheet)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="size-3.5" />
+                          {reviewBusyId === pendingWorksheet.id ? "Saving…" : "Approve & Mark Done"}
+                        </button>
+                      )}
+                    {(portalMode === "parent" || allowAnswerKey) && (
+                      <button
+                        type="button"
+                        onClick={handleReopenPracticeForRetry}
+                        className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                      >
+                        <RotateCcw className="size-3.5" /> Retry / Edit Answers
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-300"
+                style={{
+                  width: `${
+                    practiceSummary.totalQuestions > 0
+                      ? Math.round((practiceSummary.answeredCount / practiceSummary.totalQuestions) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Post-Submission Feedback Card — strictly obeys answer_key_policy */}
+          {attempt.submitted && !allowAnswerKey && (
+            <div className="rounded-xl border border-primary/40 bg-primary/5 p-5 shadow-paper">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-foreground">
+                      Submitted for Review!
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                      You completed {practiceSummary.answeredCount} of {practiceSummary.totalQuestions} questions in{" "}
+                      {formatPracticeDuration(attempt.elapsedSeconds)}.{" "}
+                      {answerKeyPolicy === "parents_only"
+                        ? "Answer checking and step-by-step solutions are unlocked in Parent Review mode."
+                        : "Your school keeps answer keys restricted to teachers and admins."}
+                    </p>
+                  </div>
+                </div>
+                {answerKeyPolicy === "parents_only" && (
+                  <button
+                    type="button"
+                    onClick={() => void requestParentMode()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95"
+                  >
+                    <UserCog className="size-3.5" /> Unlock Parent Review to Grade
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {attempt.submitted && allowAnswerKey && (
+            <div className="rounded-xl border border-border bg-card p-5 shadow-paper">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Award className="size-5" />
+                  </span>
+                  <div>
+                    <h3 className="font-display text-base font-bold text-foreground">
+                      Practice Feedback &amp; Chapter Mastery
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                      Graded Score:{" "}
+                      <strong className="text-foreground">
+                        {practiceSummary.earnedMarks} / {practiceSummary.gradedMaxMarks}
+                      </strong>{" "}
+                      ({practiceSummary.accuracyPct}%)
+                      {practiceSummary.objectiveTotal > 0 && (
+                        <>
+                          {" "}
+                          · Auto-graded Objective:{" "}
+                          <strong className="text-foreground">
+                            {practiceSummary.objectiveCorrect}/{practiceSummary.objectiveTotal}
+                          </strong>
+                        </>
+                      )}
+                      {practiceSummary.ungradedCount > 0 && (
+                        <> · {practiceSummary.ungradedCount} open/subjective awaiting check below</>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {practiceSummary.weakChapters.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handlePracticeWeakChapters(practiceSummary.weakChapters)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    <Target className="size-3.5" /> Practice Weak Chapters ({practiceSummary.weakChapters.length})
+                  </button>
+                )}
+              </div>
+
+              {practiceSummary.chapterBreakdown.length > 0 && (
+                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                  {practiceSummary.chapterBreakdown.map((ch) => (
+                    <div
+                      key={ch.chapter}
+                      className={`rounded-lg border p-2.5 text-xs ${
+                        ch.isWeak
+                          ? "border-amber-500/40 bg-amber-500/5"
+                          : "border-border/80 bg-muted/20"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-foreground">{ch.chapter}</span>
+                        <span
+                          className={`shrink-0 tabular-nums font-semibold ${
+                            ch.gradedCount === 0
+                              ? "text-muted-foreground"
+                              : ch.isWeak
+                                ? "text-amber-700 dark:text-amber-300"
+                                : "text-emerald-700 dark:text-emerald-400"
+                          }`}
+                        >
+                          {ch.gradedCount > 0 ? `${ch.accuracyPct}% (${ch.earnedMarks}/${ch.gradedMaxMarks}M)` : "Needs check"}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className={`h-full rounded-full ${
+                            ch.isWeak ? "bg-amber-500" : "bg-emerald-600"
+                          }`}
+                          style={{ width: `${ch.gradedCount > 0 ? Math.min(100, ch.accuracyPct) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Interactive Question Cards by Section */}
+          <div className="space-y-5">
+            {SECTION_KEYS.map((k) => {
+              const items = generated.sections[k];
+              if (!items.length) return null;
+              return (
+                <section key={k} className="space-y-3">
+                  <h3 className="font-display text-sm font-bold uppercase tracking-wide text-muted-foreground">
+                    {SECTION_META[k].title} — {SECTION_META[k].hint}
+                  </h3>
+                  <div className="space-y-3">
+                    {items.map((q) => {
+                      const num = qCounter++;
+                      const kind = classifyInteractiveQuestion(q);
+                      const resp = attempt.responses[q.id] ?? {};
+                      const grade = practiceSummary.byQuestionId[q.id];
+                      const reviewMark = attempt.reviewMarks[q.id];
+                      const showFeedback = attempt.submitted && allowAnswerKey;
+                      const solOpen = showFeedback && openSolutions.has(q.id);
+                      const solFigure = showFeedback ? resolveSolutionFigureUrl(q) : undefined;
+                      const statusBorder = !showFeedback
+                        ? "border-border"
+                        : grade?.status === "correct"
+                          ? "border-emerald-500/50"
+                          : grade?.status === "incorrect"
+                            ? "border-destructive/50"
+                            : grade?.status === "partial"
+                              ? "border-amber-500/50"
+                              : "border-border";
+
+                      return (
+                        <article
+                          key={q.id}
+                          className={`rounded-xl border ${statusBorder} bg-card p-4 shadow-paper`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                              <span className="font-bold text-foreground">Q{num}.</span>
+                              <span>{q.chapter}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {showFeedback && grade && (
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                    grade.status === "correct"
+                                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                      : grade.status === "incorrect"
+                                        ? "bg-destructive/15 text-destructive"
+                                        : grade.status === "partial"
+                                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                          : "bg-muted text-muted-foreground"
+                                  }`}
+                                >
+                                  {grade.status === "correct" && <Check className="size-3" />}
+                                  {grade.status === "incorrect" && <XCircle className="size-3" />}
+                                  {grade.status === "correct"
+                                    ? `Correct (${grade.earnedMarks}/${grade.maxMarks}M)`
+                                    : grade.status === "incorrect"
+                                      ? "Incorrect (0M)"
+                                      : grade.status === "partial"
+                                        ? `Partial (${grade.earnedMarks}/${grade.maxMarks}M)`
+                                        : grade.status === "needs_review"
+                                          ? "Needs Check"
+                                          : "Unanswered"}
+                                </span>
+                              )}
+                              <span className="rounded bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums text-foreground">
+                                {q.marks} {q.marks === 1 ? "mark" : "marks"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 text-sm text-foreground">
+                            <MathText>{q.content}</MathText>
+                            {(q.figureSvg?.trim() || q.diagramDataUrl) && (
+                              <QuestionFigure
+                                figureSvg={q.figureSvg}
+                                diagramDataUrl={q.diagramDataUrl}
+                                alt={q.figureDescription || "Question diagram"}
+                                className="mt-2 max-w-full object-contain"
+                              />
+                            )}
+                          </div>
+
+                          {/* Interactive Answer Inputs */}
+                          <div className="mt-3">
+                            {kind === "mcq" && (
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {q.options.map((opt, idx) => {
+                                  const selectedOpt = resp.selectedOptionIndex === idx;
+                                  const correctOptIdx = showFeedback
+                                    ? mcqAnswerIndex(grade?.expectedDisplay || q.answer, q.options)
+                                    : -1;
+                                  const isRightOption = showFeedback && correctOptIdx === idx;
+                                  const isWrongSelection = showFeedback && selectedOpt && correctOptIdx >= 0 && correctOptIdx !== idx;
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      disabled={attempt.submitted}
+                                      aria-pressed={selectedOpt}
+                                      onClick={() => updateAttemptResponse(q.id, { selectedOptionIndex: idx })}
+                                      className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                                        isRightOption
+                                          ? "border-emerald-500 bg-emerald-500/10 font-medium text-foreground"
+                                          : isWrongSelection
+                                            ? "border-destructive bg-destructive/10 text-foreground"
+                                            : selectedOpt
+                                              ? "border-primary bg-primary/10 font-medium text-foreground"
+                                              : "border-border bg-background hover:bg-muted/60"
+                                      } disabled:cursor-default`}
+                                    >
+                                      <span
+                                        className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${
+                                          selectedOpt
+                                            ? "border-primary bg-primary text-primary-foreground"
+                                            : "border-muted-foreground/40 text-muted-foreground"
+                                        }`}
+                                      >
+                                        {String.fromCharCode(97 + idx)}
+                                      </span>
+                                      <span className="min-w-0 flex-1">
+                                        <MathText>{opt.replace(/^\s*(?:\([a-h]\)|[a-h][.)])\s*/i, "").trim()}</MathText>
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {kind === "true_false" && (
+                              <div className="flex flex-wrap gap-2">
+                                {(["True", "False"] as const).map((label) => {
+                                  const selectedTf = (resp.textAnswer ?? "").trim().toLowerCase() === label.toLowerCase();
+                                  return (
+                                    <button
+                                      key={label}
+                                      type="button"
+                                      disabled={attempt.submitted}
+                                      aria-pressed={selectedTf}
+                                      onClick={() => updateAttemptResponse(q.id, { textAnswer: label })}
+                                      className={`rounded-lg border px-4 py-1.5 text-sm font-medium transition-colors ${
+                                        selectedTf
+                                          ? "border-primary bg-primary/10 text-primary"
+                                          : "border-border bg-background hover:bg-muted/60"
+                                      } disabled:cursor-default`}
+                                    >
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {kind === "short_objective" && (
+                              <div className="space-y-1.5">
+                                <input
+                                  type="text"
+                                  disabled={attempt.submitted}
+                                  value={resp.textAnswer ?? ""}
+                                  onChange={(e) =>
+                                    updateAttemptResponse(q.id, {
+                                      textAnswer: e.target.value,
+                                      markedAttempted: Boolean(e.target.value.trim()),
+                                    })
+                                  }
+                                  placeholder="Type your final answer (e.g. 3/2, 45°, x = 4)…"
+                                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40 disabled:opacity-75"
+                                />
+                              </div>
+                            )}
+
+                            {kind === "subjective" && (
+                              <div className="space-y-2">
+                                <textarea
+                                  rows={2}
+                                  disabled={attempt.submitted}
+                                  value={resp.textAnswer ?? ""}
+                                  onChange={(e) =>
+                                    updateAttemptResponse(q.id, {
+                                      textAnswer: e.target.value,
+                                      ...(e.target.value.trim() ? { markedAttempted: true } : {}),
+                                    })
+                                  }
+                                  placeholder="Optional: type final value or key steps (or solve in your notebook)…"
+                                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40 disabled:opacity-75"
+                                />
+                                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                                  <input
+                                    type="checkbox"
+                                    disabled={attempt.submitted}
+                                    checked={Boolean(resp.markedAttempted)}
+                                    onChange={(e) =>
+                                      updateAttemptResponse(q.id, { markedAttempted: e.target.checked })
+                                    }
+                                    className="size-3.5 rounded accent-primary"
+                                  />
+                                  <span>Solved neatly in notebook</span>
+                                </label>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Answer & Collapsible Step-by-Step Solution (ONLY when submitted AND allowAnswerKey) */}
+                          {showFeedback && grade && (
+                            <div className="mt-3 space-y-2 border-t border-border/70 pt-3 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-emerald-800 dark:text-emerald-300">
+                                  <span className="font-semibold">Correct Answer: </span>
+                                  <MathText className="inline font-semibold">{grade.expectedDisplay}</MathText>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="mr-1 text-[11px] text-muted-foreground">Mark as:</span>
+                                  {(["correct", "partial", "incorrect"] as const).map((mark) => (
+                                    <button
+                                      key={mark}
+                                      type="button"
+                                      onClick={() => updateReviewMark(q.id, mark)}
+                                      className={`rounded border px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                                        (reviewMark ?? grade.status) === mark
+                                          ? mark === "correct"
+                                            ? "border-emerald-600 bg-emerald-600 text-white"
+                                            : mark === "partial"
+                                              ? "border-amber-500 bg-amber-500 text-white"
+                                              : "border-destructive bg-destructive text-destructive-foreground"
+                                          : "border-input bg-background text-muted-foreground hover:bg-muted"
+                                      }`}
+                                    >
+                                      {mark === "incorrect" ? "Missed" : mark}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {(q.solution?.trim() || solFigure) && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenSolutions((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(q.id)) next.delete(q.id);
+                                        else next.add(q.id);
+                                        return next;
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                                  >
+                                    {solOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                                    {solOpen ? "Hide step-by-step solution" : "Show step-by-step solution"}
+                                  </button>
+                                  {solOpen && (
+                                    <div className="mt-2 space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-foreground">
+                                      {q.solution?.trim() && <MathText>{q.solution}</MathText>}
+                                      {solFigure && (
+                                        <QuestionFigure
+                                          figureSvg={q.solutionSvg}
+                                          diagramDataUrl={solFigure}
+                                          alt="Step-by-step solution diagram"
+                                          className="mt-2 max-w-full object-contain"
+                                        />
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {view !== "practice" && (
       <div className="print-sheet relative overflow-hidden rounded-xl border border-border bg-white p-8 text-slate-900 shadow-paper">
         <div
           aria-hidden="true"
@@ -1604,6 +2353,7 @@ export function ParentWorksheetBuilder() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
